@@ -69,8 +69,12 @@ function injectTopSafetyTicker() {
   ticker.id = "swift-top-ticker";
   ticker.innerHTML = '<div class="ticker-track"><span class="ticker-item">' + msg + '</span><span class="ticker-item">' + msg + '</span></div>';
 
-  document.body.insertBefore(ticker, document.body.firstChild);
-}
+    const nav = document.querySelector("nav, header");
+  if (nav && nav.parentNode) {
+    nav.parentNode.insertBefore(ticker, nav.nextSibling);
+  } else {
+    document.body.insertBefore(ticker, document.body.firstChild);
+  }
 
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", injectTopSafetyTicker);
