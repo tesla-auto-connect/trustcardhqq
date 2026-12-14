@@ -1,3 +1,3 @@
-User-agent:*
-Allow:/
+User-agent: *
+Allow: /
 Sitemap:https://swiftfindhq.com.ng/sitemap.xml
