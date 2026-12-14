@@ -79,12 +79,17 @@ window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") :
 
 window.openAuth = (signup = true) => {
   isSignupMode = signup;
-  document.getElementById("auth-title").textContent = signup ? "Create Business Account" : "Welcome Back";
-  document.getElementById("auth-submit-btn").textContent = signup ? "Create Free Account & Continue" : "Log In to Dashboard";
-  document.getElementById("auth-toggle-text").textContent = signup ? "Already have an account?" : "New business owner?";
-  document.getElementById("auth-toggle-btn").textContent = signup ? "Log In" : "Sign Up Free";
   window.showView("auth");
+  const titleEl = document.getElementById("auth-title");
+  const submitEl = document.getElementById("auth-submit-btn");
+  const toggleTextEl = document.getElementById("auth-toggle-text");
+  const toggleBtnEl = document.getElementById("auth-toggle-btn");
+  if (titleEl) titleEl.textContent = signup ? "Create Account" : "Log In";
+  if (submitEl) submitEl.textContent = signup ? "Sign Up" : "Log In";
+  if (toggleTextEl) toggleTextEl.textContent = signup ? "Already have an account?" : "Don't have an account?";
+  if (toggleBtnEl) toggleBtnEl.textContent = signup ? "Log In" : "Sign Up";
 };
+
 
 window.toggleAuthMode = () => window.openAuth(!isSignupMode);
 
