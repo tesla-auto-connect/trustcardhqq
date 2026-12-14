@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Swift Find | Trusted Shops, Markets & Handwork</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://cloudflare.com" />
+  <style>
+    @import url('https://googleapis.com');
+    body { font-family: 'Inter', sans-serif; }
+    .gold-badge { background: linear-gradient(135deg, #F59E0B, #D97706); color: #fff; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-900 antialiased">
+
+  <!-- DARK NAVY HEADER -->
+  <header class="bg-[#0B132B] text-white sticky top-0 z-40 shadow-md">
+    <div class="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
+      <div class="cursor-pointer" onclick="showView('home')">
+        <span class="font-extrabold text-xl tracking-tight">Swift Find</span>
+      </div>
+      <div id="nav-actions" class="flex items-center gap-2">
+        <button onclick="openAuth(false)" class="text-white border border-slate-600 hover:border-white text-xs font-semibold px-3 py-2 rounded-lg transition">Log In</button>
+        <button onclick="startAddBusinessFlow()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs md:text-sm font-bold px-4 py-2 rounded-lg shadow transition">
+          + List Business Free
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- VIEW 1: HOMEPAGE -->
+  <main id="view-home" class="max-w-5xl mx-auto px-4 py-6 space-y-8">
+
+    <!-- Search & Filter Bar -->
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+      <input id="search-input" oninput="renderLiveDirectory()" type="text" placeholder="Search business, auto parts, plumber..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
+      <select id="filter-hub" onchange="renderLiveDirectory()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Cities / Hubs</option>
+        <option value="Nnewi">Nnewi</option>
+        <option value="Onitsha">Onitsha</option>
+        <option value="Awka">Awka</option>
+        <option value="Enugu">Enugu</option>
+        <option value="Lagos">Lagos</option>
+        <option value="Abuja">Abuja</option>
+        <option value="Worldwide">Worldwide</option>
+      </select>
+      <select id="filter-category" onchange="renderLiveDirectory()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Categories / Handwork</option>
+      </select>
+    </div>
+
+    <!-- Live Directory Section -->
+    <div>
+      <div class="flex items-center justify-between mb-3">
+        <h2 class="font-extrabold text-lg text-slate-900">Verified Directory (<span id="business-count">0</span>)</h2>
+        <span class="text-xs font-semibold text-amber-700 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-200">★ Top Verified first</span>
+      </div>
+      <div id="directory-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </div>
+
+    <!-- 3 SERVICE CARDS -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <h3 class="font-extrabold text-base text-slate-900 mb-2">Custom Business Website</h3>
+          <p class="text-xs text-slate-600 leading-relaxed mb-5">
+            Get your own fast, mobile-ready website with a <strong>.com.ng</strong> domain and direct WhatsApp order routing.
+          </p>
+        </div>
+        <a href="https://wa.me" target="_blank" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
+          Order website
+        </a>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <span class="text-[11px] font-extrabold text-amber-600 uppercase tracking-wide">TRUST BADGE • ONE-TIME</span>
+          <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Physical Shop Verification</h3>
+          <p class="text-xs text-slate-600 leading-relaxed mb-5">
+            We inspect your physical store/office and CAC details in Nnewi so distant buyers trust you immediately.
+          </p>
+        </div>
+        <button onclick="startAddBusinessFlow()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl transition">
+          Request verification
+        </button>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
+        <div>
+          <span class="text-[11px] font-extrabold text-blue-600 uppercase tracking-wide">LOCAL SEO & SALES</span>
+          <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Google Maps & WhatsApp Catalog</h3>
+          <p class="text-xs text-slate-600 leading-relaxed mb-5">
+            Appear on Google Maps searches in Nnewi and turn your WhatsApp into an automated product catalog.
+          </p>
+        </div>
+        <a href="https://wa.me" target="_blank" class="w-full bg-[#0B132B] hover:bg-slate-800 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
+          Book Setup →
+        </a>
+      </div>
+    </div>
+
+    <!-- ★ TOP VERIFIED PLACEMENT CARD (Paystack Linked) -->
+    <div class="bg-white rounded-3xl border-2 border-blue-600 p-6 shadow-md max-w-xl mx-auto">
+      <p class="text-sm font-extrabold text-slate-900 mb-1">★ Top Verified Placement</p>
+      <div class="flex items-baseline gap-1.5 mb-3">
+        <span class="text-3xl font-extrabold text-slate-900">Featured</span>
+        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/mo)</span>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed mb-4">
+        Pin your business above standard listings in your city to capture urgent leads first.
+      </p>
+      <ul class="text-xs text-slate-700 space-y-2.5 mb-6">
+        <li>✓ Pinned #1 above standard listings</li>
+        <li>✓ Gold "★ Top Verified" trust badge</li>
+        <li>✓ Highlighted gold border for higher clicks</li>
+        <li>✓ Priority visibility in search results</li>
+      </ul>
+      <a href="https://paystack.shop" target="_blank" class="block text-center w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3.5 rounded-xl shadow transition">
+        Upgrade to Unlimited →
+      </a>
+    </div>
+
+    <!-- FREQUENTLY ASKED QUESTIONS -->
+    <div class="max-w-xl mx-auto space-y-3">
+      <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-4">Frequently Asked Questions</h2>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">Is it free to list my business on SwiftFind?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Yes! Creating an account and publishing your business card in Nnewi, Onitsha, Awka, Enugu, Lagos, Abuja, or Worldwide is 100% free.
+        </p>
+      </details>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do customers contact listed businesses?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Buyers tap the green <strong>WhatsApp</strong> button to chat with you directly or tap <strong>Call Direct</strong> to phone your shop immediately—zero middleman fees.
+        </p>
+      </details>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Gold ★ Top Verified badge?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Sign up, publish your business profile, and tap <strong>Upgrade to ★ Top Verified</strong> to subscribe via Paystack (₦5,000/month) for instant priority placement.
+        </p>
+      </details>
+    </div>
+  </main>
+  <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
+  <section id="view-auth" class="hidden max-w-md mx-auto px-4 py-10">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6">
+      <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-1" id="auth-title">Create Business Account</h2>
+      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can edit your shop anytime or upgrade to ★ Top Verified.</p>
+
+      <button type="button" onclick="handleGoogleAuth()" class="w-full border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold py-2.5 px-4 rounded-xl flex items-center justify-center gap-3 mb-4">
+        <svg class="w-5 h-5" viewBox="0 0 24 24">
+  <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+  <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+  <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+  <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+</svg>
+
+        Continue with Google
+      </button>
+
+      <form onsubmit="handleEmailAuth(event)" class="space-y-4">
+        <input id="auth-email" type="email" required placeholder="Email Address (e.g., chinedu@example.com)" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        <input id="auth-password" type="password" required minlength="6" placeholder="Password (min 6 characters)" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        <button type="submit" id="auth-submit-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl">Create Free Account & Continue</button>
+      </form>
+
+      <p class="text-center text-xs text-slate-500 mt-5">
+        <span id="auth-toggle-text">Already have an account?</span>
+        <button type="button" onclick="toggleAuthMode()" id="auth-toggle-btn" class="text-blue-600 font-bold ml-1">Log In</button>
+      </p>
+    </div>
+  </section>
+
+  <!-- VIEW 3: BUSINESS OWNER DASHBOARD -->
+  <section id="view-dashboard" class="hidden max-w-3xl mx-auto px-4 py-8">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+      <div>
+        <h1 class="text-xl font-extrabold text-slate-900">Business Owner Dashboard</h1>
+        <p class="text-xs text-slate-500" id="dashboard-user-email">Logged in</p>
+      </div>
+      <div class="flex gap-2">
+        <button onclick="showView('home')" class="px-3.5 py-2 text-xs font-semibold border border-slate-300 bg-white rounded-xl">Back to Home</button>
+        <button onclick="logoutUser()" class="px-3.5 py-2 text-xs font-semibold text-red-600 border border-red-200 bg-white rounded-xl">Log Out</button>
+      </div>
+    </div>
+
+    <div class="bg-amber-50 border border-amber-300 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+      <div>
+        <span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ TOP VERIFIED</span>
+        <span class="text-xs font-semibold text-amber-800 ml-2" id="verification-status-label">Standard Free Listing</span>
+        <h3 class="font-bold text-slate-900 text-sm mt-1">Stand out with the Gold ★ Top Verified Badge</h3>
+      </div>
+      <button id="upgrade-btn" onclick="openVerifyModal()" class="gold-badge font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">Upgrade to ★ Top Verified</button>
+    </div>
+
+    <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input id="biz-name" type="text" required placeholder="Business Name (e.g., Chinedu Auto Parts & Electricals) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        <select id="biz-category" required class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">
+          <option value="">Select Category / Handwork *</option>
+        </select>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <select id="biz-hub" required class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">
+          <option value="Nnewi">Nnewi</option>
+          <option value="Onitsha">Onitsha</option>
+          <option value="Awka">Awka</option>
+          <option value="Enugu">Enugu</option>
+          <option value="Lagos">Lagos</option>
+          <option value="Abuja">Abuja</option>
+          <option value="Worldwide">Worldwide</option>
+        </select>
+        <input id="biz-address" type="text" required placeholder="Street / Market Address (e.g., Shop 14, Nkwo Nnewi) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <input id="biz-whatsapp" type="tel" required placeholder="WhatsApp Number with country code (e.g., 23480...) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        <input id="biz-phone" type="tel" required placeholder="Direct Phone Call Number *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+      </div>
+
+      <input id="biz-hours" type="text" required placeholder="Operating Hours (e.g., Mon–Sat, 8:00 AM – 6:00 PM) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+      <textarea id="biz-desc" rows="3" required placeholder="Short Business Description *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"></textarea>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Optional Shop Photo</label>
+          <input id="biz-photo" type="file" accept="image/*" onchange="handlePhotoPreview(event)" class="w-full text-xs" />
+          <img id="photo-preview" class="hidden mt-2 h-20 w-32 object-cover rounded-lg border" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Optional CAC Number</label>
+          <input id="biz-cac" type="text" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+        </div>
+      </div>
+
+      <button id="save-biz-btn" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl shadow">
+        Save & Publish Business
+      </button>
+    </form>
+  </section>
+
+  <!-- VERIFICATION MODAL (Paystack Linked) -->
+  <div id="verify-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
+      <div class="flex justify-between items-center mb-3">
+        <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP VERIFIED</span>
+        <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
+      </div>
+      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Get the Gold Verified Badge (₦5,000/mo)</h3>
+      <p class="text-xs text-slate-600 mb-4">We verify your physical shop/CAC so distant buyers trust you immediately and pin your card to the top.</p>
+      <a href="https://paystack.shop/pay/ablb7o0b9" target="_blank" onclick="requestVerification()" class="block text-center w-full gold-badge font-bold py-3 rounded-xl shadow">
+        Pay ₦5,000 on Paystack to Activate ★
+      </a>
+    </div>
+  </div>
+
+  <!-- TOAST -->
+  <div id="toast" class="hidden fixed bottom-5 right-5 bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg z-50">
+    <span id="toast-msg">Saved!</span>
+  </div>
+
+  <!-- FOOTER -->
+  <footer class="border-t border-slate-200 bg-white mt-12 py-6 text-center text-xs text-slate-500">
+    © 2026 Swift Find Nigeria (swiftfindhq.com.ng) • Nnewi & Nationwide Business Directory
+  </footer>
+
+  <script type="module" src="owner-flow.js"></script>
+</body>
+</html>
