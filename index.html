@@ -270,7 +270,24 @@
   <footer class="border-t border-slate-200 bg-white mt-12 py-6 text-center text-xs text-slate-500">
     © 2026 Swift Find Nigeria (swiftfindhq.com.ng) • Nnewi & Nationwide Business Directory
   </footer>
+<!-- FLOATING SUPPORT BUTTON -->
+<div class="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2">
+  <div id="support-menu" class="hidden bg-white border border-slate-200 rounded-2xl shadow-xl p-3 w-48 flex flex-col gap-2">
+    <p class="text-[11px] font-bold text-slate-500 px-1">SwiftFind Support</p>
+    <a href="https://wa.me/2348128745721" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 px-3 rounded-xl text-center">
+      WhatsApp Chat
+    </a>
+    <a href="mailto:victoraustin09967@gmail.com" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2.5 px-3 rounded-xl text-center">
+      Email (Gmail)
+    </a>
+  </div>
 
+  <button onclick="document.getElementById('support-menu').classList.toggle('hidden')" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-3 rounded-full shadow-lg flex items-center gap-2 border border-slate-700">
+    <span>💬</span>
+    <span>Support</span>
+  </button>
+</div>
+  
   <script type="module" src="owner-flow.js"></script>
 </body>
 </html>
