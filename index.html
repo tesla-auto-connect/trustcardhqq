@@ -383,7 +383,7 @@
     if (e.target.id === 'privacyModal') closeLegalModal('privacyModal');
   });
 </script>
-<script>
+  <script>
   const API_BASE = "https://countriesnow.space";
 
   // Enhanced Nigerian LGA list so Anambra & major states show exact LGAs like Nnewi North / South
@@ -393,12 +393,24 @@
     "Abuja Federal Capital Territory": ["Garki", "Wuse", "Maitama", "Gwarinpa", "Kubwa", "Lugbe", "Abuja Municipal (AMAC)", "Bwari", "Gwagwalada"]
   };
 
-  // 1. Load all countries worldwide on page load (with Nigeria & key African hubs pinned at top)
+  // Fallback list of African & world countries if API is slow
+  const fallbackCountries = [
+    "Afghanistan", "Albania", "Algeria", "Angola", "Argentina", "Australia", "Austria",
+    "Benin", "Botswana", "Brazil", "Burkina Faso", "Burundi", "Cameroon", "Cape Verde",
+    "Central African Republic", "Chad", "China", "Congo", "Côte d'Ivoire", "DR Congo",
+    "Egypt", "Equatorial Guinea", "Eritrea", "Eswatini", "Ethiopia", "France", "Gabon",
+    "Gambia", "Germany", "Guinea", "Guinea-Bissau", "India", "Italy", "Japan", "Lesotho",
+    "Liberia", "Libya", "Madagascar", "Malawi", "Mali", "Mauritania", "Mauritius", "Morocco",
+    "Mozambique", "Namibia", "Netherlands", "Niger", "Senegal", "Seychelles", "Sierra Leone",
+    "Somalia", "South Sudan", "Spain", "Sudan", "Tanzania", "Togo", "Tunisia", "Turkey",
+    "Uganda", "United Arab Emirates", "Zambia", "Zimbabwe"
+  ];
+
+  // 1. Load all countries worldwide on page load
   async function initWorldwideCountries() {
     const countrySelect = document.getElementById("filter-country");
     const priorityCountries = ["Nigeria", "Ghana", "Kenya", "South Africa", "Rwanda", "United Kingdom", "United States", "Canada"];
 
-    // Add priority countries immediately for instant mobile UX
     priorityCountries.forEach(c => {
       const opt = document.createElement("option");
       opt.value = c;
@@ -408,28 +420,32 @@
 
     const divider = document.createElement("option");
     divider.disabled = true;
-    divider.textContent = "────────── All Countries ──────────";
+    divider.textContent = "── Scroll Down for All Countries ──";
     countrySelect.appendChild(divider);
 
+    let allNames = [];
     try {
-      const res = await fetch(`${API_BASE}/iso`);
-      const json = await res.json();
-      if (!json.error && Array.isArray(json.data)) {
-        json.data
-          .map(item => item.name)
-          .sort()
-          .forEach(name => {
-            if (!priorityCountries.includes(name)) {
-              const opt = document.createElement("option");
-              opt.value = name;
-              opt.textContent = name;
-              countrySelect.appendChild(opt);
-            }
-          });
+      const res = await fetch("https://restcountries.com");
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        allNames = data.map(c => c.name.common);
       }
     } catch (err) {
-      console.warn("Could not load full country list:", err);
+      console.warn("Using built-in worldwide country fallback.");
+      allNames = fallbackCountries;
     }
+
+    if (allNames.length === 0) allNames = fallbackCountries;
+
+    allNames
+      .filter(name => !priorityCountries.includes(name))
+      .sort((a, b) => a.localeCompare(b))
+      .forEach(name => {
+        const opt = document.createElement("option");
+        opt.value = name;
+        opt.textContent = name;
+        countrySelect.appendChild(opt);
+      });
   }
 
   // 2. Load all States/Regions for the selected Country
@@ -491,7 +507,6 @@
     hubSelect.classList.remove("hidden");
     hubSelect.innerHTML = '<option value="">Loading cities / LGAs...</option>';
 
-    // Check Nigerian LGA override first (e.g., Anambra State -> Nnewi North, Nnewi South)
     if (country === "Nigeria" && nigeriaLGAOverride[state]) {
       hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
       nigeriaLGAOverride[state].forEach(lga => {
@@ -530,9 +545,9 @@
     if (typeof renderLiveDirectory === "function") renderLiveDirectory();
   }
 
-  // Start loading worldwide countries immediately
   initWorldwideCountries();
-</script>
+        </script>
+  
 
 <script type="module" src="owner-flow.js"></script>
 </body>
