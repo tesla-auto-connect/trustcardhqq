@@ -35,16 +35,20 @@
     <!-- Search & Filter Bar -->
     <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
       <input id="search-input" oninput="renderLiveDirectory()" type="text" placeholder="Search business, auto parts, plumber..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
-      <select id="filter-hub" onchange="renderLiveDirectory()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-        <option value="">All Cities / Hubs</option>
-        <option value="Nnewi">Nnewi</option>
-        <option value="Onitsha">Onitsha</option>
-        <option value="Awka">Awka</option>
-        <option value="Enugu">Enugu</option>
-        <option value="Lagos">Lagos</option>
-        <option value="Abuja">Abuja</option>
-        <option value="Worldwide">Worldwide</option>
-      </select>
+              <!-- 1. Worldwide Country Dropdown -->
+        <select id="filter-country" onchange="loadStatesWorldwide()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
+          <option value="">All Countries (Worldwide)</option>
+        </select>
+
+        <!-- 2. State / Province Dropdown -->
+        <select id="filter-state" onchange="loadCitiesWorldwide()" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
+          <option value="">All States / Regions</option>
+        </select>
+
+        <!-- 3. City / LGA Dropdown -->
+        <select id="filter-hub" onchange="if(typeof renderLiveDirectory==='function') renderLiveDirectory();" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
+          <option value="">All Cities / LGAs</option>
+        </select>
       <select id="filter-category" onchange="renderLiveDirectory()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
         <option value="">All Categories / Handwork</option>
       </select>
@@ -253,8 +257,8 @@
         <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP VERIFIED</span>
         <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
       </div>
-      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Get the Gold Verified Badge (₦5,000/mo)</h3>
-      <p class="text-xs text-slate-600 mb-4">We verify your physical shop/CAC so distant buyers trust you immediately and pin your card to the top.</p>
+      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Get the Gold Verified Badge (₦5,000 / ~$3.50/mo)</h3>
+      <p class="text-xs text-slate-600 mb-4">We verify your physical shop/business registration so distant buyers trust you immediately and pin your card to the top.</p>
       <a href="https://paystack.shop/pay/ablb7o0b9" target="_blank" onclick="requestVerification()" class="block text-center w-full gold-badge font-bold py-3 rounded-xl shadow">
         Pay ₦5,000 on Paystack to Activate ★
       </a>
@@ -266,28 +270,270 @@
     <span id="toast-msg">Saved!</span>
   </div>
 
-  <!-- FOOTER -->
-  <footer class="border-t border-slate-200 bg-white mt-12 py-6 text-center text-xs text-slate-500">
-    © 2026 Swift Find Nigeria (swiftfindhq.com.ng) • Nnewi & Nationwide Business Directory
-  </footer>
+<!-- FOOTER -->
+<footer class="border-t border-slate-200 bg-white py-8 px-4 text-center text-xs text-slate-500">
+  <p class="font-semibold text-slate-700 mb-2">&copy; 2026 SwiftFind HQ — Connecting Africa to Trusted Local Services</p>
+  <div class="flex flex-wrap justify-center items-center gap-3">
+    <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="text-emerald-600 hover:underline font-semibold">Terms of Service</a>
+    <span>•</span>
+    <a href="javascript:void(0)" onclick="openLegalModal('privacyModal')" class="text-emerald-600 hover:underline font-semibold">Privacy Policy</a>
+    <span>•</span>
+    <a href="https://wa.me/2348128745721" target="_blank" class="text-emerald-600 hover:underline font-semibold">WhatsApp Support</a>
+    <span>•</span>
+    <a href="mailto:victoraustin09967@gmail.com" class="text-emerald-600 hover:underline font-semibold">Email Us</a>
+  </div>
+</footer>
+
 <!-- FLOATING SUPPORT BUTTON -->
-<div class="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-2">
-  <div id="support-menu" class="hidden bg-white border border-slate-200 rounded-2xl shadow-xl p-3 w-48 flex flex-col gap-2">
-    <p class="text-[11px] font-bold text-slate-500 px-1">SwiftFind Support</p>
-    <a href="https://wa.me/2348128745721" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 px-3 rounded-xl text-center">
+<div class="fixed bottom-5 right-5 z-50 flex flex-col items-end">
+  <div id="support-menu" class="hidden bg-white border border-slate-200 rounded-xl shadow-lg p-3 mb-2 w-48 space-y-2">
+    <p class="text-[11px] font-bold text-slate-500 uppercase">Need Help?</p>
+    <a href="https://wa.me/2348128745721" target="_blank" class="block text-xs font-semibold text-emerald-600 hover:underline">
       WhatsApp Chat
     </a>
-    <a href="mailto:victoraustin09967@gmail.com" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2.5 px-3 rounded-xl text-center">
+    <a href="mailto:victoraustin09967@gmail.com" class="block text-xs font-semibold text-slate-700 hover:underline">
       Email (Gmail)
     </a>
   </div>
 
-  <button onclick="document.getElementById('support-menu').classList.toggle('hidden')" class="bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-3 rounded-full shadow-lg flex items-center gap-2 border border-slate-700">
+  <button onclick="document.getElementById('support-menu').classList.toggle('hidden')" class="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2.5 rounded-full shadow-lg text-xs font-bold flex items-center gap-2">
     <span>💬</span>
     <span>Support</span>
   </button>
 </div>
-  
-  <script type="module" src="owner-flow.js"></script>
+
+<!-- TERMS OF SERVICE MODAL -->
+<div id="termsModal" style="display: none;" class="fixed inset-0 bg-black/60 z-50 items-center justify-center p-4">
+  <div class="bg-white max-w-xl w-full max-h-[85vh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative text-left">
+    <button onclick="closeLegalModal('termsModal')" class="absolute top-4 right-4 bg-slate-100 hover:bg-slate-200 rounded-lg px-3 py-1 text-xs font-bold text-slate-700">✕ Close</button>
+    
+    <h2 class="text-xl font-extrabold text-slate-900">Terms of Service</h2>
+    <p class="text-[11px] text-slate-400 mb-4">Last Updated: December 2026</p>
+
+    <div class="space-y-3 text-xs text-slate-600 leading-relaxed">
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">1. About SwiftFind HQ</h3>
+        <p>SwiftFind HQ ("we," "our," or "us") operates a pan-African online business directory connecting customers with independent service providers and vendors across Africa.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">2. Platform Role &amp; Disclaimer</h3>
+        <p>SwiftFind HQ reviews basic business details of listed vendors; however, we are not a party to any transaction, repair, delivery, or service agreement made directly between a customer and a vendor. Customers are advised to confirm pricing and request live video verification before sending direct payments to vendors.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">3. Vendor Activation &amp; Paystack Payments</h3>
+        <p>Business owners paying for listing activation or featured placement via Paystack agree to provide accurate, lawful business details. Activation fees are non-refundable once a listing is reviewed and published.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">4. Prohibited Activities</h3>
+        <p>Users and vendors may not list fraudulent services, stolen goods, or misleading contact details. We reserve the right to suspend any listing that violates our trust standards.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">5. Contact Us</h3>
+        <p>For support or verification inquiries, email <a href="mailto:victoraustin09967@gmail.com" class="text-emerald-600 underline">victoraustin09967@gmail.com</a> or message us on WhatsApp at +234 812 874 5721.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PRIVACY POLICY MODAL -->
+<div id="privacyModal" style="display: none;" class="fixed inset-0 bg-black/60 z-50 items-center justify-center p-4">
+  <div class="bg-white max-w-xl w-full max-h-[85vh] overflow-y-auto rounded-2xl p-6 shadow-2xl relative text-left">
+    <button onclick="closeLegalModal('privacyModal')" class="absolute top-4 right-4 bg-slate-100 hover:bg-slate-200 rounded-lg px-3 py-1 text-xs font-bold text-slate-700">✕ Close</button>
+    
+    <h2 class="text-xl font-extrabold text-slate-900">Privacy Policy</h2>
+    <p class="text-[11px] text-slate-400 mb-4">Last Updated: December 2026</p>
+
+    <div class="space-y-3 text-xs text-slate-600 leading-relaxed">
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">1. Information We Collect</h3>
+        <p>When you browse SwiftFind HQ, submit a business listing, or pay for activation, we collect your name, business name, WhatsApp phone number, email address, city/country, and payment confirmation details.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">2. How We Use Your Information</h3>
+        <p>We use your information to verify and publish business listings, connect customers with service providers, process activation payments via Paystack, and prevent fraud.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">3. Payment Security</h3>
+        <p>All online payments are processed securely by <strong>Paystack</strong>. SwiftFind HQ does not store your debit or credit card details on our servers.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">4. Data Sharing &amp; Protection</h3>
+        <p>We do not sell your personal information to third parties. Business phone numbers and locations submitted for directory listings are displayed publicly so customers can contact you.</p>
+      </div>
+      <div>
+        <h3 class="font-bold text-slate-900 text-sm">5. Your Rights &amp; Contact</h3>
+        <p>You may request to update or remove your business listing or personal data anytime by emailing <a href="mailto:victoraustin09967@gmail.com" class="text-emerald-600 underline">victoraustin09967@gmail.com</a>.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- LEGAL MODAL SCRIPT -->
+<script>
+  function openLegalModal(id) {
+    const modal = document.getElementById(id);
+    modal.style.display = 'flex';
+  }
+  function closeLegalModal(id) {
+    const modal = document.getElementById(id);
+    modal.style.display = 'none';
+  }
+  window.addEventListener('click', function(e) {
+    if (e.target.id === 'termsModal') closeLegalModal('termsModal');
+    if (e.target.id === 'privacyModal') closeLegalModal('privacyModal');
+  });
+</script>
+<script>
+  const API_BASE = "https://countriesnow.space";
+
+  // Enhanced Nigerian LGA list so Anambra & major states show exact LGAs like Nnewi North / South
+  const nigeriaLGAOverride = {
+    "Anambra State": ["Nnewi North", "Nnewi South", "Onitsha North", "Onitsha South", "Awka South", "Awka North", "Idemili North", "Idemili South", "Ihiala", "Aguata", "Orumba North", "Orumba South", "Ekwusigo", "Anaocha", "Njikoka", "Dunukofia", "Oyi", "Ayamelum", "Anambra East", "Anambra West", "Ogbaru"],
+    "Lagos State": ["Ikeja", "Lekki", "Victoria Island", "Surulere", "Yaba", "Alaba / Ojo", "Amuwo-Odofin", "Ikorodu", "Epe", "Badagry", "Eti-Osa", "Alimosho"],
+    "Abuja Federal Capital Territory": ["Garki", "Wuse", "Maitama", "Gwarinpa", "Kubwa", "Lugbe", "Abuja Municipal (AMAC)", "Bwari", "Gwagwalada"]
+  };
+
+  // 1. Load all countries worldwide on page load (with Nigeria & key African hubs pinned at top)
+  async function initWorldwideCountries() {
+    const countrySelect = document.getElementById("filter-country");
+    const priorityCountries = ["Nigeria", "Ghana", "Kenya", "South Africa", "Rwanda", "United Kingdom", "United States", "Canada"];
+
+    // Add priority countries immediately for instant mobile UX
+    priorityCountries.forEach(c => {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = c;
+      countrySelect.appendChild(opt);
+    });
+
+    const divider = document.createElement("option");
+    divider.disabled = true;
+    divider.textContent = "────────── All Countries ──────────";
+    countrySelect.appendChild(divider);
+
+    try {
+      const res = await fetch(`${API_BASE}/iso`);
+      const json = await res.json();
+      if (!json.error && Array.isArray(json.data)) {
+        json.data
+          .map(item => item.name)
+          .sort()
+          .forEach(name => {
+            if (!priorityCountries.includes(name)) {
+              const opt = document.createElement("option");
+              opt.value = name;
+              opt.textContent = name;
+              countrySelect.appendChild(opt);
+            }
+          });
+      }
+    } catch (err) {
+      console.warn("Could not load full country list:", err);
+    }
+  }
+
+  // 2. Load all States/Regions for the selected Country
+  async function loadStatesWorldwide() {
+    const country = document.getElementById("filter-country").value;
+    const stateSelect = document.getElementById("filter-state");
+    const hubSelect = document.getElementById("filter-hub");
+
+    stateSelect.innerHTML = '<option value="">Loading states...</option>';
+    hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+    hubSelect.classList.add("hidden");
+
+    if (!country) {
+      stateSelect.classList.add("hidden");
+      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+      return;
+    }
+
+    stateSelect.classList.remove("hidden");
+
+    try {
+      const res = await fetch(`${API_BASE}/states`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ country: country })
+      });
+      const json = await res.json();
+
+      stateSelect.innerHTML = '<option value="">All States / Regions</option>';
+      if (!json.error && json.data && json.data.states.length > 0) {
+        json.data.states.forEach(st => {
+          const opt = document.createElement("option");
+          opt.value = st.name;
+          opt.textContent = st.name;
+          stateSelect.appendChild(opt);
+        });
+      } else {
+        stateSelect.classList.add("hidden");
+      }
+    } catch (err) {
+      stateSelect.innerHTML = '<option value="">All States / Regions</option>';
+    }
+
+    if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+  }
+
+  // 3. Load all Cities/LGAs for the selected State
+  async function loadCitiesWorldwide() {
+    const country = document.getElementById("filter-country").value;
+    const state = document.getElementById("filter-state").value;
+    const hubSelect = document.getElementById("filter-hub");
+
+    if (!state) {
+      hubSelect.classList.add("hidden");
+      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+      return;
+    }
+
+    hubSelect.classList.remove("hidden");
+    hubSelect.innerHTML = '<option value="">Loading cities / LGAs...</option>';
+
+    // Check Nigerian LGA override first (e.g., Anambra State -> Nnewi North, Nnewi South)
+    if (country === "Nigeria" && nigeriaLGAOverride[state]) {
+      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+      nigeriaLGAOverride[state].forEach(lga => {
+        const opt = document.createElement("option");
+        opt.value = lga;
+        opt.textContent = lga;
+        hubSelect.appendChild(opt);
+      });
+      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+      return;
+    }
+
+    try {
+      const res = await fetch(`${API_BASE}/state/cities`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ country: country, state: state })
+      });
+      const json = await res.json();
+
+      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+      if (!json.error && Array.isArray(json.data) && json.data.length > 0) {
+        json.data.forEach(city => {
+          const opt = document.createElement("option");
+          opt.value = city;
+          opt.textContent = city;
+          hubSelect.appendChild(opt);
+        });
+      } else {
+        hubSelect.classList.add("hidden");
+      }
+    } catch (err) {
+      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+    }
+
+    if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+  }
+
+  // Start loading worldwide countries immediately
+  initWorldwideCountries();
+</script>
+
+<script type="module" src="owner-flow.js"></script>
 </body>
 </html>
