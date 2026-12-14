@@ -90,14 +90,34 @@ window.toggleAuthMode = () => window.openAuth(!isSignupMode);
 
 window.handleEmailAuth = async (e) => {
   e.preventDefault();
+    document.getElementById("login-error-msg")?.classList.add("hidden");
   const email = document.getElementById("auth-email").value.trim();
   const pass = document.getElementById("auth-password").value;
   try {
     if (isSignupMode) await createUserWithEmailAndPassword(auth, email, pass);
     else await signInWithEmailAndPassword(auth, email, pass);
     window.showView("dashboard");
-  } catch (err) { alert(err.message); }
-};
+    } catch (err) {
+    const errorBox = document.getElementById("login-error-msg");
+    let msg = "Something went wrong. Please check your details and try again.";
+
+    if (err.code === "auth/invalid-credential" || err.code === "auth/wrong-password" || err.code === "auth/user-not-found") {
+      msg = "Incorrect email or password. Please double-check and try again.";
+    } else if (err.code === "auth/email-already-in-use") {
+      msg = "An account with this email already exists. Please log in instead.";
+    } else if (err.code === "auth/weak-password") {
+      msg = "Password is too weak. Please use at least 6 characters.";
+    } else if (err.code === "auth/invalid-email") {
+      msg = "Please enter a valid email address.";
+    } else if (err.code === "auth/too-many-requests") {
+      msg = "Too many failed attempts. Please wait a few minutes and try again.";
+    }
+
+    if (errorBox) {
+      errorBox.textContent = msg;
+      errorBox.classList.remove("hidden");
+    }
+  };
 
 window.handleGoogleAuth = async () => {
   try {
@@ -112,7 +132,7 @@ window.logoutUser = async () => {
 };
 
 async function loadUserDashboard() {
-  document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
+    document.getElementById("dashboard-user-email").textContent = currentUser.email;
   const snap = await getDoc(doc(db, "businesses", currentUser.uid));
   if (snap.exists()) {
     const b = snap.data();
