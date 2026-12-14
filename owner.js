@@ -312,8 +312,14 @@ window.renderLiveDirectory = () => {
       }))
     : [];
 
-  const allBusinesses = [...firebaseBusinesses, ...legacyBusinesses];
-
+    let displayFirebase = firebaseBusinesses;
+  if (firebaseBusinesses.length > 0) {
+    try { localStorage.setItem("sf_cache", JSON.stringify(firebaseBusinesses)); } catch (e) {}
+  } else {
+    try { displayFirebase = JSON.parse(localStorage.getItem("sf_cache") || "[]"); } catch (e) {}
+  }
+  const allBusinesses = [...displayFirebase, ...legacyBusinesses];
+  
   const filtered = allBusinesses
     .filter(b =>
       (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
