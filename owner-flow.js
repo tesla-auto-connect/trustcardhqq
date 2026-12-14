@@ -1,10 +1,10 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc,updateDoc, getDoc, onSnapshot,query,limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { initializeApp } from "https://gstatic.com/firebasejs/11.0.2/firebase-appjs",";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://gstatic.com";
+import { getFirestore, collection, doc, setDoc, updateDoc, getDoc, onSnapshot, query, limit } from "https://gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
-  authDomain: "swiftfind-cacc3.firebaseapp.com",
+  authDomain: "https://firebaseapp.com/firebasejs/11.0.2/firebase-firestorejs",
   projectId: "swiftfind-cacc3",
   storageBucket: "swiftfind-cacc3.firebasestorage.app",
   messagingSenderId: "602060955597",
@@ -16,6 +16,88 @@ const auth = getAuth(app);
 const db = getFirestore(app);
 const googleProvider = new GoogleAuthProvider();
 
+function injectTopSafetyTicker() {
+  if (document.getElementById("swift-top-ticker")) return;
+
+  const style = document.createElement("style");
+  style.textContent = `
+    @keyframes swiftMarquee {
+      0% { transform: translateX(0%); }
+      100% { transform: translateX(-50%); }
+    }
+    #swift-top-ticker {
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 0;
+      overflow: hidden;
+      white-space: nowrap;
+      border-bottom: 1px solid #1e293b;
+      position: relative;
+      z-index: 9999;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #swift-top-ticker .ticker-track {
+      display: inline-block;
+      white-space: nowrap;
+      animation: swiftMarquee 28s linear infinite;
+    }
+    #swift-top-ticker:hover .ticker-track {
+      animation-play-state: paused;
+    }
+    #swift-top-ticker .ticker-item {
+      display: inline-block;
+      padding-right: 48px;
+    }
+    #swift-top-ticker .badge-warn {
+      background: #f59e0b;
+      color: #0f172a;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      margin-right: 8px;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+  `;
+  document.head.appendChild(style);
+
+  const msg = '<span class="badge-warn">Buyer Safety Notice</span> Before making any payment or purchasing any product from a seller, please inspect the item in person at their physical shop or request a live video verification first. SwiftFind HQ connects buyers directly with independent vendors and does not process product payments.';
+
+  const ticker = document.createElement("div");
+  ticker.id = "swift-top-ticker";
+  ticker.innerHTML = '<div class="ticker-track"><span class="ticker-item">' + msg + '</span><span class="ticker-item">' + msg + '</span></div>';
+
+  document.body.insertBefore(ticker, document.body.firstChild);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", injectTopSafetyTicker);
+} else {
+  injectTopSafetyTicker();
+}
+
+window.showToast = function (title, message = "", type = "success") {
+  const existing = document.getElementById("swift-toast");
+  if (existing) existing.remove();
+
+  const isError = type === "error";
+  const borderColor = isError ? "#dc2626" : "#059669";
+  const icon = isError ? "⚠️" : "✅";
+
+  const toast = document.createElement("div");
+  toast.id = "swift-toast";
+  toast.style.cssText = "position:fixed; top:46px; left:16px; right:16px; max-width:420px; margin:0 auto; background:#ffffff; color:#0f172a; border-left:5px solid " + borderColor + "; border-radius:14px; padding:16px 18px; box-shadow:0 15px 35px rgba(0,0,0,0.22); z-index:99999; font-family:system-ui,-apple-system,sans-serif;";
+
+  const msgHtml = message ? '<span style="display:block; font-size:13px; color:#475569; line-height:1.45;">' + message + '</span>' : "";
+  toast.innerHTML = '<div style="display:flex; align-items:flex-start; justify-content:space-between; gap:12px;"><div style="display:flex; gap:10px; align-items:flex-start;"><span style="font-size:20px; line-height:1.2;">' + icon + '</span><div><strong style="display:block; font-size:15px; font-weight:800; color:#0f172a; margin-bottom:3px;">' + title + '</strong>' + msgHtml + '</div></div><button onclick="this.closest(\'#swift-toast\').remove()" style="background:none; border:none; font-size:18px; color:#94a3b8; cursor:pointer; padding:0; line-height:1;">✕</button></div>';
+
+  document.body.appendChild(toast);
+  setTimeout(() => {
+    if (toast.parentNode) toast.remove();
+  }, 5000);
+};
 const CATEGORIES = [
   "Auto Spare Parts & Accessories", "Auto Mechanic & Rewire", "Electricals & Solar Installation",
   "Building Materials & Plumbing", "Phone & Laptop Repairs", "Fashion Designer & Tailor",
@@ -46,7 +128,6 @@ let uploadedPhotoBase64 = "";
 });
 
 onSnapshot(query(collection(db, "businesses"), limit(100)), (snapshot) => {
-
   firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
   window.renderLiveDirectory();
   if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
@@ -93,21 +174,32 @@ window.handleEmailAuth = async (e) => {
   const email = document.getElementById("auth-email").value.trim();
   const pass = document.getElementById("auth-password").value;
   try {
-    if (isSignupMode) await createUserWithEmailAndPassword(auth, email, pass);
-    else await signInWithEmailAndPassword(auth, email, pass);
+    if (isSignupMode) {
+      await createUserWithEmailAndPassword(auth, email, pass);
+      showToast("Account Created!", "Welcome to SwiftFind HQ. Complete your shop profile below to go live.");
+    } else {
+      await signInWithEmailAndPassword(auth, email, pass);
+      showToast("Welcome Back!", "You are logged into your business dashboard.");
+    }
     window.showView("dashboard");
-  } catch (err) { alert(err.message); }
+  } catch (err) {
+    showToast("Authentication Error", err.message, "error");
+  }
 };
 
 window.handleGoogleAuth = async () => {
   try {
     await signInWithPopup(auth, googleProvider);
+    showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
     window.showView("dashboard");
-  } catch (err) { alert(err.message); }
+  } catch (err) {
+    showToast("Google Sign-In Failed", err.message, "error");
+  }
 };
 
 window.logoutUser = async () => {
   await signOut(auth);
+  showToast("Logged Out", "You have been signed out safely.");
   window.showView("home");
 };
 
@@ -158,110 +250,7 @@ window.handlePhotoUpload = (e) => {
   };
   reader.readAsDataURL(file);
 };
-
-
-window.saveAndPublishBusiness = async (e) => {
-  e.preventDefault();
-  if (!currentUser) return;
-  const btn = document.getElementById("save-biz-btn");
-  btn.disabled = true;
-  btn.textContent = "Publishing...";
-  try {
-    await setDoc(doc(db, "businesses", currentUser.uid), {
-      ownerUid: currentUser.uid,
-      name: document.getElementById("biz-name").value.trim(),
-      category: document.getElementById("biz-category").value,
-      hub: document.getElementById("biz-hub").value,
-      address: document.getElementById("biz-address").value.trim(),
-      whatsapp: document.getElementById("biz-whatsapp").value.replace(/\D/g, ""),
-      phone: document.getElementById("biz-phone").value.trim(),
-      hours: document.getElementById("biz-hours").value.trim(),
-      description: document.getElementById("biz-desc").value.trim(),
-      cac: document.getElementById("biz-cac").value.trim(),
-      photo: uploadedPhotoBase64,
-              verified: false,
-        ownerEmail: currentUser.email || "",
-        createdAt: Date.now()
-      }, { merge: true });
-    showToast("Published! Your business is now LIVE.");
-  } catch (err) { alert(err.message); }
-  btn.disabled = false;
-  btn.textContent = "Save & Publish Business";
-};
-
-window.renderLiveDirectory = () => {
-  const q = (document.getElementById("search-input")?.value || "").toLowerCase();
-  const hub = document.getElementById("filter-hub")?.value || "";
-  const cat = document.getElementById("filter-category")?.value || "";
-
-  // Pull in your existing businesses and images from app.js + live Firebase businesses
-  const legacyBusinesses = (typeof businesses !== "undefined" && Array.isArray(businesses))
-    ? businesses.map(b => ({
-        name: b.name || "",
-        category: b.category || "",
-        hub: b.city || b.hub || "",
-        address: b.address || "",
-        whatsapp: b.phone || b.whatsapp || "",
-        phone: b.phone || "",
-        hours: b.hours || "",
-        description: b.desc || b.description || "",
-        photo: b.image || b.photo || "",
-        verified: b.featured || b.verified || false
-      }))
-    : [];
-
-  const allBusinesses = [...firebaseBusinesses, ...legacyBusinesses];
-
-  const filtered = allBusinesses
-    .filter(b =>
-      (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
-      (!hub || b.hub === hub) &&
-      (!cat || b.category === cat)
-    )
-    .sort((a, b) => (b.verified === true) - (a.verified === true));
-
-  const countEl = document.getElementById("business-count");
-  if (countEl) countEl.textContent = filtered.length;
-
-  const grid = document.getElementById("directory-grid");
-  if (!grid) return;
-
-  if (!filtered.length) {
-    grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm">No businesses match your filter.</div>';
-    return;
-  }
-
-  grid.innerHTML = filtered.map(b => `
-    <div class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} shadow-sm overflow-hidden flex flex-col justify-between">
-      ${b.photo ? `<img src="${b.photo}" alt="${b.name}" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
-      <div class="p-4">
-        <div class="flex justify-between items-start gap-2 mb-2">
-          <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${b.category}</span>
-          ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full shrink-0">★ Top Verified</span>' : ''}
-        </div>
-        <h3 class="font-extrabold text-base text-slate-900">${b.name}</h3>
-        <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${b.description}</p>
-        <div class="mt-3 space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
-          <div><strong>${b.hub}:</strong> ${b.address}</div>
-          <div>${b.hours}</div>
-        </div>
-      </div>
-      <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-  <a href="https://wa.me/${b.whatsapp.replace(/^0/, '234').replace(/\D/g, '')}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFind Nigeria (swiftfindhq.com.ng) and would like to make an inquiry.`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 rounded-xl text-center">WhatsApp</a>
-  <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold py-2.5 rounded-xl text-center">Call Direct</a>
-  <a href="mailto:victoraustin09967@gmail.com?subject=Support%20${encodeURIComponent(b.name)}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2.5 rounded-xl text-center">Gmail</a>
-</div>
-
-
-    </div>
-  `).join("");
-};
-
-window.openVerifyModal = () => document.getElementById("verify-modal").classList.remove("hidden");
-// ==========================================
-// 3-DAY FOLLOW-UP & OPTIONAL HANDS-OFF BADGE
-// ==========================================
-window.getThreeDayPendingVendors = function () {
+  window.getThreeDayPendingVendors = function () {
   const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
   const now = Date.now();
 
@@ -296,9 +285,7 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
   await updateDoc(doc(db, "businesses", bizId), { followUpSent: true });
   window.location.href = `mailto:${ownerEmail}?subject=${subject}&body=${body}`;
 };
-// ==========================================
-// PRIVATE ADMIN 3-DAY FOLLOW-UP PANEL
-// ==========================================
+
 window.renderAdminFollowUpPanel = function () {
   if (!currentUser || currentUser.email !== "victoraustin09967@gmail.com") return;
 
