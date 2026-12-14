@@ -157,6 +157,13 @@ window.handlePhotoUpload = (e) => {
   reader.readAsDataURL(file);
 };
 
+window.showToast = (msg) => {
+  const toast = document.createElement("div");
+  toast.textContent = msg;
+  toast.className = "fixed bottom-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white text-xs font-bold px-4 py-3 rounded-xl shadow-lg z-50";
+  document.body.appendChild(toast);
+  setTimeout(() => toast.remove(), 3000);
+};
 
 window.saveAndPublishBusiness = async (e) => {
   e.preventDefault();
