@@ -416,7 +416,7 @@ window.renderLiveDirectory = () => {
     </div>
   `).join("");
 };
-
+if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
 window.openVerifyModal = () => document.getElementById("verify-modal").classList.remove("hidden");
 
 window.getThreeDayPendingVendors = function () {
