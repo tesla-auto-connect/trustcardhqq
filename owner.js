@@ -463,3 +463,50 @@ document.addEventListener("DOMContentLoaded", function () {
     window.addEventListener(evt, loadDeferredScripts, { once: true, passive: true });
   });
 });
+(function () {
+  const CACHE_KEY = "swiftfind_dir_cache_v1";
+
+  // 1. Automatically lazy-load shop photos as soon as the directory injects them
+  const observer = new MutationObserver((mutations) => {
+    mutations.forEach((m) => {
+      m.addedNodes.forEach((node) => {
+        if (node.nodeType === 1) {
+          const imgs = node.tagName === "IMG" ? [node] : node.querySelectorAll("img");
+          imgs.forEach((img) => {
+            if (!img.hasAttribute("loading")) {
+              img.setAttribute("loading", "lazy");
+              img.setAttribute("decoding", "async");
+            }
+          });
+        }
+      });
+    });
+  });
+
+  if (document.body) {
+    observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  // 2. Helper functions to save & instantly load cached directory data
+  window.saveSwiftFindCache = function (listingsArray) {
+    try {
+      localStorage.setItem(CACHE_KEY, JSON.stringify({
+        time: Date.now(),
+        data: listingsArray
+      }));
+    } catch (e) {}
+  };
+
+  window.getSwiftFindCache = function () {
+    try {
+      const raw = localStorage.getItem(CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      // Cache stays valid for 1 hour (3600000 ms)
+      if (Date.now() - parsed.time > 3600000) return null;
+      return parsed.data;
+    } catch (e) {
+      return null;
+    }
+  };
+})();
