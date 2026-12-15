@@ -439,3 +439,27 @@ window.renderAdminFollowUpPanel = function () {
     </div>
   `;
 };
+document.addEventListener("DOMContentLoaded", function () {
+  // 1. Automatically lazy-load all images and iframes below the fold
+  const mediaElements = document.querySelectorAll("img, iframe");
+  mediaElements.forEach((el, index) => {
+    // Skip the first 2 images so your top banner/logo loads immediately
+    if (index > 1 && !el.hasAttribute("loading")) {
+      el.setAttribute("loading", "lazy");
+    }
+  });
+
+  // 2. Defer heavy third-party widgets (chatbots, analytics) until user interaction
+  let scriptsLoaded = false;
+  function loadDeferredScripts() {
+    if (scriptsLoaded) return;
+    scriptsLoaded = true;
+
+    // If you have heavy tracking/chat scripts, trigger them here
+    window.dispatchEvent(new Event("userInteracted"));
+  }
+
+  ["scroll", "mousemove", "touchstart", "keydown"].forEach((evt) => {
+    window.addEventListener(evt, loadDeferredScripts, { once: true, passive: true });
+  });
+});
