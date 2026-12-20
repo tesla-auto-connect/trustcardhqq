@@ -308,6 +308,9 @@
       <input id="generatedRefUrl" type="text" readonly class="flex-1 px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700" />
       <button type="button" onclick="copySwiftRefLink()" class="bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-bold">Copy</button>
     </div>
+        <div id="refCopySuccess" class="hidden mt-3 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold">
+      ✅ Copied successful! You can now share with friends to win free badges for 15 real business users you bring.
+        </div>
   </div>
 </section>
 <script>
@@ -338,7 +341,10 @@
     linkInput.select();
     linkInput.setSelectionRange(0, 99999);
     navigator.clipboard.writeText(linkInput.value);
-    alert("Referral link copied! Share it on WhatsApp.");
+        const successMsg = document.getElementById("refCopySuccess");
+    if (successMsg) {
+      successMsg.classList.remove("hidden");
+    }
   }
     </script>
   
