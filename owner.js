@@ -143,7 +143,7 @@ let uploadedPhotoBase64 = "";
             }
           });
         }
-      });
+      })
     });
   });
 
@@ -332,7 +332,8 @@ window.saveAndPublishBusiness = async (e) => {
       photo: uploadedPhotoBase64,
       verified: existingData.verified === true,
       ownerEmail: currentUser.email || "",
-      createdAt: existingData.createdAt || Date.now()
+      createdAt:existingData.createdAt || Date.now(),
+        referredBy: existingData.referredBy || localStorage.getItem("swiftfind_referrer") || ""
     }, { merge: true });
 
     showToast(
