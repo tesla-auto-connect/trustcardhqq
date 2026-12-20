@@ -302,11 +302,11 @@
     <p class="text-sm text-slate-600 mt-1">Enter your name or phone number to generate your personal referral link.</p>
     <div class="flex flex-col sm:flex-row gap-2 mt-4">
       <input id="refNameInput" type="text" placeholder="Enter your name (e.g. Chinedu)" class="flex-1 px-4 py-2.5 border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-amber-500" />
-      <button onclick="generateMyRefLink()" class="bg-[#0B132B] text-white px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-800">Get Referral Link</button>
+      <button type="button" onclick="createSwiftRefLink()" class="bg-[#0B132B] text-white px-5 py-2.5 rounded-xl text-sm font-semibold hover:bg-slate-800">Get Referral Link</button>
     </div>
     <div id="refLinkResult" class="hidden mt-3 flex gap-2">
       <input id="generatedRefUrl" type="text" readonly class="flex-1 px-3 py-2 bg-slate-100 border border-slate-200 rounded-lg text-xs text-slate-700" />
-      <button onclick="copyRefLink()" class="bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-bold">Copy</button>
+      <button type="button" onclick="copySwiftRefLink()" class="bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-bold">Copy</button>
     </div>
   </div>
 </section>
@@ -318,7 +318,7 @@
     }
   })();
 
-  function generateMyRefLink() {
+  function createSwiftRefLink() {
     const input = document.getElementById("refNameInput");
     const outputBox = document.getElementById("refLinkResult");
     const linkInput = document.getElementById("generatedRefUrl");
@@ -333,14 +333,14 @@
     outputBox.classList.remove("hidden");
   }
 
-  function copyRefLink() {
+  function copySwiftRefLink() {
     const linkInput = document.getElementById("generatedRefUrl");
     linkInput.select();
     linkInput.setSelectionRange(0, 99999);
     navigator.clipboard.writeText(linkInput.value);
     alert("Referral link copied! Share it on WhatsApp.");
   }
-   </script>
+    </script>
   
 <!-- FOOTER -->
 <footer class="border-t border-slate-200 bg-white py-8 px-4 text-center text-xs text-slate-500">
