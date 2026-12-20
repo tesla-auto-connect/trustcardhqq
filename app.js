@@ -233,13 +233,26 @@ function updateAdminDashboard() {
   `).join("");
 }
 
-// Google Sheet Auto-Sync
-// Expected Columns: Timestamp | Name | Category | City | Desc | Phone | Address | Hours | ImageURL | Featured
+// Google Sheet Auto-Sync (Instant Load + Background Refresh)
+const CACHE_KEY = "swiftfind_sheet_cache";
+const starterBusinesses = [...businesses];
+
 async function loadFromGoogleSheet() {
-  if (!GOOGLE_SHEET_CSV_URL) {
-    renderListings(businesses);
-    return;
+  // 1. Show cached listings (or starter businesses) immediately
+  const cached = localStorage.getItem(CACHE_KEY);
+  if (cached) {
+    try {
+      const parsedCache = JSON.parse(cached);
+      if (parsedCache.length > 0) {
+        businesses = [...parsedCache, ...starterBusinesses];
+      }
+    } catch (e) {}
   }
+  renderListings(businesses);
+
+  // 2. Fetch latest Google Sheet rows in the background
+  if (!GOOGLE_SHEET_CSV_URL) return;
+
   try {
     const res = await fetch(GOOGLE_SHEET_CSV_URL);
     const csv = await res.text();
@@ -256,18 +269,21 @@ async function loadFromGoogleSheet() {
         address: cols[6]?.trim() || "",
         hours: cols[7]?.trim() || "",
         image: cols[8]?.trim() || "",
-        featured: (cols[9]?.trim().toLowerCase() === "yes")
+        featured: (cols[9]?.trim().toLowerCase() === "yes" || cols[9]?.trim().toLowerCase() === "true")
       };
     }).filter(item => item && item.name);
 
     if (sheetItems.length > 0) {
-      businesses = [...sheetItems, ...businesses];
+      localStorage.setItem(CACHE_KEY, JSON.stringify(sheetItems));
+      businesses = [...sheetItems, ...starterBusinesses];
+      renderListings(businesses);
     }
   } catch (e) {
     console.error("Sheet load error:", e);
   }
-  renderListings(businesses);
 }
+
+loadFromGoogleSheet();
 
 loadFromGoogleSheet();
 document.addEventListener("DOMContentLoaded", () => {
@@ -316,29 +332,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   }
 
-  // 2. Enforce 10-Message Limit & Trigger Upgrade Popup
-  const MAX_FREE_MESSAGES = 10;
-  const STORAGE_KEY = "swiftfind_msg_count";
-
-  document.body.addEventListener("click", (e) => {
-    const waLink = e.target.closest('a[href*="wa.me"]');
-    if (!waLink) return;
-
-    // Allow unlimited clicks to your own admin/support WhatsApp number
-    if (waLink.href.includes("8128745721")) return;
-
-    let count = parseInt(localStorage.getItem(STORAGE_KEY) || "0", 10);
-
-    if (count >= MAX_FREE_MESSAGES) {
-      e.preventDefault();
-      const modal = document.getElementById("upgradeModal");
-      if (modal) modal.style.display = "flex";
-    } else {
-      count += 1;
-      localStorage.setItem(STORAGE_KEY, count.toString());
-    }
-  });
-});
+ 
   // 2. Enforce 10-Message Limit & Trigger Upgrade Popup
   const MAX_FREE_MESSAGES = 10;
   const STORAGE_KEY = "swiftfind_msg_count";
