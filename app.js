@@ -360,3 +360,38 @@ document.addEventListener("DOMContentLoaded", () => {
       localStorage.setItem(STORAGE_KEY, count.toString());
     }
   }, true); // "true" runs our check BEFORE any button's built-in onclick action!
+// --- REFERRAL LINK TRACKING & GENERATOR ---
+(function initReferralSystem() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const refCode = urlParams.get("ref");
+
+  // 1. Save referral code if visitor arrived via ?ref= link
+  if (refCode && refCode.trim() !== "") {
+    localStorage.setItem("swiftfind_referrer", refCode.trim());
+  }
+})();
+
+function generateMyRefLink() {
+  const input = document.getElementById("refNameInput");
+  const outputBox = document.getElementById("refLinkResult");
+  const linkInput = document.getElementById("generatedRefUrl");
+
+  if (!input || !input.value.trim()) {
+    alert("Please enter your name or phone number first.");
+    return;
+  }
+
+  const cleanCode = input.value.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+  const fullLink = `https://swiftfindhq.com.ng{cleanCode}`;
+
+  linkInput.value = fullLink;
+  outputBox.classList.remove("hidden");
+}
+
+function copyRefLink() {
+  const linkInput = document.getElementById("generatedRefUrl");
+  linkInput.select();
+  navigator.clipboard.writeText(linkInput.value);
+  alert("Referral link copied! Share it on WhatsApp.");
+}
+  
