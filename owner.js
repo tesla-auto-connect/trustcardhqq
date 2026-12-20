@@ -492,6 +492,32 @@ window.renderAdminFollowUpPanel = function () {
         `).join("")}
       </div>
     </div>
+        ${(() => {
+      const list = window.businesses || [];
+      const counts = {};
+      list.forEach(item => {
+        if (item.referredBy && item.referredBy.trim() !== "") {
+          const name = item.referredBy.trim();
+          counts[name] = (counts[name] || 0) + 1;
+        }
+      });
+      const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      if (entries.length === 0) return "";
+      return `
+        <div class="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
+          <div class="font-bold text-emerald-900 mb-1.5">🏆 Referral Leaderboard (15 = Free Badge)</div>
+          ${entries.map(([refName, total]) => `
+            <div class="flex justify-between py-1 border-b border-emerald-100 last:border-0">
+              <span class="font-semibold text-slate-800">${refName}</span>
+              <span class="${total >= 15 ? 'text-emerald-700 font-extrabold' : 'text-slate-600'}">
+                ${total} / 15 ${total >= 15 ? '✅ FREE BADGE!' : ''}
+              </span>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    })()}
+    
   `;
 };
 document.addEventListener("DOMContentLoaded", function () {
