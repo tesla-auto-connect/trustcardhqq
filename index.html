@@ -310,7 +310,38 @@
     </div>
   </div>
 </section>
+<script>
+  (function() {
+    const ref = new URLSearchParams(window.location.search).get("ref");
+    if (ref && ref.trim() !== "") {
+      localStorage.setItem("swiftfind_referrer", ref.trim());
+    }
+  })();
 
+  function generateMyRefLink() {
+    const input = document.getElementById("refNameInput");
+    const outputBox = document.getElementById("refLinkResult");
+    const linkInput = document.getElementById("generatedRefUrl");
+
+    if (!input || !input.value.trim()) {
+      alert("Please enter your name or phone number first.");
+      return;
+    }
+
+    const cleanCode = input.value.trim().replace(/[^a-zA-Z0-9_-]/g, "");
+    linkInput.value = window.location.origin + "/?ref=" + cleanCode;
+    outputBox.classList.remove("hidden");
+  }
+
+  function copyRefLink() {
+    const linkInput = document.getElementById("generatedRefUrl");
+    linkInput.select();
+    linkInput.setSelectionRange(0, 99999);
+    navigator.clipboard.writeText(linkInput.value);
+    alert("Referral link copied! Share it on WhatsApp.");
+  }
+   </script>
+  
 <!-- FOOTER -->
 <footer class="border-t border-slate-200 bg-white py-8 px-4 text-center text-xs text-slate-500">
   <p class="font-semibold text-slate-700 mb-2">&copy; 2026 SwiftFind HQ — Connecting Africa to Trusted Local Services</p>
