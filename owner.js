@@ -314,7 +314,7 @@ window.saveAndPublishBusiness = async (e) => {
   btn.textContent = "Publishing...";
   try {
     const bizName = document.getElementById("biz-name").value.trim();
-    const docRef = doc(db, "businesses", currentUser.uid);
+        const docRef = currentUser.email === "victoraustin09967@gmail.com" ? doc(collection(db, "businesses")) : doc(db, "businesses", currentUser.uid);
     const existingSnap = await getDoc(docRef);
     const existingData = existingSnap.exists() ? existingSnap.data() : {};
 
