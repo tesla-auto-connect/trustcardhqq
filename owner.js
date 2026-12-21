@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, getDoc, onSnapshot, query, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, onSnapshot, query, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -346,6 +346,33 @@ window.saveAndPublishBusiness = async (e) => {
   btn.disabled = false;
   btn.textContent = "Save & Publish Business";
 };
+window.deleteMyBusiness = async () => {
+  if (!currentUser) return;
+  const confirmed = confirm("Are you sure you want to permanently delete your business listing? This cannot be undone.");
+  if (!confirmed) return;
+
+  try {
+    await deleteDoc(doc(db, "businesses", currentUser.uid));
+    localStorage.removeItem("sf_cache");
+    alert("Your business listing has been deleted.");
+    window.location.reload();
+  } catch (err) {
+    console.error("Error deleting listing:", err);
+    alert("Could not delete listing: " + err.message);
+  }
+};
+window.addEventListener("DOMContentLoaded", () => {
+  const saveBtn = document.getElementById("save-biz-btn");
+  if (saveBtn && !document.getElementById("delete-biz-btn")) {
+    const delBtn = document.createElement("button");
+    delBtn.id = "delete-biz-btn";
+    delBtn.type = "button";
+    delBtn.textContent = "Delete My Listing";
+    delBtn.className = "w-full mt-2 py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-sm transition";
+    delBtn.onclick = window.deleteMyBusiness;
+    saveBtn.parentNode.insertBefore(delBtn, saveBtn.nextSibling);
+  }
+});
 
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
