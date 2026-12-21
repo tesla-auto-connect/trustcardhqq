@@ -441,6 +441,9 @@ window.renderLiveDirectory = () => {
         <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold py-2.5 rounded-xl text-center">Call Direct</a>
         <a href="mailto:victoraustin09967@gmail.com?subject=Support%20${encodeURIComponent(b.name)}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2.5 rounded-xl text-center">Gmail</a>
       </div>
+      ${(currentUser && currentUser.email === "victoraustin09967@gmail.com" && b.id) 
+  ? `<div class="px-4 pb-3"><button onclick="adminDeleteListing('${b.id}', '${String(b.name).replace(/'/g, "\\'")}')" class="w-full py-1.5 rounded-lg bg-red-100 text-red-700 hover:bg-red-600 hover:text-white text-xs font-bold transition">🗑 Admin Delete Listing</button></div>` 
+  : ""}
     </div>
   `).join("");
 };
