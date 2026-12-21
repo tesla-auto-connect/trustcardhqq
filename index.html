@@ -7,7 +7,10 @@
   <meta name="description" content="Discover verified local shops, trusted vendors, skilled artisans, and wholesale suppliers worldwide. Connect directly via WhatsApp or phone with zero middleman fees." />
   <meta name="keywords" content="verified business directory, global local services, trusted shops, wholesale suppliers, handwork, artisans, WhatsApp business directory" />
   <link rel="canonical" href="https://swiftfindhq.com.ng" />
-
+    <link rel="preconnect" href="https://googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://gstatic.com" crossorigin>
+    <link rel="modulepreload" href="./owner.js">
+  
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
   <meta property="og:title" content="SwiftFind HQ | Global Verified Business Directory" />
@@ -619,11 +622,19 @@
     } catch (err) {
       hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
     }
+      }
 
-    if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+  let countriesLoaded = false;
+  const cSelect = document.querySelector("select");
+  if (cSelect) {
+    cSelect.addEventListener("focus", () => {
+      if (!countriesLoaded) {
+        countriesLoaded = true;
+        initWorldwideCountries();
+      }
+    }, { once: true });
   }
-
-  initWorldwideCountries();
+    
         </script>
   
 
