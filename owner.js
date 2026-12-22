@@ -443,7 +443,7 @@ window.renderLiveDirectory = () => {
         </div>
       </div>
                 <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-            <a href="https://wa.me/${formatWhatsApp(b.whatsapp || b.phone)}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFind Nigeria`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
+            <a href="https://wa.me/${formatWhatsApp(b.whatsapp || b.phone)}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
             <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>
                         <a href="mailto:swiftfindhq@gmail.com" class="bg-blue-600 hover:bg-blue-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-envelope"></i> Support</a>
   `).join("");
