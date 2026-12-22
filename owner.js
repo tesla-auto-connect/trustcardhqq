@@ -373,6 +373,12 @@ window.addEventListener("DOMContentLoaded", () => {
     saveBtn.parentNode.insertBefore(delBtn, saveBtn.nextSibling);
   }
 });
+function formatWhatsApp(num) {
+  let digits = String(num || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0")) return "234" + digits.slice(1);
+  return digits;
+}
 
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
@@ -436,15 +442,11 @@ window.renderLiveDirectory = () => {
           <div>${b.hours}</div>
         </div>
       </div>
-      <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-        <a href="https://wa.me/${String(b.whatsapp || "").replace(/^0/, '234').replace(/\D/g, '')}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFind Nigeria (swiftfindhq.com.ng) and would like to make an inquiry.`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold py-2.5 rounded-xl text-center">WhatsApp</a>
-        <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold py-2.5 rounded-xl text-center">Call Direct</a>
-        <a href="mailto:victoraustin09967@gmail.com?subject=Support%20${encodeURIComponent(b.name)}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold py-2.5 rounded-xl text-center">Gmail</a>
-      </div>
-      ${(currentUser && currentUser.email === "victoraustin09967@gmail.com" && b.id) 
-  ? `<div class="px-4 pb-3"><button onclick="adminDeleteListing('${b.id}', '${String(b.name).replace(/'/g, "\\'")}')" class="w-full py-1.5 rounded-lg bg-red-100 text-red-700 hover:bg-red-600 hover:text-white text-xs font-bold transition">🗑 Admin Delete Listing</button></div>` 
-  : ""}
-    </div>
+                <div class="px-4 pb-4 grid grid-cols-3 gap-2">
+            <a href="https://wa.me{formatWhatsApp(b.whatsapp || b.phone)}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFind Nigeria`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
+            <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>
+            <a href="mailto:victoraustin09967@gmail.com{encodeURIComponent(b.name)}" class="bg-blue-600 hover:bg-blue-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-envelope"></i> Support</a>
+          </div>
   `).join("");
 };
 if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
@@ -462,7 +464,7 @@ window.getThreeDayPendingVendors = function () {
 };
 
 window.sendThreeDayWhatsApp = async function (bizId, bizName, phone) {
-  const cleanPhone = String(phone).replace(/^0/, "234").replace(/\D/g, "");
+    const cleanPhone = formatWhatsApp(phone);
   const msg = encodeURIComponent(
     `Hello ${bizName}! Your business has been live on SwiftFind Nigeria (swiftfindhq.com.ng) for 3 days now and local buyers can find you for free.\n\n` +
     `Whenever you're ready to stand out at the top of search results with a Gold Verified Badge (₦5,000 one-time), you can activate it anytime on your profile at swiftfindhq.com.ng.\n\n` +
