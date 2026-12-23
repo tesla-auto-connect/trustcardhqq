@@ -115,7 +115,7 @@ const CATEGORIES = [
 
 let isSignupMode = true;
 let currentUser = null;
-let firebaseBusinesses = [];
+window.firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
@@ -151,42 +151,68 @@ let uploadedPhotoBase64 = "";
     observer.observe(document.body, { childList: true, subtree: true });
   }
 
-  // 2. Helper functions to save & instantly load cached directory data
-  window.saveSwiftFindCache = function (listingsArray) {
-    try {
-      localStorage.setItem(CACHE_KEY, JSON.stringify({
-        time: Date.now(),
-        data: listingsArray
-      }));
-    } catch (e) {}
-  };
+      // 2. Helper functions to save & instantly load cached listings (without crashing 5MB quota)
+    window.saveSwiftFindCache = function (listingsArray) {
+      try {
+        const lightListings = listingsArray.map(item => {
+          const copy = { ...item };
+          if (copy.photo && copy.photo.startsWith("data:image") && copy.photo.length > 50000) {
+            delete copy.photo;
+          }
+          if (copy.photoUrl && copy.photoUrl.startsWith("data:image") && copy.photoUrl.length > 50000) {
+            delete copy.photoUrl;
+          }
+          return copy;
+        });
 
-  window.getSwiftFindCache = function () {
-    try {
-      const raw = localStorage.getItem(CACHE_KEY);
-      if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      // Cache stays valid for 1 hour (3600000 ms)
-      if (Date.now() - parsed.time > 3600000) return null;
-      return parsed.data;
-    } catch (e) {
-      return null;
+        localStorage.setItem(CACHE_KEY, JSON.stringify({
+          time: Date.now(),
+          data: lightListings
+        }));
+      } catch (e) {
+        console.warn("Cache skipped:", e);
+      }
+    };
+
+    window.getSwiftFindCache = function () {
+      try {
+        const raw = localStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Date.now() - parsed.time > 86400000) return null;
+        return parsed.data;
+      } catch (e) {
+        return null;
+      }
+    };
+  })();
+
+  function triggerDirectoryRender() {
+    if (typeof window.renderLiveDirectory === "function") {
+      window.renderLiveDirectory();
+    } else {
+      window.addEventListener("DOMContentLoaded", () => {
+        if (typeof window.renderLiveDirectory === "function") {
+          window.renderLiveDirectory();
+        }
+      }, { once: true });
     }
-  };
-})();
-            
-const cachedBusinesses = window.getSwiftFindCache ? window.getSwiftFindCache() : null;
-if (cachedBusinesses) {
-  firebaseBusinesses = cachedBusinesses;
-  if (window.renderLiveDirectory) window.renderLiveDirectory();
-}
+  }
 
-onSnapshot(query(collection(db, "businesses"), limit(50)), (snapshot) => {
-  firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-  if (window.saveSwiftFindCache) window.saveSwiftFindCache(firebaseBusinesses);
-  window.renderLiveDirectory();
-  if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-});
+  const cachedBusinesses = window.getSwiftFindCache();
+  if (cachedBusinesses && cachedBusinesses.length > 0) {
+    window.firebaseBusinesses = cachedBusinesses;
+    triggerDirectoryRender();
+  }
+
+  onSnapshot(query(collection(db, "businesses")), (snapshot) => {
+    window.firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    window.saveSwiftFindCache(window.firebaseBusinesses);
+    triggerDirectoryRender();
+    if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
+  });
+
+  
 
 onAuthStateChanged(auth, (user) => {
   currentUser = user;
@@ -290,7 +316,7 @@ window.handlePhotoUpload = (e) => {
     const image = new Image();
     image.onload = () => {
       const canvas = document.createElement("canvas");
-      const maxWidth = 800;
+      const maxWidth = 420;
       const scale = Math.min(1, maxWidth / image.width);
       canvas.width = image.width * scale;
       canvas.height = image.height * scale;
@@ -335,7 +361,7 @@ window.saveAndPublishBusiness = async (e) => {
       createdAt:existingData.createdAt || Date.now(),
         referredBy: existingData.referredBy || localStorage.getItem("swiftfind_referrer") || ""
     }, { merge: true });
-
+    localStorage.removeItem("swiftfind_dir_cache_v1");
     showToast(
       "Business Published & Live!",
       bizName + " is now visible in the SwiftFind HQ directory. Customers can message you directly on WhatsApp."
@@ -353,7 +379,7 @@ window.deleteMyBusiness = async () => {
 
   try {
     await deleteDoc(doc(db, "businesses", currentUser.uid));
-    localStorage.removeItem("sf_cache");
+    localStorage.removeItem("swiftfind_dir_cache_v1");
     alert("Your business listing has been deleted.");
     window.location.reload();
   } catch (err) {
