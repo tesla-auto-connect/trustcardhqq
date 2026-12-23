@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc,getDocs, onSnapshot, query, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -284,25 +284,41 @@ window.handleEmailAuth = async (e) => {
   }
 };
 
-getRedirectResult(auth)
-  .then((result) => {
-    if (result && result.user) {
+window.handleGoogleAuth = async () => {
+  const clientId = "602060955597-co8h71ku01d4996j8nmvm2l4o9c511id.apps.googleusercontent.com";
+  if (window.google && google.accounts && google.accounts.id) {
+    google.accounts.id.initialize({
+      client_id: clientId,
+      callback: async (response) => {
+        try {
+          const credential = GoogleAuthProvider.credential(response.credential);
+          await signInWithCredential(auth, credential);
+          showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
+          window.showView("dashboard");
+        } catch (err) {
+          showToast("Google Sign-In Failed", err.message, "error");
+        }
+      }
+    });
+    google.accounts.id.prompt((notification) => {
+      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
+        signInWithPopup(auth, googleProvider)
+          .then(() => {
+            showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
+            window.showView("dashboard");
+          })
+          .catch((err) => showToast("Google Sign-In Failed", err.message, "error"));
+      }
+    });
+  } else {
+    try {
+      googleProvider.setCustomParameters({ prompt: "select_account" });
+      await signInWithPopup(auth, googleProvider);
       showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
       window.showView("dashboard");
+    } catch (err) {
+      showToast("Google Sign-In Failed", err.message, "error");
     }
-  })
-  .catch((err) => {
-    showToast("Google Sign-In Failed", err.message, "error");
-  });
-
-window.handleGoogleAuth = async () => {
-  try {
-    googleProvider.setCustomParameters({ prompt: "select_account" });
-    await signInWithPopup(auth, googleProvider);
-    showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
-    window.showView("dashboard");
-  } catch (err) {
-    showToast("Google Sign-In Failed", err.message, "error");
   }
 };
 
