@@ -298,14 +298,9 @@ getRedirectResult(auth)
 window.handleGoogleAuth = async () => {
   try {
     googleProvider.setCustomParameters({ prompt: "select_account" });
-    const isMobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
-    if (isMobile) {
-      await signInWithRedirect(auth, googleProvider);
-    } else {
-      await signInWithPopup(auth, googleProvider);
-      showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
-      window.showView("dashboard");
-    }
+    await signInWithPopup(auth, googleProvider);
+    showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
+    window.showView("dashboard");
   } catch (err) {
     showToast("Google Sign-In Failed", err.message, "error");
   }
