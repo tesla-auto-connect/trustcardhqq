@@ -115,7 +115,7 @@ const CATEGORIES = [
 
 let isSignupMode = true;
 let currentUser = null;
-window.firebaseBusinesses = [];
+let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
@@ -200,22 +200,22 @@ let uploadedPhotoBase64 = "";
 
   const cachedBusinesses = window.getSwiftFindCache();
   if (cachedBusinesses && cachedBusinesses.length > 0) {
-    window.firebaseBusinesses = cachedBusinesses;
+    firebaseBusinesses = cachedBusinesses;
     triggerDirectoryRender();
   }
 
     // Fast 1-shot HTTP fetch so first-time & expired visits load in ~1s instead of waiting on WebSocket
   getDocs(query(collection(db, "businesses"))).then((snapshot) => {
-    window.firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    window.saveSwiftFindCache(window.firebaseBusinesses);
+    firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    window.saveSwiftFindCache(firebaseBusinesses);
     triggerDirectoryRender();
     if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
   }).catch((err) => console.warn("Initial fetch fallback:", err));
 
   // Keep live updates running quietly after initial render
   onSnapshot(query(collection(db, "businesses")), (snapshot) => {
-    window.firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    window.saveSwiftFindCache(window.firebaseBusinesses);
+    firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    window.saveSwiftFindCache(firebaseBusinesses);
     triggerDirectoryRender();
     if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
   });
