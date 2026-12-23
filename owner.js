@@ -179,7 +179,6 @@ let uploadedPhotoBase64 = "";
         const raw = localStorage.getItem(CACHE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        if (Date.now() - parsed.time > 86400000) return null;
         return parsed.data;
       } catch (e) {
         return null;
@@ -205,12 +204,22 @@ let uploadedPhotoBase64 = "";
     triggerDirectoryRender();
   }
 
+    // Fast 1-shot HTTP fetch so first-time & expired visits load in ~1s instead of waiting on WebSocket
+  getDocs(query(collection(db, "businesses"))).then((snapshot) => {
+    window.firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    window.saveSwiftFindCache(window.firebaseBusinesses);
+    triggerDirectoryRender();
+    if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
+  }).catch((err) => console.warn("Initial fetch fallback:", err));
+
+  // Keep live updates running quietly after initial render
   onSnapshot(query(collection(db, "businesses")), (snapshot) => {
     window.firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
     window.saveSwiftFindCache(window.firebaseBusinesses);
     triggerDirectoryRender();
     if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
   });
+
 
   
 
