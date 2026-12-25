@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -129,6 +129,11 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 let sharedBusiness = null;
+let adminOutreachBusinesses = [];
+let adminOutreachLoaded = false;
+let adminOutreachLoading = false;
+let adminOutreachTab = "new";
+let topVerifiedExpiryTimer = null;
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
   if (!sel) return;
@@ -578,10 +583,67 @@ function formatWhatsApp(num) {
   return digits;
 }
 
+function isTopVerifiedActive(business, now = Date.now()) {
+  if (business.isTopVerified !== true) return false;
+  const expiry = business.verifiedExpiresAt;
+  if (expiry === undefined || expiry === null) return true;
+  const expiryTime = expiry && typeof expiry.toMillis === "function"
+    ? expiry.toMillis()
+    : expiry && typeof expiry.toDate === "function"
+      ? expiry.toDate().getTime()
+      : expiry instanceof Date
+        ? expiry.getTime()
+        : Number(expiry);
+  return Number.isFinite(expiryTime) && expiryTime > now;
+}
+
+function scheduleTopVerifiedExpiryRefresh(businesses) {
+  if (topVerifiedExpiryTimer) clearTimeout(topVerifiedExpiryTimer);
+  const now = Date.now();
+  const nextExpiry = businesses
+    .filter(b => b.isTopVerified === true && b.verifiedExpiresAt != null)
+    .map(b => {
+      const expiry = b.verifiedExpiresAt;
+      if (typeof expiry.toMillis === "function") return expiry.toMillis();
+      if (typeof expiry.toDate === "function") return expiry.toDate().getTime();
+      return expiry instanceof Date ? expiry.getTime() : Number(expiry);
+    })
+    .filter(expiry => Number.isFinite(expiry) && expiry > now)
+    .sort((a, b) => a - b)[0];
+  if (!nextExpiry) return;
+  topVerifiedExpiryTimer = setTimeout(() => {
+    window.renderLiveDirectory();
+  }, Math.min(nextExpiry - now + 1, 2147483647));
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  })[char]);
+}
+
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
+  const selectedCategory = document.getElementById("filter-category")?.selectedOptions[0]?.textContent?.trim() || "";
+  const selectedCity = document.getElementById("filter-hub")?.selectedOptions[0]?.textContent?.trim() || "";
+  const titleParts = ["Top Verified"];
+  if (cat && selectedCategory) titleParts.push(selectedCategory);
+  if (hub && selectedCity) titleParts.push(`in ${selectedCity}`);
+  const pageTitle = `${titleParts.join(" ")} | SwiftFind HQ`;
+  document.title = pageTitle;
+  const description = `Discover ${cat && selectedCategory ? selectedCategory.toLowerCase() : "trusted businesses"}${hub && selectedCity ? ` in ${selectedCity}` : ""} on SwiftFind HQ. Contact local businesses directly.`;
+  const descriptionMeta = document.querySelector('meta[name="description"]');
+  if (descriptionMeta) descriptionMeta.content = description;
+  const socialTitle = document.querySelector('meta[property="og:title"]');
+  if (socialTitle) socialTitle.content = pageTitle;
+  const socialDescription = document.querySelector('meta[property="og:description"]');
+  if (socialDescription) socialDescription.content = description;
 
   const legacyBusinesses = (typeof businesses !== "undefined" && Array.isArray(businesses))
     ? businesses.map(b => ({
@@ -594,7 +656,8 @@ window.renderLiveDirectory = () => {
         hours: b.hours || "",
         description: b.desc || b.description || "",
         photo: b.image || b.photo || "",
-        verified: b.featured || b.verified || false
+        isTopVerified: b.isTopVerified === true,
+        verifiedExpiresAt: b.verifiedExpiresAt
       }))
     : [];
 
@@ -609,8 +672,9 @@ window.renderLiveDirectory = () => {
       description: b.description || b.desc || "",
       photo: b.photo || b.photoUrl || b.image || "",
       whatsapp: b.whatsapp || b.phone || "",
-      verified: b.isTopVerified === true || b.verified === true || b.featured === true
+      verified: isTopVerifiedActive(b)
     }));
+  scheduleTopVerifiedExpiryRefresh(allBusinesses);
   
   const filtered = allBusinesses
     .filter(b =>
@@ -693,6 +757,66 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
   window.location.href = `mailto:${ownerEmail}?subject=${subject}&body=${body}`;
 };
 
+window.setAdminOutreachTab = function (tab) {
+  adminOutreachTab = tab === "contacted" ? "contacted" : "new";
+  window.renderAdminFollowUpPanel();
+};
+
+window.refreshAdminOutreachQueue = async function () {
+  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com" || adminOutreachLoading) return;
+  adminOutreachLoading = true;
+  try {
+    const snapshot = await getDocs(collection(db, "businesses"));
+    adminOutreachBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    adminOutreachLoaded = true;
+    window.renderAdminFollowUpPanel();
+  } catch (err) {
+    showToast("Could Not Load Outreach Queue", err.message, "error");
+  } finally {
+    adminOutreachLoading = false;
+  }
+};
+
+window.openOutreachWhatsApp = async function (bizId) {
+  const business = adminOutreachBusinesses.find(item => item.id === bizId);
+  if (!business) return;
+  const phone = formatWhatsApp(business.whatsapp || business.phone);
+  if (!phone) {
+    showToast("Missing WhatsApp Number", `${business.name || "This business"} has no valid contact number.`, "error");
+    return;
+  }
+  const message = `Good day ${business.name || "there"}! Quick question—is your shop in ${business.hub || business.city || "your city"} still open for orders today? Someone searched for ${business.category || "your service"} on our local business directory (SwiftFind HQ) and I wanted to make sure your WhatsApp number is active before directing buyers to you.`;
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  try {
+    await updateDoc(doc(db, "businesses", bizId), { contactedAt: serverTimestamp() });
+    business.contactedAt = new Date();
+    window.renderAdminFollowUpPanel();
+  } catch (err) {
+    showToast("Could Not Save Contact Status", err.message, "error");
+  }
+};
+
+window.sendOutreachFollowUp = async function (bizId) {
+  const business = adminOutreachBusinesses.find(item => item.id === bizId);
+  if (!business) return;
+  const phone = formatWhatsApp(business.whatsapp || business.phone);
+  if (!phone) {
+    showToast("Missing WhatsApp Number", `${business.name || "This business"} has no valid contact number.`, "error");
+    return;
+  }
+  const message = `Hello ${business.name || "there"}, just following up on my earlier message. Is your shop in ${business.hub || business.city || "your city"} currently open for ${business.category || "orders"}? Let me know if you would like buyers from SwiftFind HQ directed to your WhatsApp.`;
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  try {
+    await updateDoc(doc(db, "businesses", bizId), {
+      outreachFollowUpAt: serverTimestamp()
+    });
+    business.outreachFollowUpAt = new Date();
+    window.renderAdminFollowUpPanel();
+  } catch (err) {
+    showToast("Could Not Save Follow-Up Status", err.message, "error");
+  }
+};
+
 window.renderAdminFollowUpPanel = function () {
   if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com") return;
 
@@ -704,35 +828,87 @@ window.renderAdminFollowUpPanel = function () {
     document.body.insertBefore(panel, document.querySelector("footer"));
   }
 
-  const due = getThreeDayPendingVendors();
-  if (due.length === 0) {
-    panel.innerHTML = `<div class="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-xs text-amber-900 font-semibold">Admin Queue: No 3-day follow-ups pending today.</div>`;
+  if (!panel.dataset.outreachListenerAttached) {
+    panel.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-outreach-action]");
+      if (!button) return;
+      const { outreachAction, businessId } = button.dataset;
+      if (outreachAction === "open") window.openOutreachWhatsApp(businessId);
+      if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId);
+      if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
+      if (outreachAction === "three-day-whatsapp") {
+        const business = adminOutreachBusinesses.find(item => item.id === businessId);
+        if (business) window.sendThreeDayWhatsApp(business.id, business.name, business.whatsapp || business.phone);
+      }
+      if (outreachAction === "three-day-email") {
+        const business = adminOutreachBusinesses.find(item => item.id === businessId);
+        if (business) window.sendThreeDayGmail(business.id, business.name, business.ownerEmail);
+      }
+    });
+    panel.dataset.outreachListenerAttached = "true";
+  }
+
+  if (!adminOutreachLoaded) {
+    panel.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm text-slate-700">Loading admin outreach queue...</div>`;
+    if (!adminOutreachLoading) window.refreshAdminOutreachQueue();
     return;
   }
 
-  panel.innerHTML = `
-    <div class="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
-      <h3 class="text-sm font-extrabold text-amber-950 mb-1">Admin 3-Day Upgrade Follow-Ups (${due.length})</h3>
-      <p class="text-xs text-amber-800 mb-3">Send a friendly, zero-pressure Gold Badge invite to vendors live for 3+ days:</p>
-      <div class="space-y-2">
-        ${due.map(b => `
-          <div class="bg-white p-3 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div class="text-xs font-bold text-slate-900">${b.name}</div>
-              <div class="text-[11px] text-slate-500">${b.hub} • ${b.category}</div>
-            </div>
-            <div class="flex gap-2">
-              <button onclick="sendThreeDayWhatsApp('${b.id}', '${b.name.replace(/'/g, "")}', '${b.whatsapp}')" class="bg-emerald-600 text-white text-xs font-bold px-3 py-2 rounded-lg">WhatsApp</button>
-              ${b.ownerEmail ? `<button onclick="sendThreeDayGmail('${b.id}', '${b.name.replace(/'/g, "")}', '${b.ownerEmail}')" class="bg-blue-600 text-white text-xs font-bold px-3 py-2 rounded-lg">Gmail</button>` : ""}
-            </div>
+  const newOutreach = adminOutreachBusinesses.filter(b => !b.contactedAt);
+  const contactedOutreach = adminOutreachBusinesses.filter(b => Boolean(b.contactedAt));
+  const activeOutreach = adminOutreachTab === "contacted" ? contactedOutreach : newOutreach;
+  const outreachRows = activeOutreach.length
+    ? activeOutreach.map(b => `
+        <div class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div class="text-xs font-bold text-slate-900">${escapeHtml(b.name)}</div>
+            <div class="text-[11px] text-slate-500">${escapeHtml(b.hub || b.city)} • ${escapeHtml(b.category)} • ${escapeHtml(b.whatsapp || b.phone)}</div>
           </div>
-        `).join("")}
-      </div>
-    </div>
-        ${(() => {
-      const list = window.businesses || [];
+          ${adminOutreachTab === "contacted"
+            ? `<button type="button" data-outreach-action="follow-up" data-business-id="${escapeHtml(b.id)}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Follow-Up</button>`
+            : `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(b.id)}" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg">1-Tap WhatsApp Opener</button>`}
+        </div>
+      `).join("")
+    : `<p class="text-xs text-slate-500 py-2">No businesses in this list.</p>`;
+
+  const due = getThreeDayPendingVendors();
+  panel.innerHTML = `
+    <div class="space-y-4">
+      <section class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Outreach Queue</h3>
+            <p class="text-xs text-slate-500 mt-1">Opener messages are personalized and contain no links.</p>
+          </div>
+          <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
+        </div>
+        <div class="flex gap-2 my-4">
+          <button type="button" onclick="setAdminOutreachTab('new')" class="${adminOutreachTab === "new" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">New (${newOutreach.length})</button>
+          <button type="button" onclick="setAdminOutreachTab('contacted')" class="${adminOutreachTab === "contacted" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">Contacted (${contactedOutreach.length})</button>
+        </div>
+        <div class="space-y-2">${outreachRows}</div>
+      </section>
+      <section class="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
+        <h3 class="text-sm font-extrabold text-amber-950 mb-1">Admin 3-Day Upgrade Follow-Ups (${due.length})</h3>
+        <p class="text-xs text-amber-800 mb-3">${due.length ? "Send a friendly, zero-pressure Gold Badge invite to vendors live for 3+ days:" : "No 3-day upgrade follow-ups pending today."}</p>
+        <div class="space-y-2">
+          ${due.map(b => `
+            <div class="bg-white p-3 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div class="text-xs font-bold text-slate-900">${escapeHtml(b.name)}</div>
+                <div class="text-[11px] text-slate-500">${escapeHtml(b.hub)} • ${escapeHtml(b.category)}</div>
+              </div>
+              <div class="flex gap-2">
+                <button type="button" data-outreach-action="three-day-whatsapp" data-business-id="${escapeHtml(b.id)}" class="bg-emerald-600 text-white text-xs font-bold px-3 py-2 rounded-lg">WhatsApp</button>
+                ${b.ownerEmail ? `<button type="button" data-outreach-action="three-day-email" data-business-id="${escapeHtml(b.id)}" class="bg-blue-600 text-white text-xs font-bold px-3 py-2 rounded-lg">Gmail</button>` : ""}
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      </section>
+      ${(() => {
       const counts = {};
-      list.forEach(item => {
+      adminOutreachBusinesses.forEach(item => {
         if (item.referredBy && item.referredBy.trim() !== "") {
           const name = item.referredBy.trim();
           counts[name] = (counts[name] || 0) + 1;
@@ -741,11 +917,11 @@ window.renderAdminFollowUpPanel = function () {
       const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
       if (entries.length === 0) return "";
       return `
-        <div class="mt-4 p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
+        <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
           <div class="font-bold text-emerald-900 mb-1.5">🏆 Referral Leaderboard (15 = Free Badge)</div>
           ${entries.map(([refName, total]) => `
             <div class="flex justify-between py-1 border-b border-emerald-100 last:border-0">
-              <span class="font-semibold text-slate-800">${refName}</span>
+              <span class="font-semibold text-slate-800">${escapeHtml(refName)}</span>
               <span class="${total >= 15 ? 'text-emerald-700 font-extrabold' : 'text-slate-600'}">
                 ${total} / 15 ${total >= 15 ? '✅ FREE BADGE!' : ''}
               </span>
@@ -754,7 +930,7 @@ window.renderAdminFollowUpPanel = function () {
         </div>
       `;
     })()}
-    
+    </div>
   `;
 };
 document.addEventListener("DOMContentLoaded", function () {
