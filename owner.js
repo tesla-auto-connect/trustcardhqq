@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -13,6 +13,7 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
 const googleProvider = new GoogleAuthProvider();
 
@@ -117,7 +118,7 @@ let isSignupMode = true;
 let currentUser = null;
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
-const DIRECTORY_PAGE_SIZE = 15;
+const DIRECTORY_PAGE_SIZE = 8;
 let lastVisibleBusinessDoc = null;
 let lastLegacyBusinessDoc = null;
 let hasMoreBusinesses = false;
@@ -163,25 +164,34 @@ let sharedBusiness = null;
   }
 
       // 2. Helper functions to save & instantly load cached listings (without crashing 5MB quota)
-    window.saveSwiftFindCache = function (listingsArray) {
-      try {
-        const lightListings = listingsArray.map(item => {
-          const copy = { ...item };
-          if (copy.photo && copy.photo.startsWith("data:image") && copy.photo.length > 50000) {
-            delete copy.photo;
-          }
-          if (copy.photoUrl && copy.photoUrl.startsWith("data:image") && copy.photoUrl.length > 50000) {
-            delete copy.photoUrl;
-          }
-          return copy;
-        });
+    const removeLargeBase64 = (value) => {
+      if (Array.isArray(value)) return value.map(removeLargeBase64);
+      if (!value || typeof value !== "object") return value;
+      return Object.fromEntries(Object.entries(value).flatMap(([key, child]) => {
+        const isBase64Image = typeof child === "string" && (
+          /^data:[^;,]+;base64,/i.test(child) ||
+          (/(photo|image)/i.test(key) && /^[A-Za-z0-9+/]+=*$/.test(child))
+        );
+        if (isBase64Image && child.length > 50000) {
+          return [];
+        }
+        return [[key, removeLargeBase64(child)]];
+      }));
+    };
 
-        localStorage.setItem(CACHE_KEY, JSON.stringify({
-          time: Date.now(),
-          data: lightListings
-        }));
-      } catch (e) {
-        console.warn("Cache skipped:", e);
+    window.saveSwiftFindCache = function (listingsArray) {
+      const cacheValue = { time: Date.now(), data: listingsArray };
+      try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(cacheValue));
+      } catch (error) {
+        console.warn("Directory cache exceeded storage; retrying without base64 photos:", error);
+        const reducedCache = { time: Date.now(), data: removeLargeBase64(listingsArray) };
+        try {
+          localStorage.removeItem(CACHE_KEY);
+          localStorage.setItem(CACHE_KEY, JSON.stringify(reducedCache));
+        } catch (retryError) {
+          console.warn("Directory cache could not be saved:", retryError);
+        }
       }
     };
 
@@ -190,7 +200,7 @@ let sharedBusiness = null;
         const raw = localStorage.getItem(CACHE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return parsed.data;
+        return removeLargeBase64(parsed.data);
       } catch (e) {
         return null;
       }
@@ -200,12 +210,14 @@ let sharedBusiness = null;
   function triggerDirectoryRender() {
     if (typeof window.renderLiveDirectory === "function") {
       window.renderLiveDirectory();
-    } else {
+    } else if (document.readyState === "loading") {
       window.addEventListener("DOMContentLoaded", () => {
-        if (typeof window.renderLiveDirectory === "function") {
-          window.renderLiveDirectory();
-        }
+        if (typeof window.renderLiveDirectory === "function") window.renderLiveDirectory();
       }, { once: true });
+    } else {
+      requestAnimationFrame(() => {
+        if (typeof window.renderLiveDirectory === "function") window.renderLiveDirectory();
+      });
     }
   }
 
@@ -215,47 +227,54 @@ let sharedBusiness = null;
     triggerDirectoryRender();
   }
 
-  const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
+  const startDirectorySync = () => {
+    const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
 
-  // Keep live updates running quietly after initial render
-  onSnapshot(firstPageQuery, (snapshot) => {
-    const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    const firstPageIds = new Set(firstPage.map(b => b.id));
-    additionalBusinesses = additionalBusinesses.filter(b => !firstPageIds.has(b.id));
-    firebaseBusinesses = [...firstPage, ...additionalBusinesses];
-    if (orderedPagesLoaded === 0) {
-      lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
-      hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
-    }
-    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
-    window.saveSwiftFindCache(firebaseBusinesses);
-    triggerDirectoryRender();
-    if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-
-    if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
-      legacyFallbackLoaded = true;
-      getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
-        const existingIds = new Set(firebaseBusinesses.map(b => b.id));
-        const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        const missingLegacyListings = legacyPage.filter(b => !existingIds.has(b.id));
-        additionalBusinesses.push(...missingLegacyListings);
-        firebaseBusinesses = [...firebaseBusinesses, ...missingLegacyListings];
-        lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
-        hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
-        hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
-        window.saveSwiftFindCache(firebaseBusinesses);
-        triggerDirectoryRender();
-      }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
-    }
-  }, (err) => console.warn("Directory refresh failed:", err));
-
-  const sharedBusinessId = new URLSearchParams(window.location.search).get("business");
-  if (sharedBusinessId) {
-    getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
-      if (!snapshot.exists()) return;
-      sharedBusiness = { id: snapshot.id, ...snapshot.data() };
+    onSnapshot(firstPageQuery, (snapshot) => {
+      const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      const firstPageIds = new Set(firstPage.map(b => b.id));
+      additionalBusinesses = additionalBusinesses.filter(b => !firstPageIds.has(b.id));
+      firebaseBusinesses = [...firstPage, ...additionalBusinesses];
+      if (orderedPagesLoaded === 0) {
+        lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
+        hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+      }
+      hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+      window.saveSwiftFindCache(firebaseBusinesses);
       triggerDirectoryRender();
-    }).catch((err) => console.warn("Shared listing could not be loaded:", err));
+      if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
+
+      if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
+        legacyFallbackLoaded = true;
+        getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
+          const existingIds = new Set(firebaseBusinesses.map(b => b.id));
+          const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          const missingLegacyListings = legacyPage.filter(b => !existingIds.has(b.id));
+          additionalBusinesses.push(...missingLegacyListings);
+          firebaseBusinesses = [...firebaseBusinesses, ...missingLegacyListings];
+          lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
+          hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
+          hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+          window.saveSwiftFindCache(firebaseBusinesses);
+          triggerDirectoryRender();
+        }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
+      }
+    }, (err) => console.warn("Directory refresh failed:", err));
+
+    const sharedBusinessId = new URLSearchParams(window.location.search).get("business");
+    if (sharedBusinessId) {
+      getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
+        if (!snapshot.exists()) return;
+        sharedBusiness = { id: snapshot.id, ...snapshot.data() };
+        triggerDirectoryRender();
+      }).catch((err) => console.warn("Shared listing could not be loaded:", err));
+    }
+  };
+
+  if (document.readyState === "loading") {
+    window.addEventListener("DOMContentLoaded", startDirectorySync, { once: true });
+  } else {
+    startDirectorySync();
   }
 
 window.loadMoreListings = async () => {
@@ -314,17 +333,22 @@ window.loadMoreListings = async () => {
 
   
 
-onAuthStateChanged(auth, (user) => {
-  currentUser = user;
-  const nav = document.getElementById("nav-actions");
-  if (!nav) return;
-  if (user) {
-    nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
-    if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
-    if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-  } else {
-    nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
-  }
+authPersistenceReady.then(() => {
+  onAuthStateChanged(auth, (user) => {
+    currentUser = user;
+    const nav = document.getElementById("nav-actions");
+    if (!nav) return;
+    if (user) {
+      nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
+      if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
+      if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
+    } else {
+      nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
+    }
+  });
+}).catch((err) => {
+  console.error("Could not configure persistent sign-in:", err);
+  showToast("Sign-In Setup Error", err.message, "error");
 });
 
 window.showView = (v) => {
@@ -362,6 +386,7 @@ window.handleEmailAuth = async (e) => {
   const email = document.getElementById("auth-email").value.trim();
   const pass = document.getElementById("auth-password").value;
   try {
+    await authPersistenceReady;
     if (isSignupMode) {
       await createUserWithEmailAndPassword(auth, email, pass);
       showToast("Account Created!", "Welcome to SwiftFind HQ. Complete your shop profile below to go live.");
@@ -382,6 +407,7 @@ window.handleGoogleAuth = async () => {
       client_id: clientId,
       callback: async (response) => {
         try {
+          await authPersistenceReady;
           const credential = GoogleAuthProvider.credential(response.credential);
           await signInWithCredential(auth, credential);
           showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
@@ -393,7 +419,7 @@ window.handleGoogleAuth = async () => {
     });
     google.accounts.id.prompt((notification) => {
       if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-        signInWithPopup(auth, googleProvider)
+        authPersistenceReady.then(() => signInWithPopup(auth, googleProvider))
           .then(() => {
             showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
             window.showView("dashboard");
@@ -403,6 +429,7 @@ window.handleGoogleAuth = async () => {
     });
   } else {
     try {
+      await authPersistenceReady;
       googleProvider.setCustomParameters({ prompt: "select_account" });
       await signInWithPopup(auth, googleProvider);
       showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
@@ -414,6 +441,7 @@ window.handleGoogleAuth = async () => {
 };
 
 window.logoutUser = async () => {
+  await authPersistenceReady;
   await signOut(auth);
   showToast("Logged Out", "You have been signed out safely.");
   window.showView("home");
