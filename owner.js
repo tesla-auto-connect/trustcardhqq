@@ -338,23 +338,43 @@ window.loadMoreListings = async () => {
 
   
 
-authPersistenceReady.then(() => {
-  onAuthStateChanged(auth, (user) => {
-    currentUser = user;
-    const nav = document.getElementById("nav-actions");
-    if (!nav) return;
-    if (user) {
-      nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
-      if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
-      if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-    } else {
-      nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
+function initializeFirebaseAuth() {
+  authPersistenceReady.then(async () => {
+    try {
+      const redirectResult = await getRedirectResult(auth);
+      if (redirectResult?.user) {
+        currentUser = redirectResult.user;
+        showToast("Signed In with Google!", "Welcome back. Your business dashboard is ready.");
+        window.showView("dashboard");
+      }
+    } catch (err) {
+      console.error("Could not complete Google sign-in redirect:", err);
+      showToast("Google Sign-In Failed", err.message, "error");
     }
+
+    onAuthStateChanged(auth, (user) => {
+      currentUser = user;
+      const nav = document.getElementById("nav-actions");
+      if (!nav) return;
+      if (user) {
+        nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
+        if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
+        if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
+      } else {
+        nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
+      }
+    });
+  }).catch((err) => {
+    console.error("Could not configure persistent sign-in:", err);
+    showToast("Sign-In Setup Error", err.message, "error");
   });
-}).catch((err) => {
-  console.error("Could not configure persistent sign-in:", err);
-  showToast("Sign-In Setup Error", err.message, "error");
-});
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initializeFirebaseAuth, { once: true });
+} else {
+  initializeFirebaseAuth();
+}
 
 window.showView = (v) => {
   ["home", "auth", "dashboard"].forEach(id => {
@@ -405,43 +425,74 @@ window.handleEmailAuth = async (e) => {
   }
 };
 
+function isMobileBrowser() {
+  return window.innerWidth < 768 || /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
+}
+
+async function redirectToGoogleSignIn() {
+  await authPersistenceReady;
+  googleProvider.setCustomParameters({ prompt: "select_account" });
+  await signInWithRedirect(auth, googleProvider);
+}
+
+async function signInWithGooglePopupOrRedirect() {
+  await authPersistenceReady;
+  googleProvider.setCustomParameters({ prompt: "select_account" });
+  if (isMobileBrowser()) {
+    await signInWithRedirect(auth, googleProvider);
+    return;
+  }
+  try {
+    await signInWithPopup(auth, googleProvider);
+    showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
+    window.showView("dashboard");
+  } catch (popupError) {
+    console.warn("Google popup failed; falling back to redirect sign-in:", popupError);
+    await signInWithRedirect(auth, googleProvider);
+  }
+}
+
 window.handleGoogleAuth = async () => {
   const clientId = "602060955597-co8h71ku01d4996j8nmvm2l4o9c511id.apps.googleusercontent.com";
-  if (window.google && google.accounts && google.accounts.id) {
+  try {
+    await authPersistenceReady;
+    if (isMobileBrowser()) {
+      await redirectToGoogleSignIn();
+      return;
+    }
+
+    if (!window.google?.accounts?.id) {
+      await signInWithGooglePopupOrRedirect();
+      return;
+    }
+
     google.accounts.id.initialize({
       client_id: clientId,
       callback: async (response) => {
         try {
-          await authPersistenceReady;
           const credential = GoogleAuthProvider.credential(response.credential);
           await signInWithCredential(auth, credential);
           showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
           window.showView("dashboard");
-        } catch (err) {
-          showToast("Google Sign-In Failed", err.message, "error");
+        } catch (credentialError) {
+          console.warn("Google identity credential failed; falling back to redirect:", credentialError);
+          try {
+            await redirectToGoogleSignIn();
+          } catch (redirectError) {
+            showToast("Google Sign-In Failed", redirectError.message, "error");
+          }
         }
       }
     });
     google.accounts.id.prompt((notification) => {
       if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-        authPersistenceReady.then(() => signInWithPopup(auth, googleProvider))
-          .then(() => {
-            showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
-            window.showView("dashboard");
-          })
-          .catch((err) => showToast("Google Sign-In Failed", err.message, "error"));
+        signInWithGooglePopupOrRedirect().catch((err) => {
+          showToast("Google Sign-In Failed", err.message, "error");
+        });
       }
     });
-  } else {
-    try {
-      await authPersistenceReady;
-      googleProvider.setCustomParameters({ prompt: "select_account" });
-      await signInWithPopup(auth, googleProvider);
-      showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
-      window.showView("dashboard");
-    } catch (err) {
-      showToast("Google Sign-In Failed", err.message, "error");
-    }
+  } catch (err) {
+    showToast("Google Sign-In Failed", err.message, "error");
   }
 };
 
