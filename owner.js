@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
@@ -410,9 +410,16 @@ window.handleEmailAuth = async (e) => {
   e.preventDefault();
   const email = document.getElementById("auth-email").value.trim();
   const pass = document.getElementById("auth-password").value;
+  const signingUp = isSignupMode;
+  const submitButton = document.getElementById("auth-submit-btn");
+  const originalButtonText = submitButton?.textContent || "";
+  if (submitButton) {
+    submitButton.disabled = true;
+    submitButton.textContent = signingUp ? "Creating account..." : "Signing in...";
+  }
   try {
     await authPersistenceReady;
-    if (isSignupMode) {
+    if (signingUp) {
       await createUserWithEmailAndPassword(auth, email, pass);
       showToast("Account Created!", "Welcome to SwiftFind HQ. Complete your shop profile below to go live.");
     } else {
@@ -422,12 +429,13 @@ window.handleEmailAuth = async (e) => {
     window.showView("dashboard");
   } catch (err) {
     showToast("Authentication Error", err.message, "error");
+  } finally {
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = originalButtonText;
+    }
   }
 };
-
-function isMobileBrowser() {
-  return window.innerWidth < 768 || /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
-}
 
 async function redirectToGoogleSignIn() {
   await authPersistenceReady;
@@ -435,66 +443,59 @@ async function redirectToGoogleSignIn() {
   await signInWithRedirect(auth, googleProvider);
 }
 
-async function signInWithGooglePopupOrRedirect() {
-  await authPersistenceReady;
+let googleSignInInProgress = false;
+window.handleGoogleAuth = () => {
+  if (googleSignInInProgress) return;
+  googleSignInInProgress = true;
+  const button = document.getElementById("google-auth-btn");
+  const originalButtonContent = button?.innerHTML || "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Connecting to Google...";
+  }
   googleProvider.setCustomParameters({ prompt: "select_account" });
-  if (isMobileBrowser()) {
-    await signInWithRedirect(auth, googleProvider);
+
+  // Start the popup synchronously within the click gesture so mobile browsers
+  // do not block Firebase's popup handler for losing user activation.
+  let popupResult;
+  try {
+    popupResult = signInWithPopup(auth, googleProvider);
+  } catch (popupError) {
+    console.warn("Google popup could not start; falling back to redirect sign-in:", popupError);
+    redirectToGoogleSignIn().catch((redirectError) => {
+      showToast("Google Sign-In Failed", redirectError.message, "error");
+      resetGoogleSignInButton(button, originalButtonContent);
+    });
     return;
   }
-  try {
-    await signInWithPopup(auth, googleProvider);
+  popupResult.then(() => {
     showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
     window.showView("dashboard");
-  } catch (popupError) {
+  }).catch(async (popupError) => {
+    if (popupError.code === "auth/popup-closed-by-user" ||
+        popupError.code === "auth/cancelled-popup-request") {
+      showToast("Google Sign-In Cancelled", "You can try Google again or sign in with your email and password.", "error");
+      resetGoogleSignInButton(button, originalButtonContent);
+      return;
+    }
+
     console.warn("Google popup failed; falling back to redirect sign-in:", popupError);
-    await signInWithRedirect(auth, googleProvider);
+    try {
+      await redirectToGoogleSignIn();
+    } catch (redirectError) {
+      showToast("Google Sign-In Failed", redirectError.message, "error");
+      resetGoogleSignInButton(button, originalButtonContent);
+    }
+  });
+};
+
+function resetGoogleSignInButton(button, originalButtonContent) {
+  googleSignInInProgress = false;
+  if (button) {
+    button.disabled = false;
+    button.innerHTML = originalButtonContent;
   }
 }
-
-window.handleGoogleAuth = async () => {
-  const clientId = "602060955597-co8h71ku01d4996j8nmvm2l4o9c511id.apps.googleusercontent.com";
-  try {
-    await authPersistenceReady;
-    if (isMobileBrowser()) {
-      await redirectToGoogleSignIn();
-      return;
-    }
-
-    if (!window.google?.accounts?.id) {
-      await signInWithGooglePopupOrRedirect();
-      return;
-    }
-
-    google.accounts.id.initialize({
-      client_id: clientId,
-      callback: async (response) => {
-        try {
-          const credential = GoogleAuthProvider.credential(response.credential);
-          await signInWithCredential(auth, credential);
-          showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
-          window.showView("dashboard");
-        } catch (credentialError) {
-          console.warn("Google identity credential failed; falling back to redirect:", credentialError);
-          try {
-            await redirectToGoogleSignIn();
-          } catch (redirectError) {
-            showToast("Google Sign-In Failed", redirectError.message, "error");
-          }
-        }
-      }
-    });
-    google.accounts.id.prompt((notification) => {
-      if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-        signInWithGooglePopupOrRedirect().catch((err) => {
-          showToast("Google Sign-In Failed", err.message, "error");
-        });
-      }
-    });
-  } catch (err) {
-    showToast("Google Sign-In Failed", err.message, "error");
-  }
-};
 
 window.logoutUser = async () => {
   await authPersistenceReady;
