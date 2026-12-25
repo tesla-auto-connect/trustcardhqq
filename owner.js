@@ -561,7 +561,7 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
 };
 
 window.renderAdminFollowUpPanel = function () {
-  if (!currentUser || currentUser.email !== "victoraustin09967@gmail.com") return;
+  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com") return;
 
   let panel = document.getElementById("admin-followup-panel");
   if (!panel) {
