@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithCredential,signInWithRedirect,getRedirectResult,onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc,getDocs, onSnapshot, query, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -117,6 +117,17 @@ let isSignupMode = true;
 let currentUser = null;
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
+const DIRECTORY_PAGE_SIZE = 15;
+let lastVisibleBusinessDoc = null;
+let lastLegacyBusinessDoc = null;
+let hasMoreBusinesses = false;
+let hasMoreOrderedBusinesses = false;
+let hasMoreLegacyBusinesses = false;
+let isLoadingMoreBusinesses = false;
+let orderedPagesLoaded = 0;
+let legacyFallbackLoaded = false;
+let additionalBusinesses = [];
+let sharedBusiness = null;
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
   if (!sel) return;
@@ -204,22 +215,102 @@ let uploadedPhotoBase64 = "";
     triggerDirectoryRender();
   }
 
-    // Fast 1-shot HTTP fetch so first-time & expired visits load in ~1s instead of waiting on WebSocket
-  getDocs(query(collection(db, "businesses"))).then((snapshot) => {
-    firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    window.saveSwiftFindCache(firebaseBusinesses);
-    triggerDirectoryRender();
-    if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-  }).catch((err) => console.warn("Initial fetch fallback:", err));
+  const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
 
   // Keep live updates running quietly after initial render
-  onSnapshot(query(collection(db, "businesses")), (snapshot) => {
-    firebaseBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+  onSnapshot(firstPageQuery, (snapshot) => {
+    const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    const firstPageIds = new Set(firstPage.map(b => b.id));
+    additionalBusinesses = additionalBusinesses.filter(b => !firstPageIds.has(b.id));
+    firebaseBusinesses = [...firstPage, ...additionalBusinesses];
+    if (orderedPagesLoaded === 0) {
+      lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
+      hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+    }
+    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
     window.saveSwiftFindCache(firebaseBusinesses);
     triggerDirectoryRender();
     if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-  });
 
+    if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
+      legacyFallbackLoaded = true;
+      getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
+        const existingIds = new Set(firebaseBusinesses.map(b => b.id));
+        const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+        const missingLegacyListings = legacyPage.filter(b => !existingIds.has(b.id));
+        additionalBusinesses.push(...missingLegacyListings);
+        firebaseBusinesses = [...firebaseBusinesses, ...missingLegacyListings];
+        lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
+        hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
+        hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+        window.saveSwiftFindCache(firebaseBusinesses);
+        triggerDirectoryRender();
+      }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
+    }
+  }, (err) => console.warn("Directory refresh failed:", err));
+
+  const sharedBusinessId = new URLSearchParams(window.location.search).get("business");
+  if (sharedBusinessId) {
+    getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
+      if (!snapshot.exists()) return;
+      sharedBusiness = { id: snapshot.id, ...snapshot.data() };
+      triggerDirectoryRender();
+    }).catch((err) => console.warn("Shared listing could not be loaded:", err));
+  }
+
+window.loadMoreListings = async () => {
+  if (!hasMoreBusinesses || isLoadingMoreBusinesses) return;
+  isLoadingMoreBusinesses = true;
+  const button = document.getElementById("load-more-btn");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Loading...";
+  }
+
+  try {
+    const pageRequests = [];
+    if (hasMoreOrderedBusinesses && lastVisibleBusinessDoc) {
+      pageRequests.push(getDocs(query(
+        collection(db, "businesses"),
+        orderBy("isTopVerified", "desc"),
+        startAfter(lastVisibleBusinessDoc),
+        limit(DIRECTORY_PAGE_SIZE)
+      )).then(snapshot => {
+        orderedPagesLoaded += 1;
+        lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastVisibleBusinessDoc;
+        hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+        return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      }));
+    }
+    if (hasMoreLegacyBusinesses && lastLegacyBusinessDoc) {
+      pageRequests.push(getDocs(query(
+        collection(db, "businesses"),
+        startAfter(lastLegacyBusinessDoc),
+        limit(DIRECTORY_PAGE_SIZE)
+      )).then(snapshot => {
+        lastLegacyBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastLegacyBusinessDoc;
+        hasMoreLegacyBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+        return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      }));
+    }
+    const pageBusinesses = (await Promise.all(pageRequests)).flat();
+    const existingIds = new Set(firebaseBusinesses.map(b => b.id));
+    const newBusinesses = pageBusinesses.filter(b => !existingIds.has(b.id));
+    additionalBusinesses.push(...newBusinesses);
+    firebaseBusinesses = [...firebaseBusinesses, ...newBusinesses];
+    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+    window.saveSwiftFindCache(firebaseBusinesses);
+    triggerDirectoryRender();
+  } catch (err) {
+    showToast("Could Not Load Listings", err.message, "error");
+  } finally {
+    isLoadingMoreBusinesses = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Load More";
+    }
+  }
+};
 
   
 
@@ -401,11 +492,20 @@ window.saveAndPublishBusiness = async (e) => {
       cac: document.getElementById("biz-cac").value.trim(),
       photo: uploadedPhotoBase64,
       verified: existingData.verified === true,
+      isTopVerified: existingData.isTopVerified === true || existingData.verified === true,
       ownerEmail: currentUser.email || "",
       createdAt:existingData.createdAt || Date.now(),
         referredBy: existingData.referredBy || localStorage.getItem("swiftfind_referrer") || ""
     }, { merge: true });
     localStorage.removeItem("swiftfind_dir_cache_v1");
+    const shopUrl = new URL(window.location.href);
+    shopUrl.searchParams.set("business", docRef.id);
+    const shareMessage = `My business, ${bizName}, is now live on SwiftFind HQ. View my shop here: ${shopUrl.toString()}`;
+    const shareButton = document.getElementById("share-live-shop");
+    if (shareButton) {
+      shareButton.href = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
+      shareButton.classList.remove("hidden");
+    }
     showToast(
       "Business Published & Live!",
       bizName + " is now visible in the SwiftFind HQ directory. Customers can message you directly on WhatsApp."
@@ -470,13 +570,19 @@ window.renderLiveDirectory = () => {
       }))
     : [];
 
-    let displayFirebase = firebaseBusinesses;
-  if (firebaseBusinesses.length > 0) {
-    try { localStorage.setItem("sf_cache", JSON.stringify(firebaseBusinesses)); } catch (e) {}
-  } else {
-    try { displayFirebase = JSON.parse(localStorage.getItem("sf_cache") || "[]"); } catch (e) {}
-  }
-  const allBusinesses = [...displayFirebase, ...legacyBusinesses];
+  const allBusinesses = [
+    ...firebaseBusinesses,
+    ...(sharedBusiness && !firebaseBusinesses.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : []),
+    ...legacyBusinesses
+  ]
+    .map(b => ({
+      ...b,
+      hub: b.hub || b.city || "",
+      description: b.description || b.desc || "",
+      photo: b.photo || b.photoUrl || b.image || "",
+      whatsapp: b.whatsapp || b.phone || "",
+      verified: b.isTopVerified === true || b.verified === true || b.featured === true
+    }));
   
   const filtered = allBusinesses
     .filter(b =>
@@ -486,11 +592,10 @@ window.renderLiveDirectory = () => {
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
 
-  const countEl = document.getElementById("business-count");
-  if (countEl) countEl.textContent = filtered.length;
-
   const grid = document.getElementById("directory-grid");
   if (!grid) return;
+  const loadMoreButton = document.getElementById("load-more-btn");
+  if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !hasMoreBusinesses);
 
   if (!filtered.length) {
     grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm">No businesses match your filter.</div>';
@@ -499,7 +604,7 @@ window.renderLiveDirectory = () => {
 
   grid.innerHTML = filtered.map(b => `
     <div class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} shadow-sm overflow-hidden flex flex-col justify-between">
-      ${b.photo ? `<img src="${b.photo}" alt="${b.name}" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
+      ${b.photo ? `<img src="${b.photo}" alt="${b.name}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
         <div class="flex justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${b.category}</span>
