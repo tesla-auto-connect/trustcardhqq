@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp, increment } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -129,6 +129,10 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 let sharedBusiness = null;
+let highlightedShopId = new URLSearchParams(window.location.search).get("shop")
+  || new URLSearchParams(window.location.search).get("business")
+  || "";
+let dashboardListingId = "";
 let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
@@ -266,7 +270,9 @@ let topVerifiedExpiryTimer = null;
       }
     }, (err) => console.warn("Directory refresh failed:", err));
 
-    const sharedBusinessId = new URLSearchParams(window.location.search).get("business");
+    const urlParams = new URLSearchParams(window.location.search);
+    const sharedBusinessId = urlParams.get("shop") || urlParams.get("business");
+    highlightedShopId = sharedBusinessId || "";
     if (sharedBusinessId) {
       getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
         if (!snapshot.exists()) return;
@@ -507,11 +513,28 @@ window.logoutUser = async () => {
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
   const snap = await getDoc(doc(db, "businesses", currentUser.uid));
+  const claimRequestRaw = localStorage.getItem("swiftfind_claim_request");
+  let claimRequest = null;
+  if (claimRequestRaw) {
+    try {
+      claimRequest = JSON.parse(claimRequestRaw);
+    } catch (err) {
+      console.warn("Could not read the pending business claim:", err);
+      localStorage.removeItem("swiftfind_claim_request");
+    }
+  }
+  dashboardListingId = snap.exists() ? currentUser.uid : "";
+  const inquiryCount = snap.exists() ? Number(snap.data().inquiriesCount || 0) : 0;
+  const inquiryCountEl = document.getElementById("owner-inquiries-count");
+  if (inquiryCountEl) inquiryCountEl.textContent = String(inquiryCount);
+  const verificationLinkButton = document.getElementById("copy-verification-link");
+  if (verificationLinkButton) verificationLinkButton.classList.toggle("hidden", !dashboardListingId);
+
   if (snap.exists()) {
     const b = snap.data();
-    document.getElementById("biz-name").value = b.name || "";
-    document.getElementById("biz-category").value = b.category || "";
-    document.getElementById("biz-hub").value = b.hub || "Nnewi";
+    document.getElementById("biz-name").value = claimRequest?.name || b.name || "";
+    document.getElementById("biz-category").value = claimRequest?.category || b.category || "";
+    document.getElementById("biz-hub").value = claimRequest?.hub || b.hub || "Nnewi";
     document.getElementById("biz-address").value = b.address || "";
     document.getElementById("biz-whatsapp").value = b.whatsapp || "";
     document.getElementById("biz-phone").value = b.phone || "";
@@ -525,8 +548,70 @@ async function loadUserDashboard() {
       img.classList.remove("hidden");
     }
     if (b.verified) document.getElementById("verification-status-label").textContent = "Active ★ Top Verified";
+  } else if (claimRequest) {
+    document.getElementById("biz-name").value = claimRequest.name || "";
+    document.getElementById("biz-category").value = claimRequest.category || "";
+    document.getElementById("biz-hub").value = claimRequest.hub || "Nnewi";
+    showToast("Claim Your Business", "Complete the profile details to publish your claimed shop.");
   }
 }
+
+window.startBusinessClaim = (businessId, name, hub, category) => {
+  try {
+    localStorage.setItem("swiftfind_claim_request", JSON.stringify({
+      businessId,
+      name,
+      hub,
+      category
+    }));
+  } catch (err) {
+    showToast("Could Not Save Claim Details", err.message, "error");
+    return;
+  }
+  if (currentUser) {
+    window.showView("dashboard");
+  } else {
+    window.openAuth(true);
+  }
+};
+
+window.copyVerificationLink = async () => {
+  if (!dashboardListingId) {
+    showToast("Publish Your Listing First", "Your verification link will be available after your shop is published.", "error");
+    return;
+  }
+  const verificationUrl = new URL(window.location.href);
+  verificationUrl.search = "";
+  verificationUrl.hash = "";
+  verificationUrl.searchParams.set("shop", dashboardListingId);
+  try {
+    await navigator.clipboard.writeText(verificationUrl.toString());
+    showToast("Verification Link Copied", "Share this link to help buyers verify your SwiftFind listing.");
+  } catch (err) {
+    showToast("Could Not Copy Link", err.message, "error");
+  }
+};
+
+window.incrementBusinessInquiry = (businessId) => {
+  if (!businessId) return;
+  const cachedBusiness = firebaseBusinesses.find(b => b.id === businessId);
+  const previousCount = Number(cachedBusiness?.inquiriesCount || 0);
+  if (cachedBusiness) cachedBusiness.inquiriesCount = previousCount + 1;
+  const inquiryCountEl = document.getElementById("owner-inquiries-count");
+  if (currentUser?.uid === businessId && inquiryCountEl) {
+    inquiryCountEl.textContent = String(previousCount + 1);
+  }
+  window.saveSwiftFindCache(firebaseBusinesses);
+  updateDoc(doc(db, "businesses", businessId), {
+    inquiriesCount: increment(1)
+  }).catch((err) => {
+    if (cachedBusiness) cachedBusiness.inquiriesCount = previousCount;
+    if (currentUser?.uid === businessId && inquiryCountEl) {
+      inquiryCountEl.textContent = String(previousCount);
+    }
+    console.warn("Could not record listing inquiry:", err);
+  });
+};
 
 window.handlePhotoUpload = (e) => {
   const file = e.target.files[0];
@@ -578,13 +663,19 @@ window.saveAndPublishBusiness = async (e) => {
       photo: uploadedPhotoBase64,
       verified: existingData.verified === true,
       isTopVerified: existingData.isTopVerified === true || existingData.verified === true,
+      inquiriesCount: Number(existingData.inquiriesCount || 0),
       ownerEmail: currentUser.email || "",
       createdAt:existingData.createdAt || Date.now(),
         referredBy: existingData.referredBy || localStorage.getItem("swiftfind_referrer") || ""
     }, { merge: true });
     localStorage.removeItem("swiftfind_dir_cache_v1");
+    localStorage.removeItem("swiftfind_claim_request");
+    dashboardListingId = docRef.id;
+    const inquiryCountEl = document.getElementById("owner-inquiries-count");
+    if (inquiryCountEl) inquiryCountEl.textContent = String(Number(existingData.inquiriesCount || 0));
+    document.getElementById("copy-verification-link")?.classList.remove("hidden");
     const shopUrl = new URL(window.location.href);
-    shopUrl.searchParams.set("business", docRef.id);
+    shopUrl.searchParams.set("shop", docRef.id);
     const shareMessage = `My business, ${bizName}, is now live on SwiftFind HQ. View my shop here: ${shopUrl.toString()}`;
     const shareButton = document.getElementById("share-live-shop");
     if (shareButton) {
@@ -738,6 +829,24 @@ window.renderLiveDirectory = () => {
 
   const grid = document.getElementById("directory-grid");
   if (!grid) return;
+  if (!grid.dataset.inquiryHandlersAttached) {
+    grid.addEventListener("click", (event) => {
+      const claimLink = event.target.closest("[data-claim-business]");
+      if (claimLink) {
+        event.preventDefault();
+        window.startBusinessClaim(
+          claimLink.dataset.businessId,
+          claimLink.dataset.businessName,
+          claimLink.dataset.businessHub,
+          claimLink.dataset.businessCategory
+        );
+        return;
+      }
+      const contactLink = event.target.closest("[data-inquiry-id]");
+      if (contactLink) window.incrementBusinessInquiry(contactLink.dataset.inquiryId);
+    });
+    grid.dataset.inquiryHandlersAttached = "true";
+  }
   const loadMoreButton = document.getElementById("load-more-btn");
   if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !hasMoreBusinesses);
 
@@ -747,7 +856,7 @@ window.renderLiveDirectory = () => {
   }
 
   grid.innerHTML = filtered.map(b => `
-    <div class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} shadow-sm overflow-hidden flex flex-col justify-between">
+    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${b.photo}" alt="${b.name}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
         <div class="flex justify-between items-start gap-2 mb-2">
@@ -755,6 +864,9 @@ window.renderLiveDirectory = () => {
           ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full shrink-0">★ Top Verified</span>' : ''}
         </div>
         <h3 class="font-extrabold text-base text-slate-900">${b.name}</h3>
+        ${!b.verified && b.id && b.ownerUid !== currentUser?.uid
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(b.hub)}" data-business-category="${escapeHtml(b.category)}" class="mt-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 hover:underline">Own this shop? Claim &amp; Verify</button>`
+          : ""}
         <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${b.description}</p>
         <div class="mt-3 space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
           <div><strong>${b.hub}:</strong> ${b.address}</div>
@@ -762,12 +874,19 @@ window.renderLiveDirectory = () => {
         </div>
       </div>
                 <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-            <a href="https://wa.me/${formatWhatsApp(b.whatsapp || b.phone)}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
-            <a href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>
+            <a data-inquiry-id="${escapeHtml(b.id || "")}" href="https://wa.me/${formatWhatsApp(b.whatsapp || b.phone)}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" rel="noopener" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
+            <a data-inquiry-id="${escapeHtml(b.id || "")}" href="tel:${b.phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>
                     <a href="mailto:swiftfindhq@gmail.com?${encodeURIComponent(b.name)}" class="bg-slate-100 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center">Support</a>
       </div>
     </div>
   `).join("");
+  if (highlightedShopId) {
+    const targetCard = document.getElementById(`listing-${highlightedShopId.replace(/[^a-zA-Z0-9_-]/g, "-")}`);
+    if (targetCard) {
+      targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      highlightedShopId = "";
+    }
+  }
 };
 
 if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
