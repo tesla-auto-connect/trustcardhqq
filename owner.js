@@ -444,48 +444,81 @@ async function redirectToGoogleSignIn() {
 }
 
 let googleSignInInProgress = false;
+let googleSignInAttempt = 0;
+const GOOGLE_POPUP_TIMEOUT_MS = 6000;
+const GOOGLE_POPUP_BLOCKED_MESSAGE = "Popup blocked by browser—please allow popups or sign in with Email & Password below.";
+
+function isMobileBrowser() {
+  return window.innerWidth < 768 || /Android|iPhone|iPad|iPod|IEMobile|Opera Mini/i.test(navigator.userAgent);
+}
+
 window.handleGoogleAuth = () => {
   if (googleSignInInProgress) return;
   googleSignInInProgress = true;
+  const attempt = ++googleSignInAttempt;
   const button = document.getElementById("google-auth-btn");
   const originalButtonContent = button?.innerHTML || "";
+  let popupTimedOut = false;
   if (button) {
     button.disabled = true;
     button.textContent = "Connecting to Google...";
   }
-  googleProvider.setCustomParameters({ prompt: "select_account" });
+  const timeoutId = setTimeout(() => {
+    if (attempt !== googleSignInAttempt) return;
+    popupTimedOut = true;
+    resetGoogleSignInButton(button, originalButtonContent);
+    showToast("Google Sign-In Timed Out", GOOGLE_POPUP_BLOCKED_MESSAGE, "error");
+  }, GOOGLE_POPUP_TIMEOUT_MS);
 
   // Start the popup synchronously within the click gesture so mobile browsers
   // do not block Firebase's popup handler for losing user activation.
   let popupResult;
   try {
+    googleProvider.setCustomParameters({ prompt: "select_account" });
     popupResult = signInWithPopup(auth, googleProvider);
   } catch (popupError) {
-    console.warn("Google popup could not start; falling back to redirect sign-in:", popupError);
-    redirectToGoogleSignIn().catch((redirectError) => {
-      showToast("Google Sign-In Failed", redirectError.message, "error");
-      resetGoogleSignInButton(button, originalButtonContent);
-    });
+    clearTimeout(timeoutId);
+    resetGoogleSignInButton(button, originalButtonContent);
+    showToast("Google Sign-In Failed", GOOGLE_POPUP_BLOCKED_MESSAGE, "error");
     return;
   }
   popupResult.then(() => {
+    if (attempt !== googleSignInAttempt) return;
+    clearTimeout(timeoutId);
+    googleSignInInProgress = false;
     showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
     window.showView("dashboard");
-  }).catch(async (popupError) => {
-    if (popupError.code === "auth/popup-closed-by-user" ||
-        popupError.code === "auth/cancelled-popup-request") {
-      showToast("Google Sign-In Cancelled", "You can try Google again or sign in with your email and password.", "error");
+  }).catch((popupError) => {
+    if (attempt !== googleSignInAttempt || popupTimedOut) return;
+    clearTimeout(timeoutId);
+    if (popupError.code === "auth/popup-blocked") {
       resetGoogleSignInButton(button, originalButtonContent);
+      showToast("Google Popup Blocked", GOOGLE_POPUP_BLOCKED_MESSAGE, "error");
+      return;
+    }
+    if (popupError.code === "auth/cancelled-popup-request" ||
+        popupError.code === "auth/popup-closed-by-user") {
+      resetGoogleSignInButton(button, originalButtonContent);
+      showToast("Google Sign-In Cancelled", "You can try Google again or sign in with your email and password.", "error");
+      return;
+    }
+    if (popupError.code === "auth/network-request-failed") {
+      resetGoogleSignInButton(button, originalButtonContent);
+      showToast("Google Sign-In Network Error", "Check your connection, then try Google again or use Email & Password below.", "error");
+      return;
+    }
+
+    if (isMobileBrowser()) {
+      resetGoogleSignInButton(button, originalButtonContent);
+      showToast("Google Sign-In Failed", popupError.message || GOOGLE_POPUP_BLOCKED_MESSAGE, "error");
       return;
     }
 
     console.warn("Google popup failed; falling back to redirect sign-in:", popupError);
-    try {
-      await redirectToGoogleSignIn();
-    } catch (redirectError) {
+    redirectToGoogleSignIn().catch((redirectError) => {
       showToast("Google Sign-In Failed", redirectError.message, "error");
       resetGoogleSignInButton(button, originalButtonContent);
-    }
+    });
   });
 };
 
