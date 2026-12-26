@@ -449,6 +449,45 @@ async function redirectToGoogleSignIn() {
   await signInWithRedirect(auth, googleProvider);
 }
 
+function isMobileChrome() {
+  const userAgent = navigator.userAgent;
+  return (/Android/i.test(userAgent) && /Chrome\/\d+/i.test(userAgent)) ||
+    /CriOS\/\d+/i.test(userAgent);
+}
+
+function handleGooglePopupError(popupError, button, originalButtonContent) {
+  if (popupError.code === "auth/popup-blocked") {
+    showToast(
+      "Google Sign-In Blocked",
+      "Popup blocked by browser—please allow popups or sign in with Email & Password below.",
+      "error"
+    );
+    resetGoogleSignInButton(button, originalButtonContent);
+    return true;
+  }
+
+  if (popupError.code === "auth/cancelled-popup-request" ||
+      popupError.code === "auth/popup-closed-by-user") {
+    showToast("Google Sign-In Cancelled", "You can try Google again or sign in with your email and password.", "error");
+    resetGoogleSignInButton(button, originalButtonContent);
+    return true;
+  }
+
+  if (popupError.code === "auth/network-request-failed") {
+    showToast("Google Sign-In Failed", "Check your internet connection, then try again or sign in with Email & Password.", "error");
+    resetGoogleSignInButton(button, originalButtonContent);
+    return true;
+  }
+
+  if (isMobileChrome()) {
+    showToast("Google Sign-In Failed", "Google sign-in couldn't complete in this browser. Please try again or sign in with Email & Password.", "error");
+    resetGoogleSignInButton(button, originalButtonContent);
+    return true;
+  }
+
+  return false;
+}
+
 let googleSignInInProgress = false;
 window.handleGoogleAuth = () => {
   if (googleSignInInProgress) return;
@@ -467,6 +506,7 @@ window.handleGoogleAuth = () => {
   try {
     popupResult = signInWithPopup(auth, googleProvider);
   } catch (popupError) {
+    if (handleGooglePopupError(popupError, button, originalButtonContent)) return;
     console.warn("Google popup could not start; falling back to redirect sign-in:", popupError);
     redirectToGoogleSignIn().catch((redirectError) => {
       showToast("Google Sign-In Failed", redirectError.message, "error");
@@ -474,24 +514,30 @@ window.handleGoogleAuth = () => {
     });
     return;
   }
+  const popupTimeout = setTimeout(() => {
+    if (!googleSignInInProgress) return;
+    showToast(
+      "Google Sign-In Timed Out",
+      "Popup blocked by browser—please allow popups or sign in with Email & Password below.",
+      "error"
+    );
+    resetGoogleSignInButton(button, originalButtonContent);
+  }, 6000);
   popupResult.then(() => {
+    clearTimeout(popupTimeout);
+    if (!googleSignInInProgress) return;
     showToast("Signed In with Google!", "Complete your business profile below to go live on SwiftFind HQ.");
     window.showView("dashboard");
-  }).catch(async (popupError) => {
-    if (popupError.code === "auth/popup-closed-by-user" ||
-        popupError.code === "auth/cancelled-popup-request") {
-      showToast("Google Sign-In Cancelled", "You can try Google again or sign in with your email and password.", "error");
-      resetGoogleSignInButton(button, originalButtonContent);
-      return;
-    }
+  }).catch((popupError) => {
+    clearTimeout(popupTimeout);
+    if (!googleSignInInProgress) return;
+    if (handleGooglePopupError(popupError, button, originalButtonContent)) return;
 
     console.warn("Google popup failed; falling back to redirect sign-in:", popupError);
-    try {
-      await redirectToGoogleSignIn();
-    } catch (redirectError) {
+    redirectToGoogleSignIn().catch((redirectError) => {
       showToast("Google Sign-In Failed", redirectError.message, "error");
       resetGoogleSignInButton(button, originalButtonContent);
-    }
+    });
   });
 };
 
