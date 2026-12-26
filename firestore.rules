@@ -127,18 +127,17 @@ service cloud.firestore {
         request.resource.data.city.size() <= 100 &&
         request.resource.data.phone is string &&
         request.resource.data.phone.size() <= 40 &&
-        request.resource.data.service in [
-          "Custom .com.ng Website",
-          "Physical Shop Verification",
-          "Google Maps & WhatsApp Catalog Setup"
-        ] &&
+        (request.resource.data.service == "Custom .com.ng Website" ||
+         request.resource.data.service == "Physical Shop Verification" ||
+         request.resource.data.service == "Google Maps & WhatsApp Catalog Setup") &&
         request.resource.data.requesterUid == (signedIn() ? request.auth.uid : null) &&
         request.resource.data.status == "pending" &&
         request.resource.data.createdAt == request.time;
       allow read, delete: if isAdmin();
       allow update: if isAdmin() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]) &&
-        request.resource.data.status in ["pending", "completed"];
+        (request.resource.data.status == "pending" ||
+         request.resource.data.status == "completed");
     }
 
     match /buyer_inquiry_events/{eventId} {
