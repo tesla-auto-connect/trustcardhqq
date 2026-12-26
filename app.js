@@ -116,6 +116,54 @@ function scheduleTopVerifiedExpiryRefresh(items) {
   topVerifiedExpiryTimer = setTimeout(() => renderListings(currentlyDisplayed), Math.min(nextExpiry - now + 1, 2147483647));
 }
 
+function updateDirectorySeo(items) {
+  const category = document.getElementById("categoryFilter")?.value || "";
+  const city = document.getElementById("cityFilter")?.value || "";
+  const title = category && city
+    ? `Verified ${category} in ${city} | SwiftFind HQ`
+    : city
+      ? `Verified Businesses in ${city} | SwiftFind HQ`
+      : category
+        ? `Verified ${category} | SwiftFind HQ`
+        : "Top Verified Businesses & Handwork Worldwide | SwiftFind HQ";
+  const description = `Discover verified ${category ? category.toLowerCase() : "businesses and services"}${city ? ` in ${city}` : " worldwide"} on SwiftFind HQ. Compare local shops and contact businesses directly.`;
+  document.title = title;
+  const descriptionMeta = document.querySelector('meta[name="description"]');
+  if (descriptionMeta) descriptionMeta.content = description;
+
+  let structuredData = document.getElementById("directory-local-businesses");
+  if (!structuredData) {
+    structuredData = document.createElement("script");
+    structuredData.id = "directory-local-businesses";
+    structuredData.type = "application/ld+json";
+    document.head.appendChild(structuredData);
+  }
+  structuredData.textContent = JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": items.filter(item => item.name).map(item => {
+      const url = item.id
+        ? `https://swiftfindhq.com.ng/?biz=${encodeURIComponent(item.id)}`
+        : "https://swiftfindhq.com.ng/";
+      return {
+        "@type": "LocalBusiness",
+        "@id": url,
+        name: item.name,
+        description: item.desc || "",
+        url,
+        telephone: item.phone ? `+${String(item.phone).replace(/\D/g, "")}` : undefined,
+        image: /^https?:\/\//i.test(String(item.image || "")) ? item.image : undefined,
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: item.address || undefined,
+          addressLocality: item.city || undefined,
+          addressCountry: "NG"
+        },
+        openingHours: item.hours || undefined
+      };
+    })
+  });
+}
+
 function getCategoryLabel(category) {
   const icons = {
     "Phone & Laptop Repair": "Repair & Tech Lab",
@@ -137,6 +185,7 @@ function renderListings(list) {
   );
   currentlyDisplayed = sorted;
   scheduleTopVerifiedExpiryRefresh(sorted);
+  updateDirectorySeo(sorted);
 
   count.textContent = `Showing ${sorted.length} verified provider${sorted.length === 1 ? "" : "s"}`;
 
