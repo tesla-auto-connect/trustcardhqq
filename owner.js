@@ -17,6 +17,7 @@ const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
 const functions = getFunctions(app);
+const ADMIN_EMAIL = "swiftfindhq@gmail.com";
 
 function injectTopSafetyTicker() {
   if (document.getElementById("swift-top-ticker")) return;
@@ -158,6 +159,15 @@ let routeBusinessLookupKey = "";
 const inquirySessionKeys = new Map();
 const countedInquiryBusinesses = new Set();
 const reviewSessionKeys = new Map();
+
+function isAuthorizedAdmin(user) {
+  return user?.email === ADMIN_EMAIL;
+}
+
+function showAdminListenerError(title, error) {
+  if (error?.code === "permission-denied") return;
+  showToast(title, error.message, "error");
+}
 
 const referralCode = new URLSearchParams(window.location.search).get("ref");
 if (referralCode && /^[A-Za-z0-9_-]{1,128}$/.test(referralCode)) {
@@ -626,7 +636,7 @@ function initializeFirebaseAuth() {
           .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
       }
       const nav = document.getElementById("nav-actions");
-      if (user?.email === "swiftfindhq@gmail.com") {
+      if (isAuthorizedAdmin(user)) {
         startAdminControlCenter();
       } else {
         stopAdminControlCenter();
@@ -1255,7 +1265,7 @@ function renderAdminControlCenter() {
 }
 
 function startAdminControlCenter() {
-  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com") return;
+  if (!isAuthorizedAdmin(currentUser)) return;
   const panel = document.getElementById("admin-control-center");
   panel?.classList.remove("hidden");
   if (panel && !adminControlCenterListenersAttached) {
@@ -1322,7 +1332,7 @@ function startAdminControlCenter() {
         adminServiceRequests = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         renderAdminControlCenter();
       },
-      err => showToast("Could Not Load Service Requests", err.message, "error")
+      err => showAdminListenerError("Could Not Load Service Requests", err)
     );
   }
   if (!adminBusinessesUnsubscribe) {
@@ -1332,7 +1342,7 @@ function startAdminControlCenter() {
         adminBusinesses = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         renderAdminControlCenter();
       },
-      err => showToast("Could Not Load Registered Businesses", err.message, "error")
+      err => showAdminListenerError("Could Not Load Registered Businesses", err)
     );
   }
   if (!adminExpiryCountdownTimer) {
