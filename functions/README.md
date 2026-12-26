@@ -1,27 +1,54 @@
-# Firebase Functions (optional legacy deployment)
+# Firebase Functions
 
-The current website does not call Cloud Functions. Its hosted Paystack
-checkout opens directly, payment confirmation is handled manually by an admin,
-and service requests, referral credits/rewards, and buyer inquiry counts use
-Firestore transactions and the security rules. Deploy the reviewed rules for
-these client-side flows:
+These functions enforce Paystack payment verification, referral milestones,
+inquiry counts, reviews, reports, and paid service intake on the server. They
+use the existing `businesses`, `service_requests`, and `buyer_inquiry_events`
+collections; protected business fields are written only with the Admin SDK.
 
-```sh
-firebase deploy --only firestore:rules --project swiftfind-cacc3
+## Paystack setup
+
+Create a monthly ₦5,000 NGN plan in Paystack and note its plan code. The
+automatic GitHub deployment reads `PAYSTACK_PUBLIC_KEY` and
+`PAYSTACK_TOP_VERIFIED_PLAN_CODE` from repository Actions variables and writes
+them to an ignored `.env.swiftfind-cacc3` file during deployment. Set those
+variables before merging. For a local/manual deployment, use an untracked
+`.env.swiftfind-cacc3` file in this directory:
+
+```dotenv
+PAYSTACK_PUBLIC_KEY=pk_live_...
+PAYSTACK_TOP_VERIFIED_PLAN_CODE=PLN_...
 ```
 
-Because these flows are client-side on Spark, referral and inquiry counts are
-more vulnerable to abuse than when enforced by trusted server code. Paid badges
-are not activated by the client: verify Paystack payment manually before
-updating the protected fields on the owner's `businesses/{uid}` document. Set
-`isTopVerified` and `verified` to `true`, set `verifiedAt` to the current
-timestamp, set both `verifiedUntil` and `verifiedExpiresAt` to 30 days later,
-and record the reference in `topVerifiedPaymentReference`.
+For an optional one-time 30-day badge checkout, also set the
+`PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO` repository Actions variable (or
+local parameter) to its NGN amount in kobo. If it is unset, only the monthly
+subscription is offered. Never put the Paystack secret key in an environment
+file or client source. Store it as a Firebase secret:
 
-The functions in this directory remain available for projects that choose to
-deploy the server-verified payment/webhook and callable implementations.
-Those implementations require a Firebase project with Functions support and,
-for scheduled badge expiry, Cloud Scheduler. Set the Paystack secret only as a
-Firebase secret; never put it in `owner.js`, `index.html`, or another public
-client file. If enabled, configure the Paystack webhook URL as
+```sh
+firebase functions:secrets:set PAYSTACK_SECRET_KEY --project swiftfind-cacc3
+firebase deploy --only functions,firestore:rules,hosting --project swiftfind-cacc3
+```
+
+Configure the Paystack webhook to call
 `https://us-central1-swiftfind-cacc3.cloudfunctions.net/paystackWebhook`.
+The endpoint verifies Paystack's HMAC SHA-512 signature and processes
+`charge.success`, `subscription.create`, and `subscription.disable`. Badge
+payments and service orders are verified against Paystack's transaction API
+and recorded idempotently under `payments/{reference-hash}`. The Admin service
+orders feed uses `service_requests`.
+
+Paid service prices are server-controlled: Physical Shop Verification is
+₦20,000, Custom .com.ng Website is ₦35,000, and Google Maps & WhatsApp Catalog
+Setup is ₦15,000. Cloud Functions deployment requires the Firebase project to
+have billing and the Functions, Build, and Scheduler services enabled. The
+hourly badge expiration job also requires Cloud Scheduler.
+
+Run the domain tests with:
+
+```sh
+cd functions
+npm test
+```
+
+The dynamic sitemap is served at `https://swiftfindhq.com.ng/api/sitemap.xml`.

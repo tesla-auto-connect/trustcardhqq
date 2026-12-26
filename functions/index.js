@@ -1,15 +1,17 @@
-const { createHash, createHmac, timingSafeEqual } = require("node:crypto");
+const { createHash, createHmac, randomBytes, timingSafeEqual } = require("node:crypto");
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { defineSecret } = require("firebase-functions/params");
+const { defineSecret, defineString } = require("firebase-functions/params");
 const { logger } = require("firebase-functions");
 const {
   TOP_VERIFIED_AMOUNT_KOBO,
+  SERVICE_PRICES_KOBO,
   getVerifiedExpiryMillis,
   isSuccessfulTopVerifiedPayment,
+  isSuccessfulServicePayment,
   parseMetadata
 } = require("./domain");
 
@@ -17,12 +19,10 @@ initializeApp();
 
 const db = getFirestore();
 const paystackSecret = defineSecret("PAYSTACK_SECRET_KEY");
+const paystackPublicKey = defineString("PAYSTACK_PUBLIC_KEY", { default: "" });
+const paystackTopVerifiedPlanCode = defineString("PAYSTACK_TOP_VERIFIED_PLAN_CODE", { default: "" });
+const paystackTopVerifiedOneTimeAmount = defineString("PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO", { default: "" });
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-const SERVICES = new Set([
-  "Custom .com.ng Website",
-  "Physical Shop Verification",
-  "Google Maps & WhatsApp Catalog Setup"
-]);
 
 function requireUser(request) {
   const uid = request.auth?.uid;
@@ -67,20 +67,68 @@ function safeDocumentId(value) {
   return createHash("sha256").update(value).digest("hex");
 }
 
+function configuredOneTimeAmountKobo() {
+  const amount = Number(paystackTopVerifiedOneTimeAmount.value());
+  return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+}
+
 async function applyVerifiedPayment(transactionData) {
-  const metadata = parseMetadata(transactionData.metadata);
-  const uid = metadata.ownerUid;
-  if (!isSuccessfulTopVerifiedPayment(transactionData)) {
+  const rawMetadata = parseMetadata(transactionData.metadata);
+  const planCode = paystackTopVerifiedPlanCode.value();
+  const oneTimeAmountKobo = configuredOneTimeAmountKobo();
+  const paymentRef = db.collection("payments").doc(safeDocumentId(transactionData.reference));
+  const intentRef = db.collection("payment_intents").doc(safeDocumentId(transactionData.reference));
+  const subscriptionCode = transactionData.subscription?.subscription_code ||
+    transactionData.subscription_code || "";
+  const subscriptionRef = subscriptionCode
+    ? db.collection("paystack_subscriptions").doc(safeDocumentId(subscriptionCode))
+    : null;
+  const subscriptionSnap = subscriptionRef ? await subscriptionRef.get() : null;
+  const uid = rawMetadata.ownerUid || subscriptionSnap?.data()?.ownerUid || "";
+  const recurringRenewal = Boolean(subscriptionCode && subscriptionSnap?.exists);
+  const metadata = {
+    ...rawMetadata,
+    ownerUid: uid,
+    businessId: rawMetadata.businessId || uid,
+    purpose: rawMetadata.purpose || (recurringRenewal ? "top_verified_monthly" : "")
+  };
+  const verifiedTransaction = { ...transactionData, metadata };
+  if (!isSuccessfulTopVerifiedPayment(verifiedTransaction, { planCode, oneTimeAmountKobo })) {
     throw new HttpsError("failed-precondition", "This transaction is not a valid Top Verified payment.");
   }
+  if (!uid) throw new HttpsError("failed-precondition", "The payment is not linked to a business owner.");
 
   const businessRef = db.collection("businesses").doc(uid);
-  const paymentRef = db.collection("top_verified_payments").doc(safeDocumentId(transactionData.reference));
   return db.runTransaction(async (transaction) => {
-    const [paymentSnap, businessSnap] = await Promise.all([
+    const [paymentSnap, businessSnap, intentSnap, currentSubscriptionSnap] = await Promise.all([
       transaction.get(paymentRef),
-      transaction.get(businessRef)
+      transaction.get(businessRef),
+      transaction.get(intentRef),
+      subscriptionRef ? transaction.get(subscriptionRef) : Promise.resolve(null)
     ]);
+    if (!intentSnap.exists && !recurringRenewal) {
+      throw new HttpsError("failed-precondition", "This payment was not started from an authorized badge checkout.");
+    }
+    if (intentSnap.exists) {
+      const intent = intentSnap.data();
+      const intentPlanCode = intent.planCode || "";
+      if (intent.kind !== "top_verified" || intent.ownerUid !== uid ||
+        intent.amount !== Number(transactionData.amount) ||
+        intent.purpose !== metadata.purpose ||
+        intentPlanCode !== (metadata.planCode || "")) {
+        throw new HttpsError("failed-precondition", "The Paystack payment does not match its badge checkout.");
+      }
+    } else {
+      const subscription = currentSubscriptionSnap?.data();
+      const paidPlanCode = transactionData.plan_code || transactionData.plan?.plan_code ||
+        transactionData.plan?.code || "";
+      if (!currentSubscriptionSnap?.exists || subscription.ownerUid !== uid ||
+        subscription.planCode !== planCode || paidPlanCode !== planCode ||
+        Number(transactionData.amount) !== TOP_VERIFIED_AMOUNT_KOBO ||
+        rawMetadata.ownerUid && rawMetadata.ownerUid !== uid) {
+        throw new HttpsError("failed-precondition", "This renewal does not match an active Top Verified subscription.");
+      }
+    }
     if (!businessSnap.exists || businessSnap.data().ownerUid !== uid) {
       throw new HttpsError("permission-denied", "The payment does not match an existing business profile.");
     }
@@ -93,28 +141,58 @@ async function applyVerifiedPayment(transactionData) {
 
     const verifiedAt = Timestamp.now();
     const verifiedUntil = Timestamp.fromMillis(verifiedAt.toMillis() + TOP_VERIFIED_DAYS_MS);
+    const paidPlanCode = transactionData.plan_code || (typeof transactionData.plan === "string"
+      ? transactionData.plan
+      : transactionData.plan?.plan_code || metadata.planCode || "");
     transaction.set(paymentRef, {
       ownerUid: uid,
+      businessId: uid,
       reference: transactionData.reference,
-      amount: TOP_VERIFIED_AMOUNT_KOBO,
+      planCode: paidPlanCode,
+      amount: Number(transactionData.amount),
       currency: "NGN",
+      purpose: metadata.purpose,
       status: "success",
-      createdAt: FieldValue.serverTimestamp()
+      createdAt: verifiedAt
     });
     transaction.set(businessRef, {
       isTopVerified: true,
       verified: true,
+      verifiedBadge: true,
       verifiedAt,
       verifiedUntil,
       verifiedExpiresAt: verifiedUntil,
+      badgeExpiresAt: verifiedUntil,
       topVerifiedPaymentReference: transactionData.reference
     }, { merge: true });
+    if (intentSnap.exists) {
+      transaction.set(intentRef, {
+        status: "completed",
+        completedAt: verifiedAt
+      }, { merge: true });
+    } else {
+      transaction.set(subscriptionRef, {
+        lastPaymentReference: transactionData.reference,
+        lastPaidAt: verifiedAt
+      }, { merge: true });
+    }
     return { alreadyApplied: false };
   });
 }
 
 exports.beginTopVerifiedCheckout = onCall({ secrets: [paystackSecret] }, async (request) => {
   const uid = requireUser(request);
+  const publicKey = paystackPublicKey.value();
+  const planCode = paystackTopVerifiedPlanCode.value();
+  if (!publicKey || !planCode) {
+    throw new HttpsError("failed-precondition", "Paystack public key and monthly plan code must be configured before checkout.");
+  }
+  const plan = await paystackRequest(`/plan/${encodeURIComponent(planCode)}`);
+  if (Number(plan.amount) !== TOP_VERIFIED_AMOUNT_KOBO ||
+    plan.interval !== "monthly" ||
+    (plan.currency && plan.currency !== "NGN")) {
+    throw new HttpsError("failed-precondition", "The configured Paystack plan must be ₦5,000 NGN billed monthly.");
+  }
   const businessSnap = await db.collection("businesses").doc(uid).get();
   if (!businessSnap.exists || businessSnap.data().ownerUid !== uid) {
     throw new HttpsError("failed-precondition", "Publish your business profile before starting checkout.");
@@ -123,21 +201,40 @@ exports.beginTopVerifiedCheckout = onCall({ secrets: [paystackSecret] }, async (
   if (typeof email !== "string" || !email.includes("@")) {
     throw new HttpsError("failed-precondition", "Add a valid email address to your account before checkout.");
   }
-  const result = await paystackRequest("/transaction/initialize", {
-    method: "POST",
-    body: JSON.stringify({
-      email,
+  const oneTimeAmountKobo = configuredOneTimeAmountKobo();
+  if (request.data?.optionsOnly === true) {
+    return {
+      publicKey,
+      planCode,
       amount: TOP_VERIFIED_AMOUNT_KOBO,
-      currency: "NGN",
-      callback_url: "https://swiftfindhq.com.ng/?payment=top-verified",
-      metadata: {
-        ownerUid: uid,
-        businessId: uid,
-        purpose: "top_verified_30_day"
-      }
-    })
+      oneTimeAmountKobo
+    };
+  }
+  const paymentType = request.data?.paymentType === "one-time" ? "one-time" : "monthly";
+  if (paymentType === "one-time" && !oneTimeAmountKobo) {
+    throw new HttpsError("failed-precondition", "The one-time badge option is not configured.");
+  }
+  const reference = randomBytes(18).toString("hex");
+  const amount = paymentType === "one-time" ? oneTimeAmountKobo : TOP_VERIFIED_AMOUNT_KOBO;
+  const purpose = paymentType === "one-time" ? "top_verified_30_day" : "top_verified_monthly";
+  await db.collection("payment_intents").doc(safeDocumentId(reference)).create({
+    kind: "top_verified",
+    ownerUid: uid,
+    amount,
+    purpose,
+    planCode: paymentType === "one-time" ? "" : planCode,
+    status: "pending",
+    createdAt: FieldValue.serverTimestamp()
   });
-  return { authorizationUrl: result.authorization_url };
+  return {
+    publicKey,
+    planCode,
+    amount,
+    paymentType,
+    purpose,
+    reference,
+    oneTimeAmountKobo
+  };
 });
 
 exports.verifyTopVerifiedPayment = onCall({ secrets: [paystackSecret] }, async (request) => {
@@ -151,131 +248,487 @@ exports.verifyTopVerifiedPayment = onCall({ secrets: [paystackSecret] }, async (
   return applyVerifiedPayment(transactionData);
 });
 
+exports.beginServiceCheckout = onCall({ secrets: [paystackSecret] }, async (request) => {
+  const service = getString(request.data?.service, "Service", 100);
+  const amount = SERVICE_PRICES_KOBO[service];
+  if (!amount) throw new HttpsError("invalid-argument", "Choose a supported service.");
+  const publicKey = paystackPublicKey.value();
+  if (!publicKey) throw new HttpsError("failed-precondition", "Paystack public key must be configured before checkout.");
+  const email = getString(request.data?.email, "Email address", 254);
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    throw new HttpsError("invalid-argument", "Enter a valid email address.");
+  }
+  const businessName = getString(request.data?.businessName, "Business name", 120);
+  const city = getString(request.data?.city, "City", 100);
+  const phone = getString(request.data?.phone, "Phone number", 40);
+  if (!/^[+()\d.\-\s]+$/.test(phone) || phone.replace(/\D/g, "").length < 7 || phone.replace(/\D/g, "").length > 15) {
+    throw new HttpsError("invalid-argument", "Enter a valid phone or WhatsApp number.");
+  }
+  const reference = randomBytes(18).toString("hex");
+  const ownerUid = request.auth?.uid || "";
+  const intent = {
+    kind: "paid_service",
+    service,
+    amount,
+    email,
+    businessName,
+    city,
+    phone,
+    ownerUid,
+    status: "pending",
+    createdAt: FieldValue.serverTimestamp()
+  };
+  await db.collection("payment_intents").doc(safeDocumentId(reference)).create(intent);
+  return {
+    publicKey,
+    amount,
+    reference,
+    service,
+    email,
+    metadata: {
+      purpose: "paid_service",
+      service,
+      businessName,
+      city,
+      phone,
+      ownerUid
+    }
+  };
+});
+
+async function applyPaidServicePayment(transactionData) {
+  const metadata = parseMetadata(transactionData.metadata);
+  if (!isSuccessfulServicePayment(transactionData)) {
+    throw new HttpsError("failed-precondition", "This transaction is not a valid paid service order.");
+  }
+  const paymentRef = db.collection("payments").doc(safeDocumentId(transactionData.reference));
+  const serviceRequestRef = db.collection("service_requests").doc(safeDocumentId(transactionData.reference));
+  const intentRef = db.collection("payment_intents").doc(safeDocumentId(transactionData.reference));
+  return db.runTransaction(async (transaction) => {
+    const [paymentSnap, orderSnap, intentSnap] = await Promise.all([
+      transaction.get(paymentRef),
+      transaction.get(serviceRequestRef),
+      transaction.get(intentRef)
+    ]);
+    if (!intentSnap.exists) {
+      throw new HttpsError("failed-precondition", "This payment was not started from an authorized service checkout.");
+    }
+    const intent = intentSnap.data();
+    if (intent.kind !== "paid_service" || intent.service !== metadata.service ||
+      intent.amount !== Number(transactionData.amount) ||
+      intent.ownerUid !== (metadata.ownerUid || "") ||
+      intent.businessName !== metadata.businessName ||
+      intent.city !== metadata.city ||
+      intent.phone !== metadata.phone) {
+      throw new HttpsError("failed-precondition", "The Paystack payment does not match its service checkout.");
+    }
+    if (paymentSnap.exists && orderSnap.exists) {
+      return { alreadyApplied: true, serviceRequestId: serviceRequestRef.id };
+    }
+    if (paymentSnap.exists !== orderSnap.exists) {
+      throw new HttpsError("internal", "The payment order is inconsistent. Contact support.");
+    }
+    transaction.set(paymentRef, {
+      ownerUid: intent.ownerUid || null,
+      reference: transactionData.reference,
+      planCode: "",
+      amount: Number(transactionData.amount),
+      currency: "NGN",
+      purpose: metadata.purpose,
+      service: metadata.service,
+      status: "success",
+      createdAt: FieldValue.serverTimestamp()
+    });
+    transaction.set(serviceRequestRef, {
+      businessName: intent.businessName,
+      city: intent.city,
+      phone: intent.phone,
+      email: intent.email,
+      service: intent.service,
+      requesterUid: intent.ownerUid || null,
+      paymentReference: transactionData.reference,
+      amount: Number(transactionData.amount),
+      currency: "NGN",
+      paymentStatus: "paid",
+      intakeStatus: "awaiting",
+      status: "pending",
+      createdAt: FieldValue.serverTimestamp(),
+      paidAt: FieldValue.serverTimestamp()
+    });
+    transaction.set(intentRef, {
+      status: "completed",
+      completedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    return { alreadyApplied: false, serviceRequestId: serviceRequestRef.id };
+  });
+}
+
+exports.verifyPaidServicePayment = onCall({ secrets: [paystackSecret] }, async (request) => {
+  const reference = getString(request.data?.reference, "Payment reference", 128);
+  const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
+  const metadata = parseMetadata(transactionData.metadata);
+  if (metadata.ownerUid && metadata.ownerUid !== request.auth?.uid) {
+    throw new HttpsError("permission-denied", "This payment belongs to a different account.");
+  }
+  return applyPaidServicePayment(transactionData);
+});
+
+exports.submitPaidServiceIntake = onCall(async (request) => {
+  const serviceRequestId = getString(request.data?.serviceRequestId, "Service order", 128);
+  const ref = db.collection("service_requests").doc(serviceRequestId);
+  const streetAddress = getString(request.data?.streetAddress, "Street address", 200);
+  const landmark = getString(request.data?.landmark, "Landmark", 160);
+  const intake = {
+    streetAddress,
+    landmark,
+    intakeSubmittedAt: FieldValue.serverTimestamp(),
+    intakeStatus: "submitted"
+  };
+  const preferredInspectionWindow = request.data?.preferredInspectionWindow
+    ? getString(request.data.preferredInspectionWindow, "Preferred inspection window", 160)
+    : "";
+  const businessAssets = request.data?.businessAssets
+    ? getString(request.data.businessAssets, "Business assets and requirements", 2000)
+    : "";
+  const shopVideoUrl = request.data?.shopVideoUrl
+    ? getString(request.data.shopVideoUrl, "Shop video URL", 500)
+    : "";
+  if (shopVideoUrl) {
+    let url;
+    try {
+      url = new URL(shopVideoUrl);
+    } catch {
+      throw new HttpsError("invalid-argument", "Enter a valid shop video URL.");
+    }
+    if (url.protocol !== "https:") throw new HttpsError("invalid-argument", "Shop video URLs must use HTTPS.");
+  }
+  return db.runTransaction(async (transaction) => {
+    const orderSnap = await transaction.get(ref);
+    if (!orderSnap.exists || orderSnap.data().paymentStatus !== "paid") {
+      throw new HttpsError("failed-precondition", "A verified service payment is required before submitting intake details.");
+    }
+    const order = orderSnap.data();
+    if (order.requesterUid && order.requesterUid !== request.auth?.uid) {
+      throw new HttpsError("permission-denied", "This service order belongs to a different account.");
+    }
+    if (order.intakeStatus === "submitted") return { accepted: true, alreadySubmitted: true };
+    if (order.service === "Physical Shop Verification") {
+      if (!preferredInspectionWindow) {
+        throw new HttpsError("invalid-argument", "Preferred inspection window is required.");
+      }
+      intake.preferredInspectionWindow = preferredInspectionWindow;
+    } else {
+      if (!businessAssets) {
+        throw new HttpsError("invalid-argument", "Business assets and setup requirements are required.");
+      }
+      intake.businessAssets = businessAssets;
+      intake.shopVideoUrl = shopVideoUrl;
+    }
+    transaction.update(ref, intake);
+    return { accepted: true };
+  });
+});
+
+async function applySubscriptionEvent(event) {
+  const data = event.data || {};
+  const subscriptionCode = data.subscription_code || data.subscription?.subscription_code;
+  if (typeof subscriptionCode !== "string" || !subscriptionCode) {
+    throw new HttpsError("invalid-argument", "Subscription event is missing its subscription code.");
+  }
+  const subscriptionId = safeDocumentId(subscriptionCode);
+  const subscriptionRef = db.collection("paystack_subscriptions").doc(subscriptionId);
+  const eventRef = db.collection("paystack_webhook_events")
+    .doc(safeDocumentId(`${event.event}:${subscriptionCode}:${JSON.stringify(data)}`));
+  const metadata = parseMetadata(data.metadata || data.customer?.metadata);
+  const existingSubscription = await subscriptionRef.get();
+  let ownerUid = metadata.ownerUid || "";
+  if (!ownerUid) ownerUid = existingSubscription.data()?.ownerUid || "";
+  const email = data.customer?.email || data.email || "";
+  if (!ownerUid && email) {
+    const matches = await db.collection("businesses").where("ownerEmail", "==", email).limit(2).get();
+    if (matches.size === 1) ownerUid = matches.docs[0].id;
+  }
+  const businessRef = ownerUid ? db.collection("businesses").doc(ownerUid) : null;
+  await db.runTransaction(async (transaction) => {
+    const [eventSnap, subscriptionSnap, businessSnap] = await Promise.all([
+      transaction.get(eventRef),
+      transaction.get(subscriptionRef),
+      businessRef ? transaction.get(businessRef) : Promise.resolve(null)
+    ]);
+    if (eventSnap.exists) return;
+    const status = event.event === "subscription.create" ? "active" : "disabled";
+    const subscriptionData = {
+      subscriptionCode,
+      planCode: data.plan?.plan_code || data.plan_code || subscriptionSnap?.data()?.planCode || "",
+      ownerUid: ownerUid || subscriptionSnap?.data()?.ownerUid || "",
+      status,
+      updatedAt: FieldValue.serverTimestamp()
+    };
+    transaction.set(subscriptionRef, subscriptionData, { merge: true });
+    transaction.create(eventRef, {
+      event: event.event,
+      subscriptionCode,
+      createdAt: FieldValue.serverTimestamp()
+    });
+    if (businessRef && businessSnap?.exists) {
+      transaction.set(businessRef, {
+        paystackSubscriptionCode: subscriptionCode,
+        paystackPlanCode: subscriptionData.planCode,
+        paystackSubscriptionStatus: status,
+        paystackSubscriptionUpdatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+    }
+  });
+}
+
 exports.paystackWebhook = onRequest({ secrets: [paystackSecret] }, async (request, response) => {
   const signature = request.get("x-paystack-signature");
-  if (!signature || !request.rawBody) {
+  if (!signature || !/^[a-f0-9]{128}$/i.test(signature) || !request.rawBody) {
     response.status(400).send("Missing Paystack signature or body.");
     return;
   }
   const expected = createHmac("sha512", paystackSecret.value()).update(request.rawBody).digest();
-  let actual;
-  try {
-    actual = Buffer.from(signature, "hex");
-  } catch {
-    response.status(401).send("Invalid signature.");
-    return;
-  }
+  const actual = Buffer.from(signature, "hex");
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     response.status(401).send("Invalid signature.");
     return;
   }
 
   const event = request.body;
-  if (event?.event !== "charge.success" || typeof event.data?.reference !== "string") {
+  if (!["charge.success", "subscription.create", "subscription.disable"].includes(event?.event)) {
     response.status(200).send("Ignored.");
     return;
   }
   try {
-    const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(event.data.reference)}`);
-    await applyVerifiedPayment(transactionData);
-    response.status(200).send("Verified.");
+    if (event.event === "charge.success") {
+      if (typeof event.data?.reference !== "string") {
+        response.status(400).send("Missing transaction reference.");
+        return;
+      }
+      const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(event.data.reference)}`);
+      const metadata = parseMetadata(transactionData.metadata);
+      if (metadata.purpose === "paid_service") {
+        await applyPaidServicePayment(transactionData);
+      } else if (["top_verified_monthly", "top_verified_30_day"].includes(metadata.purpose)) {
+        await applyVerifiedPayment(transactionData);
+      } else {
+        response.status(200).send("Ignored.");
+        return;
+      }
+    } else {
+      await applySubscriptionEvent(event);
+    }
+    response.status(200).send("Processed.");
   } catch (error) {
     logger.error("Could not apply Paystack webhook payment", error);
     response.status(error instanceof HttpsError ? 400 : 500).send("Could not verify payment.");
   }
 });
 
-exports.submitServiceRequest = onCall(async (request) => {
-  const businessName = getString(request.data?.businessName, "Business name", 120);
-  const city = getString(request.data?.city, "City", 100);
-  const phone = getString(request.data?.phone, "Phone number", 40);
-  const service = getString(request.data?.service, "Service", 100);
-  if (!/^[+()\d.\-\s]+$/.test(phone) || phone.replace(/\D/g, "").length < 7 || phone.replace(/\D/g, "").length > 15) {
-    throw new HttpsError("invalid-argument", "Enter a valid phone or WhatsApp number.");
-  }
-  if (!SERVICES.has(service)) {
-    throw new HttpsError("invalid-argument", "Choose one of the listed services.");
-  }
-  await db.collection("service_requests").add({
-    businessName,
-    city,
-    phone,
-    service,
-    requesterUid: request.auth?.uid || null,
-    status: "pending",
-    createdAt: FieldValue.serverTimestamp()
-  });
-  return { accepted: true };
-});
-
-exports.recordBusinessReferral = onCall(async (request) => {
-  const uid = requireUser(request);
-  const referrerCode = getString(request.data?.referrerCode, "Referrer", 128);
-  const businessId = getString(request.data?.businessId, "Business profile", 128);
-  const referrerSeenAt = Number(request.data?.referrerSeenAt);
-  if (businessId !== uid || !/^[A-Za-z0-9_-]{1,128}$/.test(businessId)) {
-    throw new HttpsError("invalid-argument", "This referral is not valid for the signed-in account.");
-  }
-  if (!Number.isFinite(referrerSeenAt)) {
-    throw new HttpsError("failed-precondition", "This account was not registered from a referral link.");
-  }
-  const account = await getAuth().getUser(uid);
-  const accountCreatedAt = new Date(account.metadata.creationTime).getTime();
-  const referralIsRecentEnough = accountCreatedAt >= referrerSeenAt - 5 * 60 * 1000 &&
-    accountCreatedAt - referrerSeenAt <= 30 * 24 * 60 * 60 * 1000;
-  if (!referralIsRecentEnough) {
-    throw new HttpsError("failed-precondition", "Referral credit is available only for new accounts that signed up from the referral link.");
-  }
-  if (!/^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) && !/^[+()\d .-]{7,40}$/.test(referrerCode)) {
-    throw new HttpsError("invalid-argument", "Enter a valid referral account ID or phone number.");
-  }
-  let referrerRef = db.collection("businesses").doc(referrerCode);
-  let referrerSnap = await referrerRef.get();
-  if (!referrerSnap.exists) {
-    const phone = referrerCode.replace(/\D/g, "");
-    if (phone.length < 7) throw new HttpsError("not-found", "The referral account could not be found.");
-    const normalizedPhone = normalizePhone(referrerCode);
-    const phoneQueries = [
-      db.collection("businesses").where("whatsapp", "==", normalizedPhone).limit(2).get(),
-      db.collection("businesses").where("phone", "==", referrerCode).limit(2).get(),
-      db.collection("businesses").where("phone", "==", normalizedPhone).limit(2).get()
-    ];
-    const phoneMatches = await Promise.all(phoneQueries);
-    const matches = new Map(phoneMatches.flatMap((snapshot) =>
-      snapshot.docs.map((businessDoc) => [businessDoc.id, businessDoc])
-    ));
-    if (matches.size !== 1) {
-      throw new HttpsError(matches.size ? "failed-precondition" : "not-found", "The referral phone number must match exactly one published business.");
+function validPublishedProfile(business) {
+  const phone = normalizePhone(String(business.phone || ""));
+  const whatsapp = normalizePhone(String(business.whatsapp || ""));
+  const validCac = !business.cac || /^(RC|BN)\s*-?\s*\d{4,12}$/i.test(String(business.cac).trim());
+  let validShopVideoUrl = true;
+  if (business.shopVideoUrl) {
+    try {
+      validShopVideoUrl = new URL(business.shopVideoUrl).protocol === "https:";
+    } catch {
+      validShopVideoUrl = false;
     }
-    referrerSnap = [...matches.values()][0];
+  }
+  return typeof business.name === "string" && business.name.trim().length >= 2 &&
+    typeof business.category === "string" && business.category.trim().length > 0 &&
+    typeof (business.hub || business.city) === "string" &&
+    String(business.hub || business.city).trim().length > 0 &&
+    typeof business.address === "string" && business.address.trim().length > 0 &&
+    typeof business.description === "string" && business.description.trim().length >= 10 &&
+    phone.length >= 10 && phone.length <= 15 &&
+    whatsapp.length >= 10 && whatsapp.length <= 15 &&
+    validCac && validShopVideoUrl;
+}
+
+async function findReferralBusiness(referrerCode) {
+  const direct = await db.collection("businesses").doc(referrerCode).get();
+  if (direct.exists) {
+    if (!validPublishedProfile(direct.data())) {
+      throw new HttpsError("failed-precondition", "The referral business profile is not complete and published.");
+    }
+    return direct;
+  }
+  const bySlug = await db.collection("businesses").where("slug", "==", referrerCode).limit(2).get();
+  if (bySlug.size === 1) {
+    if (!validPublishedProfile(bySlug.docs[0].data())) {
+      throw new HttpsError("failed-precondition", "The referral business profile is not complete and published.");
+    }
+    return bySlug.docs[0];
+  }
+  if (bySlug.size > 1) throw new HttpsError("failed-precondition", "This referral slug matches more than one business.");
+  const allBusinesses = await db.collection("businesses").get();
+  const matches = allBusinesses.docs.filter((item) =>
+    String(item.data().slug || item.data().name || "")
+      .toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") === referrerCode
+  );
+  if (matches.length !== 1) {
+    throw new HttpsError(matches.length ? "failed-precondition" : "not-found", "The referral business could not be found uniquely.");
+  }
+  if (!validPublishedProfile(matches[0].data())) {
+    throw new HttpsError("failed-precondition", "The referral business profile is not complete and published.");
+  }
+  return matches[0];
+}
+
+exports.publishBusinessProfile = onCall(async (request) => {
+  const uid = requireUser(request);
+  const businessRef = db.collection("businesses").doc(uid);
+  const businessSnap = await businessRef.get();
+  if (!businessSnap.exists || businessSnap.data().ownerUid !== uid || !validPublishedProfile(businessSnap.data())) {
+    throw new HttpsError("failed-precondition", "Complete and publish a valid business profile with working contact details first.");
+  }
+  const business = businessSnap.data();
+  const phones = [...new Set([normalizePhone(String(business.phone)), normalizePhone(String(business.whatsapp))])];
+  const referrerCode = typeof request.data?.referrerCode === "string" ? request.data.referrerCode.trim() : "";
+  const referrerSeenAt = Number(request.data?.referrerSeenAt);
+  let referrerRef = null;
+  let referrerUid = "";
+  if (referrerCode) {
+    if (!/^[A-Za-z0-9_-]{1,128}$/.test(referrerCode)) {
+      throw new HttpsError("invalid-argument", "The referral code is not valid.");
+    }
+    const account = await getAuth().getUser(uid);
+    const accountCreatedAt = new Date(account.metadata.creationTime).getTime();
+    if (!Number.isFinite(referrerSeenAt) ||
+      accountCreatedAt < referrerSeenAt - 5 * 60 * 1000 ||
+      accountCreatedAt - referrerSeenAt > 30 * 24 * 60 * 60 * 1000) {
+      throw new HttpsError("failed-precondition", "Referral credit is available only to new accounts created from a referral link.");
+    }
+    const referrerSnap = await findReferralBusiness(referrerCode);
+    referrerUid = referrerSnap.data().ownerUid;
+    if (referrerSnap.id === uid || typeof referrerUid !== "string" || referrerUid === uid) {
+      throw new HttpsError("invalid-argument", "A business cannot refer itself.");
+    }
     referrerRef = referrerSnap.ref;
   }
-  const referrerUid = referrerSnap.data().ownerUid;
-  if (typeof referrerUid !== "string" || referrerUid === uid) {
-    throw new HttpsError("invalid-argument", "This referral is not valid for the signed-in account.");
+
+  const contactQueries = [];
+  for (const phone of phones) {
+    for (const field of ["phoneNormalized", "whatsappNormalized", "phone", "whatsapp"]) {
+      contactQueries.push(db.collection("businesses").where(field, "==", phone).limit(10).get());
+    }
   }
-  const newBusinessRef = db.collection("businesses").doc(uid);
+  const contactMatches = await Promise.all(contactQueries);
+  const duplicate = new Map(contactMatches.flatMap((snapshot) =>
+    snapshot.docs.map((item) => [item.id, item])
+  ));
+  for (const [id, match] of duplicate) {
+    if (id === uid) continue;
+    const matchedPhones = [match.data().phone, match.data().whatsapp]
+      .map(value => normalizePhone(String(value || "")));
+    if (matchedPhones.some(phone => phones.includes(phone))) {
+      throw new HttpsError("already-exists", "These contact details are already used by another published business.");
+    }
+  }
+
+  const claimRefs = phones.map(phone => db.collection("business_contact_claims").doc(safeDocumentId(phone)));
+  const oldPhones = [...new Set([business.phoneNormalized, business.whatsappNormalized].filter(Boolean))];
+  const oldClaimRefs = oldPhones
+    .filter(phone => !phones.includes(phone))
+    .map(phone => db.collection("business_contact_claims").doc(safeDocumentId(phone)));
   return db.runTransaction(async (transaction) => {
-    const [newBusinessSnap, referrerSnap] = await Promise.all([
-      transaction.get(newBusinessRef),
-      transaction.get(referrerRef)
-    ]);
-    if (!newBusinessSnap.exists || newBusinessSnap.data().ownerUid !== uid) {
-      throw new HttpsError("failed-precondition", "Publish your business profile before referral credit is applied.");
+    const refs = [businessRef, ...claimRefs, ...oldClaimRefs, ...(referrerRef ? [referrerRef] : [])];
+    const snapshots = await transaction.getAll(...refs);
+    const currentBusinessSnap = snapshots[0];
+    if (!currentBusinessSnap.exists || currentBusinessSnap.data().ownerUid !== uid || !validPublishedProfile(currentBusinessSnap.data())) {
+      throw new HttpsError("failed-precondition", "The published business profile changed. Save it again and retry.");
     }
-    if (!referrerSnap.exists || referrerSnap.data().ownerUid !== referrerUid) {
-      throw new HttpsError("not-found", "The referral account could not be found.");
+    for (let index = 0; index < claimRefs.length; index += 1) {
+      const claimSnap = snapshots[1 + index];
+      if (claimSnap.exists && claimSnap.data().businessId !== uid) {
+        throw new HttpsError("already-exists", "These contact details are already claimed by another business.");
+      }
     }
-    if (newBusinessSnap.data().referralCreditGiven === true) return { credited: false };
-    transaction.update(referrerRef, {
-      referralCount: FieldValue.increment(1)
+    const oldClaimsOffset = 1 + claimRefs.length;
+    for (let index = 0; index < oldClaimRefs.length; index += 1) {
+      const oldClaimSnap = snapshots[oldClaimsOffset + index];
+      if (oldClaimSnap.exists && oldClaimSnap.data().businessId === uid) {
+        transaction.delete(oldClaimRefs[index]);
+      }
+    }
+    for (let index = 0; index < claimRefs.length; index += 1) {
+      transaction.set(claimRefs[index], {
+        businessId: uid,
+        ownerUid: uid,
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    }
+    const newBusinessData = {
+      phoneNormalized: phones[0],
+      whatsappNormalized: phones[1] || phones[0],
+      contactVerified: true,
+      contactVerifiedAt: FieldValue.serverTimestamp()
+    };
+    let credited = false;
+    const referrerIndex = 1 + claimRefs.length + oldClaimRefs.length;
+    const referrerSnap = referrerRef ? snapshots[referrerIndex] : null;
+    if (referrerRef && referrerSnap?.exists && currentBusinessSnap.data().referralCreditGiven !== true) {
+      if (referrerSnap.data().ownerUid !== referrerUid) {
+        throw new HttpsError("not-found", "The referral business could not be found.");
+      }
+      const currentReferralCount = Number(referrerSnap.data().verifiedReferrals ?? referrerSnap.data().referralCount ?? 0);
+      const currentClaimable = Number(referrerSnap.data().claimableReferrals ??
+        Math.max(0, currentReferralCount - Number(referrerSnap.data().referralRewardsClaimed || 0) * 15));
+      transaction.set(referrerRef, {
+        referralCount: currentReferralCount + 1,
+        verifiedReferrals: currentReferralCount + 1,
+        claimableReferrals: currentClaimable + 1
+      }, { merge: true });
+      Object.assign(newBusinessData, {
+        referredBy: referrerUid,
+        referralCreditGiven: true,
+        referralCreditedAt: FieldValue.serverTimestamp()
+      });
+      credited = true;
+    }
+    transaction.set(businessRef, newBusinessData, { merge: true });
+    return { credited };
+  });
+});
+
+exports.deleteBusinessProfile = onCall(async (request) => {
+  const uid = requireUser(request);
+  const businessRef = db.collection("businesses").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const businessSnap = await transaction.get(businessRef);
+    if (!businessSnap.exists) return { deleted: false };
+    if (businessSnap.data().ownerUid !== uid) {
+      throw new HttpsError("permission-denied", "You can only delete your own business profile.");
+    }
+    const phones = [...new Set([
+      businessSnap.data().phoneNormalized,
+      businessSnap.data().whatsappNormalized
+    ].filter(Boolean))];
+    const claimRefs = phones.map(phone => db.collection("business_contact_claims").doc(safeDocumentId(phone)));
+    const claims = claimRefs.length ? await transaction.getAll(...claimRefs) : [];
+    const referrerId = businessSnap.data().referredBy;
+    const referrerRef = businessSnap.data().referralCreditGiven === true && typeof referrerId === "string"
+      ? db.collection("businesses").doc(referrerId)
+      : null;
+    const referrerSnap = referrerRef ? await transaction.get(referrerRef) : null;
+    claims.forEach((claimSnap, index) => {
+      if (claimSnap.exists && claimSnap.data().businessId === uid) transaction.delete(claimRefs[index]);
     });
-    transaction.set(newBusinessRef, {
-      referredBy: referrerUid,
-      referralCreditGiven: true,
-      referralCreditedAt: FieldValue.serverTimestamp()
-    }, { merge: true });
-    return { credited: true };
+    if (referrerSnap?.exists) {
+      const referrals = Number(referrerSnap.data().verifiedReferrals ?? referrerSnap.data().referralCount ?? 0);
+      const claimable = Number(referrerSnap.data().claimableReferrals ??
+        Math.max(0, referrals - Number(referrerSnap.data().referralRewardsClaimed || 0) * 15));
+      transaction.set(referrerRef, {
+        referralCount: Math.max(0, Number(referrerSnap.data().referralCount || referrals) - 1),
+        verifiedReferrals: Math.max(0, referrals - 1),
+        claimableReferrals: Math.max(0, claimable - 1)
+      }, { merge: true });
+    }
+    transaction.delete(businessRef);
+    return { deleted: true };
   });
 });
 
@@ -290,18 +743,22 @@ exports.claimReferralReward = onCall(async (request) => {
     const business = businessSnap.data();
     const referrals = Number(business.referralCount || 0);
     const rewardsClaimed = Number(business.referralRewardsClaimed || 0);
-    if (referrals < (rewardsClaimed + 1) * 15) {
+    const claimableReferrals = Number(business.claimableReferrals ?? Math.max(0, referrals - rewardsClaimed * 15));
+    if (claimableReferrals < 15) {
       throw new HttpsError("failed-precondition", "You need 15 more verified referrals to claim this badge.");
     }
     const verifiedAt = Timestamp.now();
     const verifiedUntil = Timestamp.fromMillis(verifiedAt.toMillis() + TOP_VERIFIED_DAYS_MS);
     transaction.update(businessRef, {
       referralRewardsClaimed: rewardsClaimed + 1,
+      claimableReferrals: claimableReferrals - 15,
       isTopVerified: true,
       verified: true,
+      verifiedBadge: true,
       verifiedAt,
       verifiedUntil,
-      verifiedExpiresAt: verifiedUntil
+      verifiedExpiresAt: verifiedUntil,
+      badgeExpiresAt: verifiedUntil
     });
     return { verifiedUntil: verifiedUntil.toMillis() };
   });
@@ -333,6 +790,100 @@ exports.recordBuyerInquiry = onCall(async (request) => {
   });
 });
 
+exports.expireMyTopVerifiedBadge = onCall(async (request) => {
+  const uid = requireUser(request);
+  const businessRef = db.collection("businesses").doc(uid);
+  return db.runTransaction(async (transaction) => {
+    const businessSnap = await transaction.get(businessRef);
+    if (!businessSnap.exists || businessSnap.data().ownerUid !== uid) return { expired: false };
+    const business = businessSnap.data();
+    const expiry = getVerifiedExpiryMillis(business);
+    if (business.isTopVerified !== true || !Number.isFinite(expiry) || expiry > Date.now()) {
+      return { expired: false };
+    }
+    transaction.update(businessRef, {
+      isTopVerified: false,
+      verified: false,
+      verifiedBadge: false,
+      topVerifiedExpiredAt: FieldValue.serverTimestamp()
+    });
+    return { expired: true };
+  });
+});
+
+exports.submitBusinessReview = onCall(async (request) => {
+  const businessId = getString(request.data?.businessId, "Business", 128);
+  const reviewerKey = getString(request.data?.reviewerKey, "Review session", 160);
+  const inquirySessionKey = getString(request.data?.inquirySessionKey, "Contact session", 160);
+  const rating = Number(request.data?.rating);
+  const comment = typeof request.data?.comment === "string" ? request.data.comment.trim() : "";
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    throw new HttpsError("invalid-argument", "Choose a rating from 1 to 5 stars.");
+  }
+  if (comment.length > 500) throw new HttpsError("invalid-argument", "Review comments must be 500 characters or fewer.");
+  const businessRef = db.collection("businesses").doc(businessId);
+  const reviewRef = db.collection("business_reviews").doc(safeDocumentId(`${businessId}:${reviewerKey}`));
+  const inquiryRef = db.collection("buyer_inquiry_events")
+    .doc(safeDocumentId(`${businessId}:${inquirySessionKey}`));
+  return db.runTransaction(async (transaction) => {
+    const [businessSnap, reviewSnap, inquirySnap] = await Promise.all([
+      transaction.get(businessRef),
+      transaction.get(reviewRef),
+      transaction.get(inquiryRef)
+    ]);
+    if (!businessSnap.exists) throw new HttpsError("not-found", "This business listing is no longer available.");
+    if (!inquirySnap.exists) {
+      throw new HttpsError("failed-precondition", "Contact the business from this browser session before reviewing it.");
+    }
+    if (reviewSnap.exists) return { submitted: false, alreadySubmitted: true };
+    const business = businessSnap.data();
+    const reviewCount = Number(business.reviewCount || 0);
+    const ratingAverage = Number(business.ratingAverage || 0);
+    const nextReviewCount = reviewCount + 1;
+    const nextRatingAverage = Math.round(((ratingAverage * reviewCount + rating) / nextReviewCount) * 100) / 100;
+    transaction.create(reviewRef, {
+      businessId,
+      rating,
+      comment,
+      createdAt: FieldValue.serverTimestamp()
+    });
+    transaction.update(businessRef, {
+      ratingAverage: nextRatingAverage,
+      reviewCount: nextReviewCount
+    });
+    return { submitted: true, ratingAverage: nextRatingAverage, reviewCount: nextReviewCount };
+  });
+});
+
+exports.reportBusinessListing = onCall(async (request) => {
+  const businessId = getString(request.data?.businessId, "Business", 128);
+  const reportKey = getString(request.data?.reportKey, "Report session", 160);
+  const reason = getString(request.data?.reason, "Report reason", 80);
+  const note = typeof request.data?.note === "string" ? request.data.note.trim() : "";
+  if (!["Incorrect details", "Business closed", "Suspicious listing", "Other"].includes(reason)) {
+    throw new HttpsError("invalid-argument", "Choose a valid report reason.");
+  }
+  if (note.length > 500) throw new HttpsError("invalid-argument", "Report details must be 500 characters or fewer.");
+  const reportRef = db.collection("listing_reports").doc(safeDocumentId(`${businessId}:${reportKey}`));
+  const businessRef = db.collection("businesses").doc(businessId);
+  return db.runTransaction(async (transaction) => {
+    const [businessSnap, reportSnap] = await Promise.all([
+      transaction.get(businessRef),
+      transaction.get(reportRef)
+    ]);
+    if (!businessSnap.exists) throw new HttpsError("not-found", "This business listing is no longer available.");
+    if (reportSnap.exists) return { submitted: false, alreadySubmitted: true };
+    transaction.create(reportRef, {
+      businessId,
+      reason,
+      note,
+      status: "new",
+      createdAt: FieldValue.serverTimestamp()
+    });
+    return { submitted: true };
+  });
+});
+
 exports.expireTopVerifiedBadges = onSchedule("every 60 minutes", async () => {
   const now = Date.now();
   let lastDocument = null;
@@ -354,6 +905,7 @@ exports.expireTopVerifiedBadges = onSchedule("every 60 minutes", async () => {
       batch.update(businessDoc.ref, {
         isTopVerified: false,
         verified: false,
+        verifiedBadge: false,
         topVerifiedExpiredAt: FieldValue.serverTimestamp()
       });
       batchCount += 1;
@@ -366,4 +918,57 @@ exports.expireTopVerifiedBadges = onSchedule("every 60 minutes", async () => {
     if (snapshot.size < 500) break;
   }
   if (expiredCount) logger.info("Expired Top Verified badges", { count: expiredCount });
+});
+
+exports.sitemap = onRequest(async (request, response) => {
+  if (request.method !== "GET") {
+    response.set("Allow", "GET").status(405).send("Method not allowed.");
+    return;
+  }
+  try {
+    const snapshot = await db.collection("businesses").get();
+    const businesses = snapshot.docs
+      .map((item) => ({ id: item.id, ...item.data() }))
+      .filter((business) => business.published !== false && typeof business.name === "string" && business.name.trim());
+    const cities = new Set();
+    const categories = new Set();
+    const pairs = new Set();
+    const urls = new Set(["https://swiftfindhq.com.ng/"]);
+    const slug = (value) => String(value || "")
+      .toLowerCase()
+      .replace(/&/g, " ")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    for (const business of businesses) {
+      const city = String(business.hub || business.city || "").trim();
+      const category = String(business.category || "").trim();
+      const citySlug = slug(city);
+      const categorySlug = slug(category);
+      if (citySlug) cities.add(citySlug);
+      if (categorySlug) categories.add(categorySlug);
+      if (citySlug && categorySlug) pairs.add(`/${citySlug}/${categorySlug}`);
+      const businessPath = `/business/${slug(business.name) || "profile"}?id=${encodeURIComponent(business.id)}`;
+      urls.add(`https://swiftfindhq.com.ng${businessPath}`);
+    }
+    for (const city of cities) urls.add(`https://swiftfindhq.com.ng/${city}`);
+    for (const category of categories) urls.add(`https://swiftfindhq.com.ng/category/${category}`);
+    for (const pair of pairs) urls.add(`https://swiftfindhq.com.ng${pair}`);
+    const escapeXml = (value) => String(value).replace(/[<>&'"]/g, (character) => ({
+      "<": "&lt;",
+      ">": "&gt;",
+      "&": "&amp;",
+      "'": "&apos;",
+      '"': "&quot;"
+    })[character]);
+    const body = `<?xml version="1.0" encoding="UTF-8"?>\n` +
+      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
+      [...urls].map((url) => `  <url><loc>${escapeXml(url)}</loc></url>`).join("\n") +
+      `\n</urlset>`;
+    response.set("Content-Type", "application/xml; charset=utf-8");
+    response.set("Cache-Control", "public, max-age=300");
+    response.status(200).send(body);
+  } catch (error) {
+    logger.error("Could not generate the business sitemap", error);
+    response.status(500).send("Could not generate sitemap.");
+  }
 });

@@ -17,6 +17,7 @@
   <meta property="og:description" content="Find trusted shops, verified vendors, and skilled handwork worldwide. Chat directly on WhatsApp with zero middleman fees." />
   <meta property="og:url" content="https://swiftfindhq.com.ng" />
   <meta property="og:image" content="https://swiftfindhq.com.ng/share.jpg" />
+  <meta property="og:locale" content="en_NG" />
   
   <script type="application/ld+json">
   {
@@ -100,7 +101,7 @@
         <div>
           <h3 class="font-extrabold text-base text-slate-900 mb-2">Custom Business Website</h3>
           <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            Get your own fast, mobile-ready website with a <strong>.com.ng</strong> domain and direct WhatsApp order routing.
+            Get your own fast, mobile-ready website with a <strong>.com.ng</strong> domain and direct WhatsApp order routing. Fixed package: ₦35,000.
           </p>
         </div>
         <button type="button" onclick="openServiceRequest('Custom .com.ng Website')" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
@@ -113,7 +114,7 @@
           <span class="text-[11px] font-extrabold text-amber-600 uppercase tracking-wide">TRUST BADGE • ONE-TIME</span>
           <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Physical Shop Verification</h3>
           <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            We inspect your physical store/office and CAC details in your city so distant buyers trust you immediately.
+            We inspect your physical store/office and CAC details in your city so distant buyers trust you immediately. One-time inspection: ₦20,000.
           </p>
         </div>
         <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl transition">
@@ -126,7 +127,7 @@
           <span class="text-[11px] font-extrabold text-blue-600 uppercase tracking-wide">LOCAL SEO & SALES</span>
           <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Google Maps & WhatsApp Catalog</h3>
           <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            Appear on Google Maps searches in your city and turn your WhatsApp into an automated product catalog.
+            Appear on Google Maps searches in your city and turn your WhatsApp into an automated product catalog. Fixed package: ₦15,000.
           </p>
         </div>
         <button type="button" onclick="openServiceRequest('Google Maps & WhatsApp Catalog Setup')" class="w-full bg-[#0B132B] hover:bg-slate-800 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
@@ -135,12 +136,12 @@
       </div>
     </div>
 
-    <!-- ★ TOP VERIFIED PLACEMENT CARD (hosted Paystack checkout) -->
+    <!-- ★ TOP VERIFIED PLACEMENT CARD -->
     <div class="bg-white rounded-3xl border-2 border-blue-600 p-6 shadow-md max-w-xl mx-auto">
       <p class="text-sm font-extrabold text-slate-900 mb-1">★ Top Verified Placement</p>
       <div class="flex items-baseline gap-1.5 mb-3">
         <span class="text-3xl font-extrabold text-slate-900">Featured</span>
-        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/$3.5)</span>
+        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/month)</span>
       </div>
       <p class="text-xs text-slate-600 leading-relaxed mb-4">
         Pin your business above standard listings in your city to capture urgent leads first.
@@ -152,7 +153,7 @@
         <li>✓ Priority visibility in search results</li>
       </ul>
       <button type="button" onclick="openVerifyModal()" class="block text-center w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3.5 rounded-xl shadow transition">
-        Upgrade to Unlimited →
+        Get ★ Top Verified →
       </button>
     </div>
 
@@ -177,7 +178,7 @@
       <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
         <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Gold ★ Top Verified badge?</summary>
         <p class="text-xs text-slate-600 mt-2 leading-relaxed">
-          Sign up, publish your business profile, pay ₦5,000 through Paystack, then send your transaction reference on WhatsApp for manual verification.
+          Sign up, publish your business profile, and subscribe for ₦5,000/month through secure Paystack checkout. Your badge activates automatically after verified payment.
         </p>
       </details>
     </div>
@@ -239,10 +240,22 @@
     <div id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <p class="text-sm font-bold text-emerald-900">Referral rewards</p>
-        <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals — 15 unlocks a free 30-day badge.</p>
+        <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals · <span id="owner-referral-claimable">0</span> claimable. Every 15 unlocks a free 30-day badge.</p>
       </div>
       <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Claim Free 30-Day ★ Top Verified Badge</button>
     </div>
+
+    <section class="mb-5 grid gap-3 md:grid-cols-2" aria-label="Verification options">
+      <article class="rounded-2xl border border-slate-200 bg-white p-4">
+        <h2 class="text-sm font-extrabold text-slate-900">Tier 1 · Digital Verified (included with badge)</h2>
+        <p class="mt-1 text-xs text-slate-600">Instant CAC RC/BN format checks and a live shop photo or video link on your public profile.</p>
+      </article>
+      <article class="rounded-2xl border border-amber-300 bg-amber-50 p-4">
+        <h2 class="text-sm font-extrabold text-slate-900">Tier 2 · Physical Shop Inspection</h2>
+        <p class="mt-1 text-xs text-slate-600">One-time ₦20,000 Paystack checkout, followed by a shop address and preferred inspection window intake.</p>
+        <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">Book inspection</button>
+      </article>
+    </section>
 
     <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -281,7 +294,9 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1">Optional CAC Number</label>
-          <input id="biz-cac" type="text" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+          <input id="biz-cac" type="text" pattern="(RC|BN)\s*-?\s*[0-9]{4,12}" title="Enter a CAC number in RC or BN format, e.g. BN 3490123" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+          <label for="biz-shop-video-url" class="mt-3 block text-xs font-bold text-slate-700 mb-1">Live shop photo/video link (optional)</label>
+          <input id="biz-shop-video-url" type="url" placeholder="https://..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
         </div>
       </div>
 
@@ -292,6 +307,7 @@
     <a id="share-live-shop" href="#" target="_blank" rel="noopener" class="hidden mt-3 block w-full bg-emerald-600 hover:bg-emerald-700 text-white text-center font-bold py-3 rounded-xl shadow">
       Share Your Live Shop Link on WhatsApp
     </a>
+    <button id="download-status-card" type="button" onclick="downloadVerifiedStatusCard()" class="mt-3 w-full rounded-xl border border-amber-300 bg-amber-50 py-3 text-sm font-bold text-amber-900">Download Verified Status Card</button>
 
     <section id="admin-control-center" class="hidden mt-6 space-y-4" aria-labelledby="admin-control-center-title">
       <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
@@ -321,29 +337,24 @@
     </section>
   </section>
 
-  <!-- VERIFICATION MODAL (Paystack hosted checkout + manual confirmation) -->
+  <!-- VERIFIED BADGE PAYSTACK CHECKOUT -->
   <div id="verify-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
       <div class="flex justify-between items-center mb-3">
         <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP VERIFIED</span>
         <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
       </div>
-      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Get the Gold Verified Badge (₦5,000 / ~$3.50/mo)</h3>
-      <p class="text-xs text-slate-600 mb-4">We verify your physical shop/business registration so distant buyers trust you immediately and pin your card to the top.</p>
+      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Gold ★ Top Verified · ₦5,000/month</h3>
+      <p class="text-xs text-slate-600 mb-4">Recurring Paystack subscription; your badge activates after the charge is verified by our server.</p>
+      <label for="badge-payment-type" class="mb-1 block text-xs font-semibold text-slate-700">Payment option</label>
+      <select id="badge-payment-type" class="mb-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+        <option value="monthly">Monthly subscription · ₦5,000</option>
+        <option id="badge-one-time-option" value="one-time" class="hidden">One-time 30-day badge</option>
+      </select>
       <button id="paystack-checkout-btn" type="button" onclick="startTopVerifiedCheckout()" class="block text-center w-full gold-badge font-bold py-3 rounded-xl shadow">
-        Pay ₦5,000 on Paystack to Activate ★
+        Continue to secure Paystack checkout
       </button>
       <p id="payment-feedback" role="status" aria-live="polite" class="hidden mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
-      <div id="payment-confirmation" class="hidden mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4">
-        <p class="text-sm font-bold text-slate-900">After you pay, send your transaction reference</p>
-        <p class="mt-1 text-xs text-slate-700">Business: <span id="payment-confirmation-business"></span><br />Email: <span id="payment-confirmation-email"></span></p>
-        <label for="payment-reference" class="mt-3 block text-xs font-semibold text-slate-800">Paystack Payment Reference</label>
-        <input id="payment-reference" type="text" maxlength="128" autocomplete="off" placeholder="Enter the reference from your Paystack receipt" oninput="updatePaymentConfirmationLink()" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-        <a id="confirm-payment-whatsapp" href="https://wa.me/2348128745721" target="_blank" rel="noopener" aria-disabled="true" class="pointer-events-none mt-3 block rounded-xl bg-emerald-600 px-4 py-3 text-center text-sm font-bold text-white opacity-50">
-          Confirm Payment on WhatsApp
-        </a>
-        <p class="mt-2 text-[11px] text-slate-600">Your badge stays inactive until an admin checks the payment and updates your listing.</p>
-      </div>
     </div>
   </div>
 
@@ -353,17 +364,51 @@
         <h2 id="service-request-title" class="text-lg font-extrabold text-slate-900">Request a Service</h2>
         <button type="button" onclick="closeServiceRequest()" aria-label="Close" class="text-slate-400">✕</button>
       </div>
-      <p class="text-xs text-slate-600 mb-4">Share your contact details and our team will follow up about your request.</p>
+      <p id="service-request-description" class="text-xs text-slate-600 mb-4">Pay securely first, then submit the onboarding details for your Admin Service Orders Feed.</p>
       <form id="service-request-form" onsubmit="submitServiceRequest(event)" class="space-y-3">
         <input id="service-request-business" required maxlength="120" type="text" placeholder="Business Name" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
         <input id="service-request-city" required maxlength="100" type="text" placeholder="City" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
         <input id="service-request-phone" required maxlength="40" type="tel" placeholder="Phone / WhatsApp Number" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        <input id="service-request-email" required maxlength="254" type="email" placeholder="Email for your paid order" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
         <input id="service-request-selected" type="text" readonly class="w-full px-3.5 py-2.5 border border-slate-200 bg-slate-50 rounded-xl text-sm" />
+        <div id="service-intake-fields" class="hidden space-y-3">
+          <input id="service-request-address" maxlength="200" type="text" placeholder="Full shop street address" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+          <input id="service-request-landmark" maxlength="160" type="text" placeholder="Nearby landmark" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+          <input id="service-request-window" maxlength="160" type="text" placeholder="Preferred inspection window" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+          <textarea id="service-request-assets" rows="3" maxlength="2000" placeholder="Business assets and setup requirements" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"></textarea>
+          <input id="service-request-video" maxlength="500" type="url" placeholder="Optional live shop video URL" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
+        </div>
         <p id="service-request-feedback" role="status" aria-live="polite" class="hidden text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
-        <button id="service-request-submit" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl">Send Service Request</button>
+        <button id="service-request-pay" type="button" onclick="startServiceCheckout()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl">Pay and continue</button>
+        <button id="service-payment-retry" type="button" onclick="verifyPendingServicePayment()" class="hidden w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl">Retry payment verification</button>
+        <button id="service-request-submit" type="submit" class="hidden w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 rounded-xl">Submit paid service intake</button>
       </form>
     </div>
   </div>
+
+  <section id="view-review" class="hidden mx-auto max-w-xl px-4 py-12">
+    <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <a href="/" class="text-xs font-semibold text-blue-700 hover:underline">← Back to SwiftFind</a>
+      <h1 id="review-business-title" class="mt-4 text-2xl font-extrabold text-slate-900">Business review</h1>
+      <p id="review-business-summary" class="mt-1 text-sm text-amber-700"></p>
+      <div id="review-business-contact" class="mt-4 grid grid-cols-2 gap-2"></div>
+      <p class="mt-3 text-xs text-slate-500">Reviews are accepted from browsers that contacted this business through SwiftFind.</p>
+      <form onsubmit="submitBusinessReview(event)" class="mt-5 space-y-3">
+        <label for="review-rating" class="block text-xs font-bold text-slate-700">Your rating</label>
+        <select id="review-rating" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
+          <option value="5">★★★★★ · Excellent</option>
+          <option value="4">★★★★☆ · Good</option>
+          <option value="3">★★★☆☆ · Okay</option>
+          <option value="2">★★☆☆☆ · Poor</option>
+          <option value="1">★☆☆☆☆ · Very poor</option>
+        </select>
+        <label for="review-comment" class="block text-xs font-bold text-slate-700">Short comment (optional)</label>
+        <textarea id="review-comment" rows="4" maxlength="500" placeholder="Share a helpful, respectful note about your experience." class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm"></textarea>
+        <p id="review-feedback" role="status" aria-live="polite" class="hidden"></p>
+        <button id="review-submit" type="submit" class="w-full rounded-xl bg-blue-700 py-3 font-bold text-white">Submit review</button>
+      </form>
+    </div>
+  </section>
 
   <!-- TOAST -->
   <div id="toast" class="hidden fixed bottom-5 right-5 bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg z-50">
@@ -723,7 +768,8 @@
         </script>
   
 
-<script type="module" src="/owner.js?v=16"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
+<script type="module" src="/owner.js?v=17"></script>
   
   
 </body>
