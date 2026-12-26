@@ -129,7 +129,8 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 let sharedBusiness = null;
-let highlightedShopId = new URLSearchParams(window.location.search).get("shop")
+let highlightedShopId = new URLSearchParams(window.location.search).get("id")
+  || new URLSearchParams(window.location.search).get("shop")
   || new URLSearchParams(window.location.search).get("business")
   || "";
 let dashboardListingId = "";
@@ -138,6 +139,143 @@ let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
 let adminOutreachTab = "new";
 let topVerifiedExpiryTimer = null;
+const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
+let currentDirectoryRoute = { city: "", category: "", businessSlug: "", businessId: "" };
+
+function directorySlug(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " ")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+function parseDirectoryRoute() {
+  const segments = window.location.pathname.split("/").filter(Boolean);
+  const params = new URLSearchParams(window.location.search);
+  const route = { city: "", category: "", businessSlug: "", businessId: "" };
+
+  if (segments[0] === "business" && segments[1]) {
+    route.businessSlug = segments[1].toLowerCase();
+    route.businessId = params.get("id") || params.get("shop") || params.get("business") || "";
+    return route;
+  }
+
+  if (segments[0] === "category" && segments[1]) {
+    route.category = CATEGORIES.find(category => directorySlug(category) === segments[1].toLowerCase()) || "";
+    return route;
+  }
+
+  const city = DIRECTORY_CITIES.find(name => directorySlug(name) === (segments[0] || "").toLowerCase());
+  if (city) {
+    route.city = city;
+    if (segments[1]) {
+      route.category = CATEGORIES.find(category => directorySlug(category) === segments[1].toLowerCase()) || "";
+    }
+  }
+  return route;
+}
+
+function applyDirectoryRoute(route) {
+  currentDirectoryRoute = route;
+  const hubSelect = document.getElementById("filter-hub");
+  const categorySelect = document.getElementById("filter-category");
+  if (hubSelect) {
+    if (route.city && !Array.from(hubSelect.options).some(option => option.value === route.city)) {
+      const option = document.createElement("option");
+      option.value = route.city;
+      option.textContent = route.city;
+      hubSelect.appendChild(option);
+    }
+    hubSelect.value = route.city;
+    hubSelect.classList.toggle("hidden", !route.city);
+  }
+  if (categorySelect) categorySelect.value = route.category;
+  highlightedShopId = route.businessId || "";
+}
+
+function routePathFromFilters() {
+  const city = document.getElementById("filter-hub")?.value || "";
+  const category = document.getElementById("filter-category")?.value || "";
+  const citySlug = DIRECTORY_CITIES.some(name => name === city) ? directorySlug(city) : "";
+  const categorySlug = category ? directorySlug(category) : "";
+  if (citySlug && categorySlug) return `/${citySlug}/${categorySlug}`;
+  if (citySlug) return `/${citySlug}`;
+  if (categorySlug) return `/category/${categorySlug}`;
+  return "/";
+}
+
+function updateDirectoryMetadata() {
+  const { city, category, businessSlug } = currentDirectoryRoute;
+  const cityLabel = city || "";
+  const categoryLabel = category || "";
+  let title = "Top Verified Businesses & Handwork Worldwide | SwiftFind HQ";
+  let heading = "Verified Businesses & Services Worldwide";
+  if (businessSlug) {
+    const business = businessSlug.replace(/-/g, " ");
+    title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | SwiftFind HQ`;
+    heading = `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
+  } else if (cityLabel && categoryLabel) {
+    title = `Top ${categoryLabel} Businesses & Handwork in ${cityLabel} | SwiftFind HQ`;
+    heading = `Verified ${categoryLabel} Businesses & Services in ${cityLabel}`;
+  } else if (cityLabel) {
+    title = `Top Verified Businesses & Handwork in ${cityLabel} | SwiftFind HQ`;
+    heading = `Verified Businesses & Services in ${cityLabel}`;
+  } else if (categoryLabel) {
+    title = `Top ${categoryLabel} Businesses & Handwork | SwiftFind HQ`;
+    heading = `Verified ${categoryLabel} Businesses & Services`;
+  }
+
+  const description = businessSlug
+    ? `View this business profile on SwiftFind HQ. Contact verified local businesses directly.`
+    : `Discover ${categoryLabel ? categoryLabel.toLowerCase() : "verified businesses and services"}${cityLabel ? ` in ${cityLabel}` : " worldwide"} on SwiftFind HQ. Contact local businesses directly.`;
+  document.title = title;
+  const headingElement = document.getElementById("directory-heading");
+  if (headingElement) headingElement.textContent = heading;
+  const descriptionMeta = document.querySelector('meta[name="description"]');
+  if (descriptionMeta) descriptionMeta.content = description;
+  const canonical = document.querySelector('link[rel="canonical"]');
+  if (canonical) canonical.href = `https://swiftfindhq.com.ng${window.location.pathname === "/" ? "/" : window.location.pathname}`;
+  const socialTitle = document.querySelector('meta[property="og:title"]');
+  if (socialTitle) socialTitle.content = title;
+  const socialDescription = document.querySelector('meta[property="og:description"]');
+  if (socialDescription) socialDescription.content = description;
+  const socialUrl = document.querySelector('meta[property="og:url"]');
+  if (socialUrl) socialUrl.content = `https://swiftfindhq.com.ng${window.location.pathname}`;
+}
+
+function initializeDirectoryRouting() {
+  applyDirectoryRoute(parseDirectoryRoute());
+  updateDirectoryMetadata();
+}
+
+window.handleDirectoryFilterChange = () => {
+  const nextPath = routePathFromFilters();
+  window.history.pushState({}, "", nextPath);
+  applyDirectoryRoute(parseDirectoryRoute());
+  window.renderLiveDirectory?.();
+};
+
+window.addEventListener("popstate", () => {
+  initializeDirectoryRouting();
+  window.renderLiveDirectory?.();
+});
+
+document.addEventListener("click", event => {
+  const link = event.target.closest('a[href^="/"]');
+  if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  const targetUrl = new URL(link.href, window.location.origin);
+  const pathSegments = targetUrl.pathname.split("/").filter(Boolean);
+  const isDirectoryRoute = pathSegments.length === 0 ||
+    pathSegments[0] === "category" ||
+    pathSegments[0] === "business" ||
+    DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
+  if (!isDirectoryRoute) return;
+  event.preventDefault();
+  window.history.pushState({}, "", `${targetUrl.pathname}${targetUrl.search}`);
+  initializeDirectoryRouting();
+  window.renderLiveDirectory?.();
+});
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
   if (!sel) return;
@@ -148,6 +286,7 @@ let topVerifiedExpiryTimer = null;
     sel.appendChild(opt);
   });
 });
+initializeDirectoryRouting();
 (function () {
   const CACHE_KEY = "swiftfind_dir_cache_v1";
 
@@ -271,7 +410,7 @@ let topVerifiedExpiryTimer = null;
     }, (err) => console.warn("Directory refresh failed:", err));
 
     const urlParams = new URLSearchParams(window.location.search);
-    const sharedBusinessId = urlParams.get("shop") || urlParams.get("business");
+    const sharedBusinessId = urlParams.get("id") || urlParams.get("shop") || urlParams.get("business");
     highlightedShopId = sharedBusinessId || "";
     if (sharedBusinessId) {
       getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
@@ -819,20 +958,7 @@ window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
-  const selectedCategory = document.getElementById("filter-category")?.selectedOptions[0]?.textContent?.trim() || "";
-  const selectedCity = document.getElementById("filter-hub")?.selectedOptions[0]?.textContent?.trim() || "";
-  const titleParts = ["Top Verified"];
-  if (cat && selectedCategory) titleParts.push(selectedCategory);
-  if (hub && selectedCity) titleParts.push(`in ${selectedCity}`);
-  const pageTitle = `${titleParts.join(" ")} | SwiftFind HQ`;
-  document.title = pageTitle;
-  const description = `Discover ${cat && selectedCategory ? selectedCategory.toLowerCase() : "trusted businesses"}${hub && selectedCity ? ` in ${selectedCity}` : ""} on SwiftFind HQ. Contact local businesses directly.`;
-  const descriptionMeta = document.querySelector('meta[name="description"]');
-  if (descriptionMeta) descriptionMeta.content = description;
-  const socialTitle = document.querySelector('meta[property="og:title"]');
-  if (socialTitle) socialTitle.content = pageTitle;
-  const socialDescription = document.querySelector('meta[property="og:description"]');
-  if (socialDescription) socialDescription.content = description;
+  updateDirectoryMetadata();
 
   const legacyBusinesses = (typeof businesses !== "undefined" && Array.isArray(businesses))
     ? businesses.map(b => ({
@@ -865,11 +991,19 @@ window.renderLiveDirectory = () => {
     }));
   scheduleTopVerifiedExpiryRefresh(allBusinesses);
   
+  const profileBusiness = currentDirectoryRoute.businessSlug
+    ? allBusinesses.find(b =>
+        (currentDirectoryRoute.businessId && b.id === currentDirectoryRoute.businessId) ||
+        directorySlug(b.name) === currentDirectoryRoute.businessSlug
+      )
+    : null;
   const filtered = allBusinesses
     .filter(b =>
-      (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
-      (!hub || b.hub === hub) &&
-      (!cat || b.category === cat)
+      currentDirectoryRoute.businessSlug
+        ? b === profileBusiness
+        : (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
+          (!hub || b.hub === hub) &&
+          (!cat || b.category === cat)
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
 
@@ -901,7 +1035,10 @@ window.renderLiveDirectory = () => {
     return;
   }
 
-  grid.innerHTML = filtered.map(b => `
+  grid.innerHTML = filtered.map(b => {
+    const profileSlug = directorySlug(b.name) || "profile";
+    const profileHref = `/business/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
+    return `
     <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${b.photo}" alt="${b.name}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
@@ -909,7 +1046,7 @@ window.renderLiveDirectory = () => {
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${b.category}</span>
           ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full shrink-0">★ Top Verified</span>' : ''}
         </div>
-        <h3 class="font-extrabold text-base text-slate-900">${b.name}</h3>
+        <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${b.name}</a></h3>
         ${!b.verified && b.id && b.ownerUid !== currentUser?.uid
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(b.hub)}" data-business-category="${escapeHtml(b.category)}" class="mt-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 hover:underline">Own this shop? Claim &amp; Verify</button>`
           : ""}
@@ -925,7 +1062,8 @@ window.renderLiveDirectory = () => {
                     <a href="mailto:swiftfindhq@gmail.com?${encodeURIComponent(b.name)}" class="bg-slate-100 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center">Support</a>
       </div>
     </div>
-  `).join("");
+  `;
+  }).join("");
   if (highlightedShopId) {
     const targetCard = document.getElementById(`listing-${highlightedShopId.replace(/[^a-zA-Z0-9_-]/g, "-")}`);
     if (targetCard) {
