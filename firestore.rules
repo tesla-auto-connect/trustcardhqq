@@ -135,7 +135,10 @@ service cloud.firestore {
         request.resource.data.requesterUid == (signedIn() ? request.auth.uid : null) &&
         request.resource.data.status == "pending" &&
         request.resource.data.createdAt == request.time;
-      allow read, update, delete: if isAdmin();
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]) &&
+        request.resource.data.status in ["pending", "completed"];
     }
 
     match /buyer_inquiry_events/{eventId} {

@@ -128,7 +128,8 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 let sharedBusiness = null;
-let highlightedShopId = new URLSearchParams(window.location.search).get("id")
+let highlightedShopId = new URLSearchParams(window.location.search).get("biz")
+  || new URLSearchParams(window.location.search).get("id")
   || new URLSearchParams(window.location.search).get("shop")
   || new URLSearchParams(window.location.search).get("business")
   || "";
@@ -137,6 +138,12 @@ let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
 let adminOutreachTab = "new";
+let adminServiceRequests = [];
+let adminBusinesses = [];
+let adminServiceRequestsUnsubscribe = null;
+let adminBusinessesUnsubscribe = null;
+let adminControlCenterListenersAttached = false;
+let adminExpiryCountdownTimer = null;
 let topVerifiedExpiryTimer = null;
 let ownerListingUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
@@ -163,7 +170,7 @@ function parseDirectoryRoute() {
 
   if (segments[0] === "business" && segments[1]) {
     route.businessSlug = segments[1].toLowerCase();
-    route.businessId = params.get("id") || params.get("shop") || params.get("business") || "";
+    route.businessId = params.get("biz") || params.get("id") || params.get("shop") || params.get("business") || "";
     return route;
   }
 
@@ -211,7 +218,7 @@ function routePathFromFilters() {
   return "/";
 }
 
-function updateDirectoryMetadata() {
+function updateDirectoryMetadata(listedBusinesses = []) {
   const { city, category, businessSlug } = currentDirectoryRoute;
   const cityLabel = city || "";
   const categoryLabel = category || "";
@@ -222,19 +229,22 @@ function updateDirectoryMetadata() {
     title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | SwiftFind HQ`;
     heading = `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
   } else if (cityLabel && categoryLabel) {
-    title = `Top ${categoryLabel} Businesses & Handwork in ${cityLabel} | SwiftFind HQ`;
+    title = `Verified ${categoryLabel} in ${cityLabel} | SwiftFind HQ`;
     heading = `Verified ${categoryLabel} Businesses & Services in ${cityLabel}`;
   } else if (cityLabel) {
-    title = `Top Verified Businesses & Handwork in ${cityLabel} | SwiftFind HQ`;
+    title = `Verified Businesses in ${cityLabel} | SwiftFind HQ`;
     heading = `Verified Businesses & Services in ${cityLabel}`;
   } else if (categoryLabel) {
-    title = `Top ${categoryLabel} Businesses & Handwork | SwiftFind HQ`;
+    title = `Verified ${categoryLabel} | SwiftFind HQ`;
     heading = `Verified ${categoryLabel} Businesses & Services`;
   }
 
-  const description = businessSlug
-    ? `View this business profile on SwiftFind HQ. Contact verified local businesses directly.`
-    : `Discover ${categoryLabel ? categoryLabel.toLowerCase() : "verified businesses and services"}${cityLabel ? ` in ${cityLabel}` : " worldwide"} on SwiftFind HQ. Contact local businesses directly.`;
+  const profileBusiness = businessSlug ? listedBusinesses[0] : null;
+  const description = businessSlug && profileBusiness
+    ? `Explore ${profileBusiness.name} in ${profileBusiness.hub || profileBusiness.city || "your area"} on SwiftFind HQ. View shop details and contact the business directly.`
+    : businessSlug
+      ? `View this business profile on SwiftFind HQ and contact the shop directly.`
+      : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"}${cityLabel ? ` in ${cityLabel}` : " worldwide"} on SwiftFind HQ. Compare local shops and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) headingElement.textContent = heading;
@@ -248,6 +258,43 @@ function updateDirectoryMetadata() {
   if (socialDescription) socialDescription.content = description;
   const socialUrl = document.querySelector('meta[property="og:url"]');
   if (socialUrl) socialUrl.content = `https://swiftfindhq.com.ng${window.location.pathname}`;
+
+  let structuredData = document.getElementById("directory-local-businesses");
+  if (!structuredData) {
+    structuredData = document.createElement("script");
+    structuredData.id = "directory-local-businesses";
+    structuredData.type = "application/ld+json";
+    document.head.appendChild(structuredData);
+  }
+  const localBusinesses = listedBusinesses
+    .filter(business => business.name)
+    .map(business => {
+      const businessUrl = business.id
+        ? `https://swiftfindhq.com.ng/?biz=${encodeURIComponent(business.id)}`
+        : "https://swiftfindhq.com.ng/";
+      return {
+        "@type": "LocalBusiness",
+        "@id": businessUrl,
+        name: business.name,
+        description: business.description || "",
+        url: businessUrl,
+        telephone: business.whatsapp || business.phone
+          ? `+${formatWhatsApp(business.whatsapp || business.phone)}`
+          : undefined,
+        image: [business.photo, business.photoUrl].find(image => /^https?:\/\//i.test(String(image || ""))),
+        address: {
+          "@type": "PostalAddress",
+          streetAddress: business.address || undefined,
+          addressLocality: business.hub || business.city || undefined,
+          addressCountry: business.country || "NG"
+        },
+        openingHours: business.hours || undefined
+      };
+    });
+  structuredData.textContent = JSON.stringify({
+    "@context": "https://schema.org",
+    "@graph": localBusinesses
+  });
 }
 
 function initializeDirectoryRouting() {
@@ -416,7 +463,7 @@ initializeDirectoryRouting();
     }, (err) => console.warn("Directory refresh failed:", err));
 
     const urlParams = new URLSearchParams(window.location.search);
-    const sharedBusinessId = urlParams.get("id") || urlParams.get("shop") || urlParams.get("business");
+    const sharedBusinessId = urlParams.get("biz") || urlParams.get("id") || urlParams.get("shop") || urlParams.get("business");
     highlightedShopId = sharedBusinessId || "";
     if (sharedBusinessId) {
       getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
@@ -498,6 +545,11 @@ function initializeFirebaseAuth() {
       }
       currentUser = user;
       const nav = document.getElementById("nav-actions");
+      if (user?.email === "swiftfindhq@gmail.com") {
+        startAdminControlCenter();
+      } else {
+        stopAdminControlCenter();
+      }
       if (!nav) return;
       if (user) {
         nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
@@ -865,9 +917,8 @@ window.saveAndPublishBusiness = async (e) => {
     const inquiryCountEl = document.getElementById("owner-inquiries-count");
     if (inquiryCountEl) inquiryCountEl.textContent = String(Number(existingData.buyerInquiries ?? existingData.inquiriesCount ?? 0));
     document.getElementById("copy-verification-link")?.classList.remove("hidden");
-    const shopUrl = new URL(window.location.href);
-    shopUrl.searchParams.set("shop", docRef.id);
-    const shareMessage = `My business, ${bizName}, is now live on SwiftFind HQ. View my shop here: ${shopUrl.toString()}`;
+    const shopUrl = `https://swiftfindhq.com.ng/?biz=${encodeURIComponent(docRef.id)}`;
+    const shareMessage = `Shop with confidence! View ${bizName}'s verified business profile & direct contact on SwiftFind HQ: ${shopUrl}`;
     const shareButton = document.getElementById("share-live-shop");
     if (shareButton) {
       shareButton.href = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
@@ -961,12 +1012,184 @@ function escapeHtml(value) {
   })[char]);
 }
 
+function timestampMillis(value) {
+  if (value && typeof value.toMillis === "function") return value.toMillis();
+  if (value && typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : NaN;
+}
+
+function renderAdminControlCenter() {
+  const requestsContainer = document.getElementById("admin-service-requests");
+  if (requestsContainer) {
+    requestsContainer.innerHTML = adminServiceRequests.length
+      ? adminServiceRequests.map(request => {
+          const phone = formatWhatsApp(request.phone);
+          const status = request.status === "completed" ? "completed" : "pending";
+          const createdAt = timestampMillis(request.createdAt);
+          const createdLabel = Number.isFinite(createdAt) ? new Date(createdAt).toLocaleString() : "Date unavailable";
+          const message = `Hello ${request.businessName || "there"}, following up on your ${request.service || "SwiftFind HQ"} request.`;
+          const whatsapp = phone
+            ? `<a href="https://wa.me/${phone}?text=${encodeURIComponent(message)}" target="_blank" rel="noopener" class="rounded-lg bg-emerald-600 px-3 py-2 text-center text-xs font-bold text-white">Chat on WhatsApp</a>`
+            : `<span class="text-xs text-slate-400">No valid WhatsApp number</span>`;
+          return `
+            <article class="rounded-xl border border-slate-200 p-3">
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div class="min-w-0">
+                  <p class="text-xs font-bold text-slate-900">${escapeHtml(request.businessName)} · ${escapeHtml(request.city)}</p>
+                  <p class="mt-1 text-xs text-slate-600">${escapeHtml(request.service)}</p>
+                  <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(request.phone)} · ${escapeHtml(createdLabel)}</p>
+                  <span class="mt-2 inline-block rounded-full px-2 py-1 text-[10px] font-bold ${status === "completed" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}">${status === "completed" ? "Completed" : "Pending"}</span>
+                </div>
+                <div class="flex shrink-0 flex-wrap gap-2">
+                  ${whatsapp}
+                  <button type="button" data-admin-request-id="${escapeHtml(request.id)}" data-admin-next-status="${status === "completed" ? "pending" : "completed"}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">${status === "completed" ? "Reopen Request" : "Mark Completed"}</button>
+                </div>
+              </div>
+            </article>
+          `;
+        }).join("")
+      : `<p class="py-2 text-xs text-slate-500">No service requests yet.</p>`;
+  }
+
+  const businessesContainer = document.getElementById("admin-businesses");
+  if (!businessesContainer) return;
+  const search = (document.getElementById("admin-business-search")?.value || "").trim().toLowerCase();
+  const matches = adminBusinesses
+    .filter(business => [business.name, business.hub, business.city, business.category]
+      .some(value => String(value || "").toLowerCase().includes(search)))
+    .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  businessesContainer.innerHTML = matches.length
+    ? matches.map(business => {
+        const active = isTopVerifiedActive(business);
+        const expiry = timestampMillis(business.verifiedUntil ?? business.verifiedExpiresAt);
+        let expiryLabel = "No active expiry";
+        if (active && Number.isFinite(expiry)) {
+          const remaining = Math.max(0, expiry - Date.now());
+          const days = Math.floor(remaining / 86400000);
+          const hours = Math.floor((remaining % 86400000) / 3600000);
+          expiryLabel = `${days}d ${hours}h remaining`;
+        } else if (business.isTopVerified === true && Number.isFinite(expiry)) {
+          expiryLabel = "Expired";
+        }
+        return `
+          <article class="rounded-xl border border-slate-200 p-3">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div class="min-w-0">
+                <p class="text-xs font-bold text-slate-900">${escapeHtml(business.name || "Unnamed business")}</p>
+                <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(business.hub || business.city || "Location unavailable")} · ${escapeHtml(business.category || "Category unavailable")}</p>
+                <p class="mt-1 text-[11px] font-semibold ${active ? "text-amber-700" : "text-slate-500"}">${active ? "★ Top Verified" : business.isTopVerified === true ? "Badge expired" : "Not Top Verified"} · ${escapeHtml(expiryLabel)} · ${Number(business.referralCount || 0)} referrals</p>
+              </div>
+              <div class="flex shrink-0 flex-wrap gap-2">
+                <button type="button" data-admin-badge-action="activate" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-white hover:bg-amber-600">${active ? "Renew 30-Day ★ Top Verified" : "Activate 30-Day ★ Top Verified"}</button>
+                ${active ? `<button type="button" data-admin-badge-action="revoke" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700">Revoke Badge</button>` : ""}
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("")
+    : `<p class="py-2 text-xs text-slate-500">${search ? "No businesses match this search." : "No registered businesses found."}</p>`;
+}
+
+function startAdminControlCenter() {
+  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com") return;
+  const panel = document.getElementById("admin-control-center");
+  panel?.classList.remove("hidden");
+  if (panel && !adminControlCenterListenersAttached) {
+    panel.addEventListener("input", event => {
+      if (event.target.id === "admin-business-search") renderAdminControlCenter();
+    });
+    panel.addEventListener("click", async event => {
+      const requestButton = event.target.closest("[data-admin-request-id]");
+      if (requestButton) {
+        const nextStatus = requestButton.dataset.adminNextStatus;
+        if (!["pending", "completed"].includes(nextStatus)) return;
+        requestButton.disabled = true;
+        try {
+          await updateDoc(doc(db, "service_requests", requestButton.dataset.adminRequestId), { status: nextStatus });
+        } catch (err) {
+          showToast("Could Not Update Service Request", err.message, "error");
+          requestButton.disabled = false;
+        }
+        return;
+      }
+
+      const badgeButton = event.target.closest("[data-admin-badge-action]");
+      if (!badgeButton) return;
+      const businessId = badgeButton.dataset.adminBusinessId;
+      const action = badgeButton.dataset.adminBadgeAction;
+      if (!businessId || !["activate", "revoke"].includes(action)) return;
+      badgeButton.disabled = true;
+      try {
+        const now = Date.now();
+        const expiresAt = Timestamp.fromMillis(now + 30 * 24 * 60 * 60 * 1000);
+        await updateDoc(doc(db, "businesses", businessId), action === "activate"
+          ? {
+              isTopVerified: true,
+              verified: true,
+              verifiedAt: Timestamp.fromMillis(now),
+              verifiedUntil: expiresAt,
+              verifiedExpiresAt: expiresAt
+            }
+          : {
+              isTopVerified: false,
+              verified: false,
+              verifiedUntil: Timestamp.fromMillis(now),
+              verifiedExpiresAt: Timestamp.fromMillis(now)
+            });
+        showToast(action === "activate" ? "Badge Activated" : "Badge Revoked", action === "activate"
+          ? "Top Verified is active for 30 days."
+          : "The business badge has been revoked.");
+      } catch (err) {
+        showToast("Could Not Update Business Badge", err.message, "error");
+        badgeButton.disabled = false;
+      }
+    });
+    adminControlCenterListenersAttached = true;
+  }
+
+  if (!adminServiceRequestsUnsubscribe) {
+    adminServiceRequestsUnsubscribe = onSnapshot(
+      query(collection(db, "service_requests"), orderBy("createdAt", "desc")),
+      snapshot => {
+        adminServiceRequests = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        renderAdminControlCenter();
+      },
+      err => showToast("Could Not Load Service Requests", err.message, "error")
+    );
+  }
+  if (!adminBusinessesUnsubscribe) {
+    adminBusinessesUnsubscribe = onSnapshot(
+      collection(db, "businesses"),
+      snapshot => {
+        adminBusinesses = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        renderAdminControlCenter();
+      },
+      err => showToast("Could Not Load Registered Businesses", err.message, "error")
+    );
+  }
+  if (!adminExpiryCountdownTimer) {
+    adminExpiryCountdownTimer = setInterval(renderAdminControlCenter, 60 * 1000);
+  }
+}
+
+function stopAdminControlCenter() {
+  adminServiceRequestsUnsubscribe?.();
+  adminBusinessesUnsubscribe?.();
+  adminServiceRequestsUnsubscribe = null;
+  adminBusinessesUnsubscribe = null;
+  adminServiceRequests = [];
+  adminBusinesses = [];
+  if (adminExpiryCountdownTimer) clearInterval(adminExpiryCountdownTimer);
+  adminExpiryCountdownTimer = null;
+  document.getElementById("admin-control-center")?.classList.add("hidden");
+}
+
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
-  updateDirectoryMetadata();
-
   const legacyBusinesses = (typeof businesses !== "undefined" && Array.isArray(businesses))
     ? businesses.map(b => ({
         name: b.name || "",
@@ -1014,6 +1237,7 @@ window.renderLiveDirectory = () => {
           (!cat || b.category === cat)
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
+  updateDirectoryMetadata(filtered);
 
   const grid = document.getElementById("directory-grid");
   if (!grid) return;
