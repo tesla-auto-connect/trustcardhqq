@@ -78,7 +78,7 @@ let currentlyDisplayed = [...businesses];
 
 function isTopVerifiedActive(item, now = Date.now()) {
   if (item.isTopVerified !== true) return false;
-  const expiry = item.verifiedUntil ?? item.verifiedExpiresAt;
+  const expiry = item.verifiedUntil ?? item.verifiedExpiresAt ?? item.badgeExpiresAt;
   if (expiry == null) return false;
   const expiresAt = expiry && typeof expiry.toMillis === "function"
     ? expiry.toMillis()
@@ -101,7 +101,7 @@ function scheduleTopVerifiedExpiryRefresh(items) {
   const now = Date.now();
   const nextExpiry = items
     .filter(item => item.isTopVerified === true)
-    .map(item => item.verifiedUntil ?? item.verifiedExpiresAt)
+    .map(item => item.verifiedUntil ?? item.verifiedExpiresAt ?? item.badgeExpiresAt)
     .filter(expiry => expiry != null)
     .map(expiry => expiry && typeof expiry.toMillis === "function"
       ? expiry.toMillis()
@@ -130,6 +130,14 @@ function updateDirectorySeo(items) {
   document.title = title;
   const descriptionMeta = document.querySelector('meta[name="description"]');
   if (descriptionMeta) descriptionMeta.content = description;
+  const canonical = document.querySelector('link[rel="canonical"]');
+  if (canonical) canonical.href = `https://swiftfindhq.com.ng${window.location.pathname}`;
+  const socialTitle = document.querySelector('meta[property="og:title"]');
+  if (socialTitle) socialTitle.content = title;
+  const socialDescription = document.querySelector('meta[property="og:description"]');
+  if (socialDescription) socialDescription.content = description;
+  const socialUrl = document.querySelector('meta[property="og:url"]');
+  if (socialUrl) socialUrl.content = `https://swiftfindhq.com.ng${window.location.pathname}`;
 
   let structuredData = document.getElementById("directory-local-businesses");
   if (!structuredData) {
@@ -144,7 +152,7 @@ function updateDirectorySeo(items) {
       const url = item.id
         ? `https://swiftfindhq.com.ng/?biz=${encodeURIComponent(item.id)}`
         : "https://swiftfindhq.com.ng/";
-      return {
+      const schema = {
         "@type": "LocalBusiness",
         "@id": url,
         name: item.name,
@@ -160,6 +168,14 @@ function updateDirectorySeo(items) {
         },
         openingHours: item.hours || undefined
       };
+      if (Number(item.reviewCount) > 0) {
+        schema.aggregateRating = {
+          "@type": "AggregateRating",
+          ratingValue: Number(item.ratingAverage),
+          reviewCount: Number(item.reviewCount)
+        };
+      }
+      return schema;
     })
   });
 }
@@ -204,6 +220,7 @@ function renderListings(list) {
     const bannerContent = hasImg
       ? `<img src="${item.image}" alt="${item.name}" class="card-img" loading="lazy" />`
       : `<span>${getCategoryLabel(item.category)}</span>`;
+    const reviewLink = `/review/${String(item.name || "business").toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
 
     return `
       <div class="card ${featured ? "featured" : ""}">
@@ -216,6 +233,7 @@ function renderListings(list) {
             <span class="cat-tag">${item.category}</span>
             <h3>${item.name}</h3>
             <div class="meta"><span>City: ${item.city}</span><span>Fast Response</span></div>
+            <div class="meta"><span>★ ${Number(item.ratingAverage || 0).toFixed(1)} (${Number(item.reviewCount || 0)} reviews)</span></div>
             <p class="desc">${item.desc}</p>
           </div>
           <div class="actions">
@@ -223,6 +241,7 @@ function renderListings(list) {
             <a href="tel:+${item.phone}" class="btn btn-call">Call Now</a>
             <button onclick="openProfileModal(${idx})" class="btn btn-view">Details</button>
           </div>
+          <a href="${reviewLink}" class="mt-2 block text-center text-xs font-semibold text-blue-700">Read / write a review</a>
         </div>
       </div>
     `;
