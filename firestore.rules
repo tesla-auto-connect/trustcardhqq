@@ -25,8 +25,72 @@ service cloud.firestore {
         "referralCreditedAt",
         "buyerInquiries",
         "inquiriesCount",
-        "lastBuyerInquiryAt"
+        "lastBuyerInquiryAt",
+        "lastBuyerInquiryEvent"
       ];
+    }
+
+    function referralCreditUpdate(businessId) {
+      let referrerId = request.resource.data.referredBy;
+      let referrerPath = /databases/$(database)/documents/businesses/$(referrerId);
+      return signedIn() &&
+        businessId == request.auth.uid &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(["referredBy", "referralCreditGiven", "referralCreditedAt"]) &&
+        resource.data.get("referralCreditGiven", false) != true &&
+        request.resource.data.referralCreditGiven == true &&
+        referrerId is string &&
+        referrerId != request.auth.uid &&
+        exists(referrerPath) &&
+        get(referrerPath).data.ownerUid == referrerId &&
+        getAfter(referrerPath).data.get("referralCount", 0) ==
+          get(referrerPath).data.get("referralCount", 0) + 1;
+    }
+
+    function referralCountIncrement(businessId) {
+      let referredBusinessPath = /databases/$(database)/documents/businesses/$(request.auth.uid);
+      return signedIn() &&
+        resource.data.ownerUid == businessId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["referralCount"]) &&
+        request.resource.data.get("referralCount", 0) ==
+          resource.data.get("referralCount", 0) + 1 &&
+        getAfter(referredBusinessPath).data.get("referredBy", "") == businessId &&
+        getAfter(referredBusinessPath).data.get("referralCreditGiven", false) == true;
+    }
+
+    function referralRewardUpdate() {
+      let changes = request.resource.data.diff(resource.data).affectedKeys();
+      let nextReward = resource.data.get("referralRewardsClaimed", 0) + 1;
+      return signedIn() &&
+        resource.data.ownerUid == request.auth.uid &&
+        changes.hasOnly([
+          "referralRewardsClaimed", "isTopVerified", "verified",
+          "verifiedAt", "verifiedUntil", "verifiedExpiresAt"
+        ]) &&
+        request.resource.data.referralRewardsClaimed == nextReward &&
+        resource.data.get("referralCount", 0) >= nextReward * 15 &&
+        request.resource.data.isTopVerified == true &&
+        request.resource.data.verified == true &&
+        request.resource.data.verifiedAt is timestamp &&
+        request.resource.data.verifiedAt <= request.time + duration.value(1, "m") &&
+        request.resource.data.verifiedUntil is timestamp &&
+        request.resource.data.verifiedUntil > request.time &&
+        request.resource.data.verifiedUntil <= request.time + duration.value(31, "d") &&
+        request.resource.data.verifiedExpiresAt == request.resource.data.verifiedUntil;
+    }
+
+    function inquiryUpdate(businessId) {
+      let eventId = request.resource.data.lastBuyerInquiryEvent;
+      let eventPath = /databases/$(database)/documents/buyer_inquiry_events/$(eventId);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "buyerInquiries", "lastBuyerInquiryAt", "lastBuyerInquiryEvent"
+        ]) &&
+        request.resource.data.get("buyerInquiries", 0) ==
+          resource.data.get("buyerInquiries", resource.data.get("inquiriesCount", 0)) + 1 &&
+        request.resource.data.lastBuyerInquiryAt == request.time &&
+        getAfter(eventPath).data.businessId == businessId &&
+        getAfter(eventPath).data.eventId == eventId;
     }
 
     match /businesses/{businessId} {
@@ -40,11 +104,50 @@ service cloud.firestore {
         (signedIn() &&
          resource.data.ownerUid == request.auth.uid &&
          request.resource.data.ownerUid == request.auth.uid &&
-         !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedBusinessFields()));
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedBusinessFields())) ||
+        referralCreditUpdate(businessId) ||
+        referralCountIncrement(businessId) ||
+        referralRewardUpdate() ||
+        inquiryUpdate(businessId);
       allow delete: if isAdmin() ||
         (signedIn() &&
          businessId == request.auth.uid &&
          resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /service_requests/{requestId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          "businessName", "city", "phone", "service", "requesterUid", "status", "createdAt"
+        ]) &&
+        request.resource.data.businessName is string &&
+        request.resource.data.businessName.size() > 0 &&
+        request.resource.data.businessName.size() <= 120 &&
+        request.resource.data.city is string &&
+        request.resource.data.city.size() > 0 &&
+        request.resource.data.city.size() <= 100 &&
+        request.resource.data.phone is string &&
+        request.resource.data.phone.size() <= 40 &&
+        request.resource.data.service in [
+          "Custom .com.ng Website",
+          "Physical Shop Verification",
+          "Google Maps & WhatsApp Catalog Setup"
+        ] &&
+        request.resource.data.requesterUid == (signedIn() ? request.auth.uid : null) &&
+        request.resource.data.status == "pending" &&
+        request.resource.data.createdAt == request.time;
+      allow read, update, delete: if isAdmin();
+    }
+
+    match /buyer_inquiry_events/{eventId} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if request.resource.data.keys().hasOnly(["businessId", "eventId", "createdAt"]) &&
+        request.resource.data.eventId == eventId &&
+        request.resource.data.businessId is string &&
+        request.resource.data.createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/businesses/$(request.resource.data.businessId))
+          .data.lastBuyerInquiryEvent == eventId;
+      allow update, delete: if false;
     }
   }
 }
