@@ -6,11 +6,11 @@
     <title>SwiftFind HQ | Global Verified Business Directory, Shops & Services</title>
   <meta name="description" content="Discover verified local shops, trusted vendors, skilled artisans, and wholesale suppliers worldwide. Connect directly via WhatsApp or phone with zero middleman fees." />
   <meta name="keywords" content="verified business directory, global local services, trusted shops, wholesale suppliers, handwork, artisans, WhatsApp business directory" />
-  <link rel="canonical" href="https://swiftfindhq.com.ng" />
-  <link rel="icon" type="image/png" sizes="192x192" href="./favicon.png" />
+  <link rel="canonical" href="https://swiftfindhq.com.ng/" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
     <link rel="preconnect" href="https://googleapis.com" crossorigin>
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="./owner.js">
+    <link rel="modulepreload" href="/owner.js">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -76,10 +76,10 @@
         </select>
 
         <!-- 3. City / LGA Dropdown -->
-        <select id="filter-hub" onchange="if(typeof renderLiveDirectory==='function') renderLiveDirectory();" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
+        <select id="filter-hub" onchange="handleDirectoryFilterChange()" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
           <option value="">All Cities / LGAs</option>
         </select>
-      <select id="filter-category" onchange="renderLiveDirectory()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+      <select id="filter-category" onchange="handleDirectoryFilterChange()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
         <option value="">All Categories / Handwork</option>
       </select>
     </div>
@@ -87,7 +87,7 @@
     <!-- Live Directory Section -->
     <div>
       <div class="flex items-center justify-between mb-3">
-        <h2 class="font-extrabold text-lg text-slate-900">★ Top Verified First</h2>
+        <h1 id="directory-heading" class="font-extrabold text-lg text-slate-900">Verified Businesses &amp; Services Worldwide</h1>
       </div>
       <div id="directory-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
       <button id="load-more-btn" type="button" onclick="loadMoreListings()" class="hidden mx-auto mt-5 bg-white border border-slate-300 text-slate-700 font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm hover:bg-slate-50">
@@ -371,6 +371,55 @@
 <!-- FOOTER -->
 <footer class="border-t border-slate-200 bg-white py-8 px-4 text-center text-xs text-slate-500">
   <p class="font-semibold text-slate-700 mb-2">&copy; 2026 SwiftFind HQ — Connecting Africa to Trusted Local Services</p>
+  <nav aria-label="Browse cities" class="mb-3">
+    <p class="font-bold text-slate-700 mb-1">Browse by city</p>
+    <div class="flex flex-wrap justify-center gap-x-3 gap-y-1">
+      <a href="/lagos" class="text-emerald-600 hover:underline">Lagos</a>
+      <a href="/abuja" class="text-emerald-600 hover:underline">Abuja</a>
+      <a href="/onitsha" class="text-emerald-600 hover:underline">Onitsha</a>
+      <a href="/nnewi" class="text-emerald-600 hover:underline">Nnewi</a>
+      <a href="/awka" class="text-emerald-600 hover:underline">Awka</a>
+      <a href="/enugu" class="text-emerald-600 hover:underline">Enugu</a>
+      <a href="/worldwide" class="text-emerald-600 hover:underline">Worldwide</a>
+    </div>
+  </nav>
+  <nav aria-label="Browse categories" class="mb-3">
+    <p class="font-bold text-slate-700 mb-1">Browse categories</p>
+    <div class="flex flex-wrap justify-center gap-x-3 gap-y-1">
+      <a href="/category/auto-spare-parts-accessories" class="text-emerald-600 hover:underline">Auto Spare Parts &amp; Accessories</a>
+      <a href="/category/auto-mechanic-rewire" class="text-emerald-600 hover:underline">Auto Mechanic &amp; Rewire</a>
+      <a href="/category/electricals-solar-installation" class="text-emerald-600 hover:underline">Electricals &amp; Solar Installation</a>
+      <a href="/category/building-materials-plumbing" class="text-emerald-600 hover:underline">Building Materials &amp; Plumbing</a>
+      <a href="/category/phone-laptop-repairs" class="text-emerald-600 hover:underline">Phone &amp; Laptop Repairs</a>
+      <a href="/category/fashion-designer-tailor" class="text-emerald-600 hover:underline">Fashion Designer &amp; Tailor</a>
+      <a href="/category/hair-salon-barbing" class="text-emerald-600 hover:underline">Hair Salon &amp; Barbing</a>
+      <a href="/category/catering-event-planning" class="text-emerald-600 hover:underline">Catering &amp; Event Planning</a>
+      <a href="/category/welding-metal-fabrication" class="text-emerald-600 hover:underline">Welding &amp; Metal Fabrication</a>
+      <a href="/category/carpentry-furniture-making" class="text-emerald-600 hover:underline">Carpentry &amp; Furniture Making</a>
+      <a href="/category/aluminum-glass-works" class="text-emerald-600 hover:underline">Aluminum &amp; Glass Works</a>
+      <a href="/category/pop-interior-decoration" class="text-emerald-600 hover:underline">POP &amp; Interior Decoration</a>
+      <a href="/category/logistics-dispatch-haulage" class="text-emerald-600 hover:underline">Logistics, Dispatch &amp; Haulage</a>
+      <a href="/category/generator-repair-servicing" class="text-emerald-600 hover:underline">Generator Repair &amp; Servicing</a>
+      <a href="/category/ac-refrigerator-technician" class="text-emerald-600 hover:underline">AC &amp; Refrigerator Technician</a>
+      <a href="/category/printing-press-branding" class="text-emerald-600 hover:underline">Printing Press &amp; Branding</a>
+      <a href="/category/pos-mobile-money-agent" class="text-emerald-600 hover:underline">POS &amp; Mobile Money Agent</a>
+      <a href="/category/pharmacy-patent-medicine" class="text-emerald-600 hover:underline">Pharmacy &amp; Patent Medicine</a>
+      <a href="/category/supermarket-provisions" class="text-emerald-600 hover:underline">Supermarket &amp; Provisions</a>
+      <a href="/category/agro-allied-poultry" class="text-emerald-600 hover:underline">Agro-Allied &amp; Poultry</a>
+      <a href="/category/real-estate-property-agent" class="text-emerald-600 hover:underline">Real Estate &amp; Property Agent</a>
+      <a href="/category/graphic-design-web-development" class="text-emerald-600 hover:underline">Graphic Design &amp; Web Development</a>
+      <a href="/category/photography-videography" class="text-emerald-600 hover:underline">Photography &amp; Videography</a>
+      <a href="/category/makeup-artist-gele" class="text-emerald-600 hover:underline">Makeup Artist &amp; Gele</a>
+      <a href="/category/shoe-making-leather-works" class="text-emerald-600 hover:underline">Shoe Making &amp; Leather Works</a>
+      <a href="/category/laundry-dry-cleaning" class="text-emerald-600 hover:underline">Laundry &amp; Dry Cleaning</a>
+      <a href="/category/car-wash-detailing" class="text-emerald-600 hover:underline">Car Wash &amp; Detailing</a>
+      <a href="/category/vulcanizer-tire-alignment" class="text-emerald-600 hover:underline">Vulcanizer &amp; Tire Alignment</a>
+      <a href="/category/solar-inverter-sales" class="text-emerald-600 hover:underline">Solar &amp; Inverter Sales</a>
+      <a href="/category/security-cctv-installation" class="text-emerald-600 hover:underline">Security &amp; CCTV Installation</a>
+      <a href="/category/borehole-drilling-water-treatment" class="text-emerald-600 hover:underline">Borehole Drilling &amp; Water Treatment</a>
+      <a href="/category/tiles-marble-installation" class="text-emerald-600 hover:underline">Tiles &amp; Marble Installation</a>
+    </div>
+  </nav>
   <div class="flex flex-wrap justify-center items-center gap-3">
     <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="text-emerald-600 hover:underline font-semibold">Terms of Service</a>
     <span>•</span>
@@ -656,7 +705,7 @@
   
 
 <script src="https://accounts.google.com/gsi/client" async defer></script>
-<script type="module" src="./owner.js?v=15"></script>
+<script type="module" src="/owner.js?v=15"></script>
   
   
 </body>
