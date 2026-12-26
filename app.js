@@ -76,6 +76,46 @@ let businesses = [
 
 let currentlyDisplayed = [...businesses];
 
+function isTopVerifiedActive(item, now = Date.now()) {
+  if (item.isTopVerified !== true) return false;
+  const expiry = item.verifiedUntil ?? item.verifiedExpiresAt;
+  if (expiry == null) return false;
+  const expiresAt = expiry && typeof expiry.toMillis === "function"
+    ? expiry.toMillis()
+    : expiry && typeof expiry.toDate === "function"
+      ? expiry.toDate().getTime()
+      : expiry instanceof Date
+        ? expiry.getTime()
+        : Number(expiry);
+  return Number.isFinite(expiresAt) && expiresAt > now;
+}
+
+function isFeaturedListing(item) {
+  return item.isTopVerified === true ? isTopVerifiedActive(item) : item.featured === true;
+}
+
+let topVerifiedExpiryTimer = null;
+
+function scheduleTopVerifiedExpiryRefresh(items) {
+  if (topVerifiedExpiryTimer) clearTimeout(topVerifiedExpiryTimer);
+  const now = Date.now();
+  const nextExpiry = items
+    .filter(item => item.isTopVerified === true)
+    .map(item => item.verifiedUntil ?? item.verifiedExpiresAt)
+    .filter(expiry => expiry != null)
+    .map(expiry => expiry && typeof expiry.toMillis === "function"
+      ? expiry.toMillis()
+      : expiry && typeof expiry.toDate === "function"
+        ? expiry.toDate().getTime()
+        : expiry instanceof Date
+          ? expiry.getTime()
+          : Number(expiry))
+    .filter(expiry => Number.isFinite(expiry) && expiry > now)
+    .sort((a, b) => a - b)[0];
+  if (!nextExpiry) return;
+  topVerifiedExpiryTimer = setTimeout(() => renderListings(currentlyDisplayed), Math.min(nextExpiry - now + 1, 2147483647));
+}
+
 function getCategoryLabel(category) {
   const icons = {
     "Phone & Laptop Repair": "Repair & Tech Lab",
@@ -91,8 +131,12 @@ function renderListings(list) {
   const grid = document.getElementById("directoryGrid");
   const count = document.getElementById("resultCount");
 
-  const sorted = [...list].sort((a, b) => (b.featured === true) - (a.featured === true));
+  const sorted = [...list].sort((a, b) =>
+    Number(isTopVerifiedActive(b)) - Number(isTopVerifiedActive(a)) ||
+    Number(isFeaturedListing(b)) - Number(isFeaturedListing(a))
+  );
   currentlyDisplayed = sorted;
+  scheduleTopVerifiedExpiryRefresh(sorted);
 
   count.textContent = `Showing ${sorted.length} verified provider${sorted.length === 1 ? "" : "s"}`;
 
@@ -106,16 +150,17 @@ function renderListings(list) {
   }
 
   grid.innerHTML = sorted.map((item, idx) => {
+    const featured = isFeaturedListing(item);
     const hasImg = item.image && item.image.startsWith("http");
     const bannerContent = hasImg
       ? `<img src="${item.image}" alt="${item.name}" class="card-img" loading="lazy" />`
       : `<span>${getCategoryLabel(item.category)}</span>`;
 
     return `
-      <div class="card ${item.featured ? "featured" : ""}">
+      <div class="card ${featured ? "featured" : ""}">
         <div class="card-img-wrap">
           ${bannerContent}
-          ${item.featured ? '<span class="badge-top">&#9733; Top Verified</span>' : ""}
+          ${featured ? '<span class="badge-top">&#9733; Top Verified</span>' : ""}
         </div>
         <div class="card-body">
           <div>
@@ -163,11 +208,12 @@ function quickFilter(category) {
 function openProfileModal(index) {
   const item = currentlyDisplayed[index];
   if (!item) return;
+  const featured = isFeaturedListing(item);
 
   document.getElementById("modalTitle").textContent = item.name;
   document.getElementById("modalContent").innerHTML = `
     <span class="cat-tag">${item.category}</span>
-    ${item.featured ? '<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">&#9733; Top Verified</span>' : ""}
+    ${featured ? '<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">&#9733; Top Verified</span>' : ""}
     <p style="margin:12px 0 16px; color:#334155; font-size:0.95rem;">${item.desc}</p>
     <div class="modal-detail-row"><strong>Location:</strong><span>${item.city}</span></div>
     <div class="modal-detail-row"><strong>Address:</strong><span>${item.address || "Contact via WhatsApp for exact shop pin"}</span></div>
@@ -212,7 +258,7 @@ function toggleAdmin(show) {
 
 function updateAdminDashboard() {
   const total = businesses.length;
-  const featuredCount = businesses.filter(b => b.featured).length;
+  const featuredCount = businesses.filter(isFeaturedListing).length;
   const cities = new Set(businesses.map(b => b.city)).size;
   const categories = new Set(businesses.map(b => b.category)).size;
 
@@ -228,7 +274,7 @@ function updateAdminDashboard() {
       <td>${b.name}</td>
       <td>${b.city}</td>
       <td>${b.category}</td>
-      <td>${b.featured ? '<span style="color:#f59e0b; font-weight:700;">&#9733; Featured</span>' : "Free"}</td>
+      <td>${isFeaturedListing(b) ? '<span style="color:#f59e0b; font-weight:700;">&#9733; Featured</span>' : "Free"}</td>
     </tr>
   `).join("");
 }
@@ -360,6 +406,7 @@ document.addEventListener("DOMContentLoaded", () => {
       localStorage.setItem(STORAGE_KEY, count.toString());
     }
   }, true); // "true" runs our check BEFORE any button's built-in onclick action!
+});
 // --- REFERRAL LINK TRACKING & GENERATOR ---
 (function initReferralSystem() {
   const urlParams = new URLSearchParams(window.location.search);
@@ -382,7 +429,7 @@ function generateMyRefLink() {
   }
 
   const cleanCode = input.value.trim().replace(/[^a-zA-Z0-9_-]/g, "");
-  const fullLink = `https://swiftfindhq.com.ng{cleanCode}`;
+  const fullLink = `${window.location.origin}/?ref=${encodeURIComponent(cleanCode)}`;
 
   linkInput.value = fullLink;
   outputBox.classList.remove("hidden");

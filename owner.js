@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
-import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp, increment } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, collection, doc, setDoc, deleteDoc, updateDoc, getDoc, getDocs, onSnapshot, query, orderBy, startAfter, limit, serverTimestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-functions.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -15,6 +16,13 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
+const functions = getFunctions(app);
+const beginTopVerifiedCheckout = httpsCallable(functions, "beginTopVerifiedCheckout");
+const verifyTopVerifiedPayment = httpsCallable(functions, "verifyTopVerifiedPayment");
+const submitServiceRequestCall = httpsCallable(functions, "submitServiceRequest");
+const recordBusinessReferral = httpsCallable(functions, "recordBusinessReferral");
+const claimReferralRewardCall = httpsCallable(functions, "claimReferralReward");
+const recordBuyerInquiry = httpsCallable(functions, "recordBuyerInquiry");
 
 function injectTopSafetyTicker() {
   if (document.getElementById("swift-top-ticker")) return;
@@ -138,8 +146,16 @@ let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
 let adminOutreachTab = "new";
 let topVerifiedExpiryTimer = null;
+let ownerListingUnsubscribe = null;
+let processingPaystackReturn = false;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 let currentDirectoryRoute = { city: "", category: "", businessSlug: "", businessId: "" };
+
+const referralCode = new URLSearchParams(window.location.search).get("ref");
+if (referralCode && /^[A-Za-z0-9_-]{1,128}$/.test(referralCode)) {
+  localStorage.setItem("swiftfind_referrer", referralCode);
+  localStorage.setItem("swiftfind_referrer_at", String(Date.now()));
+}
 
 function directorySlug(value) {
   return String(value || "")
@@ -485,6 +501,10 @@ window.loadMoreListings = async () => {
 function initializeFirebaseAuth() {
   authPersistenceReady.then(() => {
     onAuthStateChanged(auth, (user) => {
+      if (currentUser?.uid !== user?.uid && ownerListingUnsubscribe) {
+        ownerListingUnsubscribe();
+        ownerListingUnsubscribe = null;
+      }
       currentUser = user;
       const nav = document.getElementById("nav-actions");
       if (!nav) return;
@@ -495,6 +515,7 @@ function initializeFirebaseAuth() {
       } else {
         nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
       }
+      handleTopVerifiedPaymentReturn();
     });
   }).catch((err) => {
     console.error("Could not configure persistent sign-in:", err);
@@ -526,13 +547,40 @@ window.openAuth = (signup = true) => {
   const submitBtn = document.getElementById("auth-submit-btn");
   const toggleText = document.getElementById("auth-toggle-text");
   const toggleBtn = document.getElementById("auth-toggle-btn");
+  const resetButton = document.getElementById("forgot-password-btn");
+  const resetFeedback = document.getElementById("password-reset-feedback");
 
   if (title) title.textContent = signup ? "Create Business Account" : "Welcome Back";
   if (submitBtn) submitBtn.textContent = signup ? "Create Free Account" : "Log In";
   if (toggleText) toggleText.textContent = signup ? "Already have an account?" : "Don't have an account?";
   if (toggleBtn) toggleBtn.textContent = signup ? "Log In" : "Sign Up";
+  if (resetButton) resetButton.classList.toggle("hidden", signup);
+  if (resetFeedback) resetFeedback.classList.add("hidden");
 
   window.showView("auth");
+};
+
+window.sendPasswordReset = async () => {
+  const emailInput = document.getElementById("auth-email");
+  const feedback = document.getElementById("password-reset-feedback");
+  const email = emailInput?.value.trim();
+  if (!email || !emailInput.checkValidity()) {
+    emailInput?.reportValidity();
+    return;
+  }
+  if (!feedback) return;
+  feedback.textContent = "Sending reset link...";
+  feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-blue-50 border border-blue-200 text-blue-700";
+  try {
+    await authPersistenceReady;
+    await sendPasswordResetEmail(auth, email);
+    feedback.textContent = "Reset link sent! Check your inbox or spam folder.";
+    feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
+  } catch (err) {
+    feedback.textContent = err.message || "Could not send a reset link. Check the email and try again.";
+    feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
+  }
+  feedback.classList.remove("hidden");
 };
 
 
@@ -579,6 +627,26 @@ window.logoutUser = async () => {
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
   const snap = await getDoc(doc(db, "businesses", currentUser.uid));
+  if (ownerListingUnsubscribe) ownerListingUnsubscribe();
+  ownerListingUnsubscribe = onSnapshot(doc(db, "businesses", currentUser.uid), (listingSnap) => {
+    if (!listingSnap.exists()) return;
+    const listing = listingSnap.data();
+    const inquiryCountEl = document.getElementById("owner-inquiries-count");
+    const referralCountEl = document.getElementById("owner-referral-count");
+    const referralPanel = document.getElementById("referral-reward-panel");
+    const claimButton = document.getElementById("claim-referral-reward");
+    const referrals = Number(listing.referralCount || 0);
+    const rewardClaims = Number(listing.referralRewardsClaimed || 0);
+    const canClaimReward = referrals >= (rewardClaims + 1) * 15;
+    if (inquiryCountEl) inquiryCountEl.textContent = String(Number(listing.buyerInquiries ?? listing.inquiriesCount ?? 0));
+    if (referralCountEl) referralCountEl.textContent = String(referrals);
+    referralPanel?.classList.remove("hidden");
+    claimButton?.classList.toggle("hidden", !canClaimReward);
+    const status = document.getElementById("verification-status-label");
+    if (status) status.textContent = isTopVerifiedActive(listing) ? "Active ★ Top Verified" : "Standard Free Listing";
+    const upgradeButton = document.getElementById("upgrade-btn");
+    if (upgradeButton) upgradeButton.textContent = isTopVerifiedActive(listing) ? "Renew ★ Top Verified" : "Upgrade to ★ Top Verified";
+  }, (err) => console.warn("Could not refresh owner dashboard metrics:", err));
   const claimRequestRaw = localStorage.getItem("swiftfind_claim_request");
   let claimRequest = null;
   if (claimRequestRaw) {
@@ -590,7 +658,7 @@ async function loadUserDashboard() {
     }
   }
   dashboardListingId = snap.exists() ? currentUser.uid : "";
-  const inquiryCount = snap.exists() ? Number(snap.data().inquiriesCount || 0) : 0;
+  const inquiryCount = snap.exists() ? Number(snap.data().buyerInquiries ?? snap.data().inquiriesCount ?? 0) : 0;
   const inquiryCountEl = document.getElementById("owner-inquiries-count");
   if (inquiryCountEl) inquiryCountEl.textContent = String(inquiryCount);
   const verificationLinkButton = document.getElementById("copy-verification-link");
@@ -598,6 +666,14 @@ async function loadUserDashboard() {
 
   if (snap.exists()) {
     const b = snap.data();
+    const referralCountEl = document.getElementById("owner-referral-count");
+    const referralPanel = document.getElementById("referral-reward-panel");
+    const claimButton = document.getElementById("claim-referral-reward");
+    const referrals = Number(b.referralCount || 0);
+    const rewardClaims = Number(b.referralRewardsClaimed || 0);
+    if (referralCountEl) referralCountEl.textContent = String(referrals);
+    referralPanel?.classList.remove("hidden");
+    claimButton?.classList.toggle("hidden", referrals < (rewardClaims + 1) * 15);
     document.getElementById("biz-name").value = claimRequest?.name || b.name || "";
     document.getElementById("biz-category").value = claimRequest?.category || b.category || "";
     document.getElementById("biz-hub").value = claimRequest?.hub || b.hub || "Nnewi";
@@ -613,12 +689,15 @@ async function loadUserDashboard() {
       img.src = b.photo;
       img.classList.remove("hidden");
     }
-    if (b.verified) document.getElementById("verification-status-label").textContent = "Active ★ Top Verified";
+    document.getElementById("verification-status-label").textContent = isTopVerifiedActive(b) ? "Active ★ Top Verified" : "Standard Free Listing";
   } else if (claimRequest) {
     document.getElementById("biz-name").value = claimRequest.name || "";
     document.getElementById("biz-category").value = claimRequest.category || "";
     document.getElementById("biz-hub").value = claimRequest.hub || "Nnewi";
+    document.getElementById("referral-reward-panel")?.classList.add("hidden");
     showToast("Claim Your Business", "Complete the profile details to publish your claimed shop.");
+  } else {
+    document.getElementById("referral-reward-panel")?.classList.add("hidden");
   }
 }
 
@@ -658,25 +737,32 @@ window.copyVerificationLink = async () => {
   }
 };
 
-window.incrementBusinessInquiry = (businessId) => {
+window.incrementBusinessInquiry = async (businessId) => {
   if (!businessId) return;
-  const cachedBusiness = firebaseBusinesses.find(b => b.id === businessId);
-  const previousCount = Number(cachedBusiness?.inquiriesCount || 0);
-  if (cachedBusiness) cachedBusiness.inquiriesCount = previousCount + 1;
-  const inquiryCountEl = document.getElementById("owner-inquiries-count");
-  if (currentUser?.uid === businessId && inquiryCountEl) {
-    inquiryCountEl.textContent = String(previousCount + 1);
+  const storageKey = `swiftfind_inquiry_${businessId}`;
+  let sessionKey = "";
+  try {
+    if (sessionStorage.getItem(storageKey)) return;
+    sessionKey = crypto.randomUUID();
+    sessionStorage.setItem(storageKey, sessionKey);
+  } catch (err) {
+    sessionKey = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   }
-  window.saveSwiftFindCache(firebaseBusinesses);
-  updateDoc(doc(db, "businesses", businessId), {
-    inquiriesCount: increment(1)
-  }).catch((err) => {
-    if (cachedBusiness) cachedBusiness.inquiriesCount = previousCount;
-    if (currentUser?.uid === businessId && inquiryCountEl) {
-      inquiryCountEl.textContent = String(previousCount);
+  try {
+    await recordBuyerInquiry({ businessId, sessionKey });
+    const cachedBusiness = firebaseBusinesses.find(b => b.id === businessId);
+    if (cachedBusiness) {
+      cachedBusiness.buyerInquiries = Number(cachedBusiness.buyerInquiries ?? cachedBusiness.inquiriesCount ?? 0) + 1;
+      window.saveSwiftFindCache(firebaseBusinesses);
+    }
+  } catch (err) {
+    try {
+      if (sessionStorage.getItem(storageKey) === sessionKey) sessionStorage.removeItem(storageKey);
+    } catch (storageError) {
+      console.warn("Could not clear the pending inquiry session marker:", storageError);
     }
     console.warn("Could not record listing inquiry:", err);
-  });
+  }
 };
 
 window.handlePhotoUpload = (e) => {
@@ -727,18 +813,30 @@ window.saveAndPublishBusiness = async (e) => {
       description: document.getElementById("biz-desc").value.trim(),
       cac: document.getElementById("biz-cac").value.trim(),
       photo: uploadedPhotoBase64,
-      verified: existingData.verified === true,
-      isTopVerified: existingData.isTopVerified === true || existingData.verified === true,
-      inquiriesCount: Number(existingData.inquiriesCount || 0),
       ownerEmail: currentUser.email || "",
-      createdAt:existingData.createdAt || Date.now(),
-        referredBy: existingData.referredBy || localStorage.getItem("swiftfind_referrer") || ""
+      createdAt: existingData.createdAt || Date.now()
     }, { merge: true });
+    let referralIssue = "";
+    const referrerCode = localStorage.getItem("swiftfind_referrer") || "";
+    if (referrerCode && referrerCode !== currentUser.uid && docRef.id === currentUser.uid) {
+      try {
+        await recordBusinessReferral({
+          referrerCode,
+          businessId: docRef.id,
+          referrerSeenAt: Number(localStorage.getItem("swiftfind_referrer_at"))
+        });
+        localStorage.removeItem("swiftfind_referrer");
+        localStorage.removeItem("swiftfind_referrer_at");
+      } catch (err) {
+        referralIssue = err.message || "Your business was published, but the referral could not be recorded yet.";
+        console.warn("Could not credit business referral:", err);
+      }
+    }
     localStorage.removeItem("swiftfind_dir_cache_v1");
     localStorage.removeItem("swiftfind_claim_request");
     dashboardListingId = docRef.id;
     const inquiryCountEl = document.getElementById("owner-inquiries-count");
-    if (inquiryCountEl) inquiryCountEl.textContent = String(Number(existingData.inquiriesCount || 0));
+    if (inquiryCountEl) inquiryCountEl.textContent = String(Number(existingData.buyerInquiries ?? existingData.inquiriesCount ?? 0));
     document.getElementById("copy-verification-link")?.classList.remove("hidden");
     const shopUrl = new URL(window.location.href);
     shopUrl.searchParams.set("shop", docRef.id);
@@ -749,8 +847,9 @@ window.saveAndPublishBusiness = async (e) => {
       shareButton.classList.remove("hidden");
     }
     showToast(
-      "Business Published & Live!",
-      bizName + " is now visible in the SwiftFind HQ directory. Customers can message you directly on WhatsApp."
+      referralIssue ? "Business Published; Referral Pending" : "Business Published & Live!",
+      referralIssue || (bizName + " is now visible in the SwiftFind HQ directory. Customers can message you directly on WhatsApp."),
+      referralIssue ? "error" : "success"
     );
   } catch (err) {
     showToast("Could Not Publish Business", err.message, "error");
@@ -794,8 +893,8 @@ function formatWhatsApp(num) {
 
 function isTopVerifiedActive(business, now = Date.now()) {
   if (business.isTopVerified !== true) return false;
-  const expiry = business.verifiedExpiresAt;
-  if (expiry === undefined || expiry === null) return true;
+  const expiry = business.verifiedUntil ?? business.verifiedExpiresAt;
+  if (expiry === undefined || expiry === null) return false;
   const expiryTime = expiry && typeof expiry.toMillis === "function"
     ? expiry.toMillis()
     : expiry && typeof expiry.toDate === "function"
@@ -810,9 +909,9 @@ function scheduleTopVerifiedExpiryRefresh(businesses) {
   if (topVerifiedExpiryTimer) clearTimeout(topVerifiedExpiryTimer);
   const now = Date.now();
   const nextExpiry = businesses
-    .filter(b => b.isTopVerified === true && b.verifiedExpiresAt != null)
+    .filter(b => b.isTopVerified === true && (b.verifiedUntil ?? b.verifiedExpiresAt) != null)
     .map(b => {
-      const expiry = b.verifiedExpiresAt;
+      const expiry = b.verifiedUntil ?? b.verifiedExpiresAt;
       if (typeof expiry.toMillis === "function") return expiry.toMillis();
       if (typeof expiry.toDate === "function") return expiry.toDate().getTime();
       return expiry instanceof Date ? expiry.getTime() : Number(expiry);
@@ -853,6 +952,7 @@ window.renderLiveDirectory = () => {
         description: b.desc || b.description || "",
         photo: b.image || b.photo || "",
         isTopVerified: b.isTopVerified === true,
+        verifiedUntil: b.verifiedUntil,
         verifiedExpiresAt: b.verifiedExpiresAt
       }))
     : [];
@@ -956,6 +1056,183 @@ window.renderLiveDirectory = () => {
 
 if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
 window.openVerifyModal = () => document.getElementById("verify-modal").classList.remove("hidden");
+window.closeVerifyModal = () => document.getElementById("verify-modal").classList.add("hidden");
+
+window.startTopVerifiedCheckout = async () => {
+  const button = document.getElementById("paystack-checkout-btn");
+  const feedback = document.getElementById("payment-feedback");
+  if (!currentUser) {
+    window.closeVerifyModal();
+    window.openAuth(false);
+    return;
+  }
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Preparing secure checkout...";
+  }
+  try {
+    const result = await beginTopVerifiedCheckout();
+    if (!result.data?.authorizationUrl) throw new Error("Paystack did not return a checkout link.");
+    window.location.assign(result.data.authorizationUrl);
+  } catch (err) {
+    if (feedback) {
+      feedback.textContent = err.message || "Could not start Paystack checkout. Please try again.";
+      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
+    }
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Pay ₦5,000 on Paystack to Activate ★";
+    }
+  }
+};
+
+async function handleTopVerifiedPaymentReturn() {
+  const params = new URLSearchParams(window.location.search);
+  const reference = params.get("reference");
+  if (params.get("payment") !== "top-verified" || !reference || !currentUser || processingPaystackReturn) return;
+  processingPaystackReturn = true;
+  window.showView("dashboard");
+  window.openVerifyModal();
+  const feedback = document.getElementById("payment-feedback");
+  if (feedback) {
+    feedback.textContent = "Confirming your Paystack payment securely...";
+    feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-blue-50 border border-blue-200 text-blue-700";
+  }
+  try {
+    await verifyTopVerifiedPayment({ reference });
+    if (feedback) {
+      feedback.textContent = "Payment confirmed! Your ★ Top Verified badge is active for 30 days.";
+      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
+    }
+    showToast("Payment Confirmed", "Your ★ Top Verified badge is active for 30 days.");
+  } catch (err) {
+    if (feedback) {
+      feedback.textContent = err.message || "Payment confirmation is pending. Your badge will activate after Paystack verifies the payment.";
+      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
+    }
+  } finally {
+    params.delete("payment");
+    params.delete("reference");
+    params.delete("trxref");
+    const query = params.toString();
+    window.history.replaceState({}, "", `${window.location.pathname}${query ? `?${query}` : ""}${window.location.hash}`);
+    processingPaystackReturn = false;
+  }
+}
+
+window.openServiceRequest = async (service) => {
+  const modal = document.getElementById("service-request-modal");
+  const selected = document.getElementById("service-request-selected");
+  const feedback = document.getElementById("service-request-feedback");
+  if (!modal || !selected) return;
+  selected.value = service;
+  feedback?.classList.add("hidden");
+  const requestForm = document.getElementById("service-request-form");
+  requestForm?.reset();
+  selected.value = service;
+  modal.classList.remove("hidden");
+  if (currentUser) {
+    try {
+      const snap = await getDoc(doc(db, "businesses", currentUser.uid));
+      if (snap.exists()) {
+        const business = snap.data();
+        document.getElementById("service-request-business").value = business.name || "";
+        document.getElementById("service-request-city").value = business.hub || business.city || "";
+        document.getElementById("service-request-phone").value = business.whatsapp || business.phone || "";
+      }
+    } catch (err) {
+      console.warn("Could not prefill service request details:", err);
+    }
+  }
+};
+
+window.closeServiceRequest = () => document.getElementById("service-request-modal")?.classList.add("hidden");
+
+window.submitServiceRequest = async (event) => {
+  event.preventDefault();
+  const submitButton = document.getElementById("service-request-submit");
+  const feedback = document.getElementById("service-request-feedback");
+  const payload = {
+    businessName: document.getElementById("service-request-business").value.trim(),
+    city: document.getElementById("service-request-city").value.trim(),
+    phone: document.getElementById("service-request-phone").value.trim(),
+    service: document.getElementById("service-request-selected").value
+  };
+  if (submitButton) {
+    submitButton.disabled = true;
+    submitButton.textContent = "Sending request...";
+  }
+  try {
+    await submitServiceRequestCall(payload);
+    if (feedback) {
+      feedback.textContent = "Request received! Our team will contact you soon.";
+      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
+    }
+    document.getElementById("service-request-form").reset();
+    document.getElementById("service-request-selected").value = payload.service;
+  } catch (err) {
+    if (feedback) {
+      feedback.textContent = err.message || "Could not submit your request. Please try again.";
+      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
+    }
+  } finally {
+    feedback?.classList.remove("hidden");
+    if (submitButton) {
+      submitButton.disabled = false;
+      submitButton.textContent = "Send Service Request";
+    }
+  }
+};
+
+window.createSwiftRefLink = async () => {
+  if (!currentUser) {
+    showToast("Log In to Get Your Link", "Sign in and publish your business profile before sharing a referral link.", "error");
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const business = await getDoc(doc(db, "businesses", currentUser.uid));
+    if (!business.exists()) {
+      showToast("Publish Your Business First", "Your referral link is available after your business profile is live.", "error");
+      return;
+    }
+    const referralUrl = new URL("/", window.location.origin);
+    referralUrl.searchParams.set("ref", currentUser.uid);
+    document.getElementById("generatedRefUrl").value = referralUrl.toString();
+    document.getElementById("refLinkResult").classList.remove("hidden");
+  } catch (err) {
+    showToast("Could Not Create Referral Link", err.message, "error");
+  }
+};
+
+window.copySwiftRefLink = async () => {
+  const linkInput = document.getElementById("generatedRefUrl");
+  try {
+    await navigator.clipboard.writeText(linkInput.value);
+    document.getElementById("refCopySuccess")?.classList.remove("hidden");
+  } catch (err) {
+    showToast("Could Not Copy Referral Link", err.message, "error");
+  }
+};
+
+window.claimReferralReward = async () => {
+  const button = document.getElementById("claim-referral-reward");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Activating reward...";
+  }
+  try {
+    await claimReferralRewardCall();
+    showToast("Free Badge Activated", "Your referral reward is active for 30 days.");
+  } catch (err) {
+    showToast("Could Not Claim Reward", err.message, "error");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Claim Free 30-Day ★ Top Verified Badge";
+    }
+  }
+};
 
 window.getThreeDayPendingVendors = function () {
   const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
