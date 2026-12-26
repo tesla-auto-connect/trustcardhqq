@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.email == "swiftfindhq@gmail.com";
+    }
+
+    function protectedBusinessFields() {
+      return [
+        "isTopVerified",
+        "verified",
+        "verifiedAt",
+        "verifiedUntil",
+        "verifiedExpiresAt",
+        "topVerifiedPaymentReference",
+        "topVerifiedExpiredAt",
+        "referralCount",
+        "referralRewardsClaimed",
+        "referralCreditGiven",
+        "referredBy",
+        "referralCreditedAt",
+        "buyerInquiries",
+        "inquiriesCount",
+        "lastBuyerInquiryAt"
+      ];
+    }
+
+    match /businesses/{businessId} {
+      allow read: if true;
+      allow create: if isAdmin() ||
+        (signedIn() &&
+         businessId == request.auth.uid &&
+         request.resource.data.ownerUid == request.auth.uid &&
+         !request.resource.data.keys().hasAny(protectedBusinessFields()));
+      allow update: if isAdmin() ||
+        (signedIn() &&
+         resource.data.ownerUid == request.auth.uid &&
+         request.resource.data.ownerUid == request.auth.uid &&
+         !request.resource.data.diff(resource.data).affectedKeys().hasAny(protectedBusinessFields()));
+      allow delete: if isAdmin() ||
+        (signedIn() &&
+         businessId == request.auth.uid &&
+         resource.data.ownerUid == request.auth.uid);
+    }
+  }
+}
