@@ -9,6 +9,29 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email == "swiftfindhq@gmail.com";
     }
 
+    function digitsOnly(value, minLength, maxLength) {
+      return value is string &&
+        value.matches('^[0-9]+$') &&
+        value.size() >= minLength &&
+        value.size() <= maxLength;
+    }
+
+    function businessExists(businessId) {
+      return exists(/databases/$(database)/documents/businesses/$(businessId));
+    }
+
+    function badgeExpiryMillis(data) {
+      return data.get('verifiedUntil', null) != null
+        ? data.verifiedUntil.toMillis()
+        : data.get('badgeExpiresAt', null) != null
+          ? data.badgeExpiresAt.toMillis()
+          : data.get('verifiedExpiresAt', null) != null
+            ? data.verifiedExpiresAt.toMillis()
+            : data.get('badge_expires_at', null) != null
+              ? data.badge_expires_at.toMillis()
+              : 0;
+    }
+
     function validOwnerProfileFields() {
       return [
         "ownerUid", "name", "category", "hub", "address", "whatsapp", "phone",
@@ -33,6 +56,117 @@ service cloud.firestore {
         request.resource.data.description is string &&
         request.resource.data.description.size() >= 10 &&
         request.resource.data.keys().hasOnly(validOwnerProfileFields());
+    }
+
+    function ownerProfileUpdate() {
+      return signedIn() &&
+        resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "name", "category", "hub", "address", "whatsapp", "phone",
+          "hours", "description", "cac", "photo", "photoUrl",
+          "shopVideoUrl", "ownerEmail", "updatedAt", "slug", "createdAt",
+          "topVerifiedPaymentReference", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
+          "referredBy", "referralCreditGiven", "referralCreditedAt"
+        ]);
+    }
+
+    // Owners convert 15 verified referrals into a free 30-day badge. Referral counters
+    // can never be raised by the business that owns them (see referralCounterAdjustment).
+    function ownerBadgeClaim() {
+      return request.resource.data.keys().hasAll([
+          "referralRewardsClaimed", "claimableReferrals", "isTopVerified",
+          "verified", "verifiedBadge", "tier1Verified", "verifiedAt",
+          "verifiedUntil", "verification_level"
+        ]) &&
+        signedIn() &&
+        resource.data.get('ownerUid', '') == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        resource.data.get('claimableReferrals', 0) >= 15 &&
+        request.resource.data.claimableReferrals is int &&
+        request.resource.data.claimableReferrals == resource.data.get('claimableReferrals', 0) - 15 &&
+        request.resource.data.referralRewardsClaimed is int &&
+        request.resource.data.referralRewardsClaimed == resource.data.get('referralRewardsClaimed', 0) + 1 &&
+        request.resource.data.isTopVerified == true &&
+        request.resource.data.verified == true &&
+        request.resource.data.verifiedBadge == true &&
+        request.resource.data.tier1Verified == true &&
+        request.resource.data.verifiedAt is timestamp &&
+        request.resource.data.verifiedUntil is timestamp &&
+        request.resource.data.verifiedUntil > request.time &&
+        request.resource.data.verifiedUntil <= request.time + duration.value(31, 'd') &&
+        request.resource.data.verification_level in ["tier_1", "tier_2"] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "referralRewardsClaimed", "claimableReferrals", "isTopVerified",
+          "verified", "verifiedBadge", "verifiedAt", "verifiedUntil",
+          "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at",
+          "tier1Verified", "tier1VerificationEligible", "tier1VerifiedAt",
+          "tier1VerificationPending", "verification_level", "verificationLevel"
+        ]);
+    }
+
+    // Owners may only clear an already-expired badge that is not backed by an active subscription.
+    function ownerBadgeExpiryDowngrade() {
+      return request.resource.data.keys().hasAll([
+          "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
+          "verification_level", "topVerifiedExpiredAt"
+        ]) &&
+        signedIn() &&
+        resource.data.get('ownerUid', '') == request.auth.uid &&
+        resource.data.get('isTopVerified', false) == true &&
+        resource.data.get('paystackSubscriptionStatus', '') != "active" &&
+        badgeExpiryMillis(resource.data) > 0 &&
+        badgeExpiryMillis(resource.data) <= request.time.toMillis() &&
+        request.resource.data.isTopVerified == false &&
+        request.resource.data.verified == false &&
+        request.resource.data.verifiedBadge == false &&
+        request.resource.data.tier1Verified == false &&
+        request.resource.data.verification_level in ["standard", "tier_2"] &&
+        request.resource.data.topVerifiedExpiredAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
+          "verification_level", "verificationLevel", "badge_expires_at",
+          "topVerifiedExpiredAt"
+        ]);
+    }
+
+    // Referral counts are credited when another business publishes through a referral
+    // link, so only non-owners can move them, and only by a single step.
+    function referralCounterAdjustment() {
+      return request.resource.data.keys().hasAll([
+          "referralCount", "verifiedReferrals", "claimableReferrals"
+        ]) &&
+        signedIn() &&
+        resource.data.get('ownerUid', '') != request.auth.uid &&
+        request.resource.data.get('ownerUid', '') == resource.data.get('ownerUid', '') &&
+        request.resource.data.referralCount is int &&
+        request.resource.data.referralCount >= 0 &&
+        request.resource.data.verifiedReferrals is int &&
+        request.resource.data.verifiedReferrals >= 0 &&
+        request.resource.data.claimableReferrals is int &&
+        request.resource.data.claimableReferrals >= 0 &&
+        (request.resource.data.referralCount == resource.data.get('referralCount', 0) + 1 ||
+         request.resource.data.referralCount == resource.data.get('referralCount', 0) - 1) &&
+        (request.resource.data.verifiedReferrals == resource.data.get('verifiedReferrals', 0) + 1 ||
+         request.resource.data.verifiedReferrals == resource.data.get('verifiedReferrals', 0) - 1) &&
+        (request.resource.data.claimableReferrals == resource.data.get('claimableReferrals', 0) + 1 ||
+         request.resource.data.claimableReferrals == resource.data.get('claimableReferrals', 0) - 1) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "referralCount", "verifiedReferrals", "claimableReferrals"
+        ]);
+    }
+
+    // Reviewers add their rating to the public aggregate one review at a time.
+    function reviewAggregateUpdate() {
+      return request.resource.data.keys().hasAll(["ratingAverage", "reviewCount"]) &&
+        request.resource.data.reviewCount is int &&
+        request.resource.data.reviewCount == resource.data.get('reviewCount', 0) + 1 &&
+        request.resource.data.ratingAverage is number &&
+        request.resource.data.ratingAverage >= 1 &&
+        request.resource.data.ratingAverage <= 5 &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "ratingAverage", "reviewCount"
+        ]);
     }
 
     function validServiceOrderCreate(requestId) {
@@ -84,20 +218,98 @@ service cloud.firestore {
         ]);
     }
 
+    function validBuyerRequest(requestId) {
+      return requestId.matches('^[a-z0-9]{16,80}$') &&
+        request.resource.data.requestDetails is string &&
+        request.resource.data.requestDetails.size() >= 5 &&
+        request.resource.data.requestDetails.size() <= 300 &&
+        request.resource.data.city is string &&
+        request.resource.data.city.size() >= 1 &&
+        request.resource.data.city.size() <= 80 &&
+        request.resource.data.category is string &&
+        request.resource.data.category.size() <= 120 &&
+        digitsOnly(request.resource.data.buyerWhatsapp, 10, 15) &&
+        request.resource.data.sourcePath is string &&
+        request.resource.data.sourcePath.size() <= 200 &&
+        request.resource.data.status in ["routed", "awaiting_vendors"] &&
+        request.resource.data.matchedVendors is int &&
+        request.resource.data.matchedVendors >= 0 &&
+        request.resource.data.matchedVendors <= 5 &&
+        request.resource.data.vendorIds is list &&
+        request.resource.data.vendorIds.size() == request.resource.data.matchedVendors &&
+        request.resource.data.alertsSent == 0 &&
+        request.resource.data.alertsQueued == request.resource.data.matchedVendors &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "requestDetails", "city", "category", "buyerWhatsapp", "sourcePath",
+          "status", "matchedVendors", "vendorIds", "alertsSent", "alertsQueued",
+          "createdAt", "updatedAt"
+        ]);
+    }
+
+    function validBuyerLeadNotification() {
+      return request.resource.data.type == "buyer_lead" &&
+        request.resource.data.channel == "whatsapp" &&
+        request.resource.data.status == "queued" &&
+        request.resource.data.businessId is string &&
+        request.resource.data.businessId.size() >= 1 &&
+        request.resource.data.businessId.size() <= 128 &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.businessName is string &&
+        request.resource.data.businessName.size() <= 160 &&
+        digitsOnly(request.resource.data.phone, 10, 15) &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() >= 10 &&
+        request.resource.data.message.size() <= 500 &&
+        request.resource.data.requestId is string &&
+        request.resource.data.requestId.size() >= 16 &&
+        request.resource.data.requestId.size() <= 80 &&
+        request.resource.data.buyerCity is string &&
+        request.resource.data.buyerCity.size() <= 80 &&
+        request.resource.data.buyerCategory is string &&
+        request.resource.data.buyerCategory.size() <= 120 &&
+        digitsOnly(request.resource.data.buyerWhatsapp, 10, 15) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "businessId", "businessName", "phone", "type", "channel", "status",
+          "message", "requestId", "buyerCity", "buyerCategory", "buyerWhatsapp",
+          "createdAt", "updatedAt"
+        ]);
+    }
+
+    function validReviewCreate(reviewId) {
+      return reviewId.matches('^[a-z0-9]{16,80}$') &&
+        request.resource.data.businessId is string &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.rating is int &&
+        request.resource.data.rating >= 1 &&
+        request.resource.data.rating <= 5 &&
+        request.resource.data.comment is string &&
+        request.resource.data.comment.size() <= 500 &&
+        request.resource.data.inquiryEventId is string &&
+        request.resource.data.inquiryEventId.size() >= 5 &&
+        request.resource.data.inquiryEventId.size() <= 200 &&
+        exists(/databases/$(database)/documents/buyer_inquiry_events/$(request.resource.data.inquiryEventId)) &&
+        get(/databases/$(database)/documents/buyer_inquiry_events/$(request.resource.data.inquiryEventId)).data.businessId == request.resource.data.businessId &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "businessId", "rating", "comment", "inquiryEventId", "createdAt"
+        ]);
+    }
+
     match /businesses/{businessId} {
       allow read: if true;
       allow create: if isAdmin() || validOwnerBusiness(businessId);
       allow update: if isAdmin() ||
-        (signedIn() &&
-         resource.data.ownerUid == request.auth.uid &&
-         request.resource.data.ownerUid == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-           "name", "category", "hub", "address", "whatsapp", "phone",
-           "hours", "description", "cac", "photo", "photoUrl",
-           "shopVideoUrl", "ownerEmail", "updatedAt", "slug",
-           "topVerifiedPaymentReference", "topVerifiedPaymentStatus", "topVerifiedPaymentAt"
-         ]));
-      allow delete: if isAdmin();
+        ownerProfileUpdate() ||
+        ownerBadgeClaim() ||
+        ownerBadgeExpiryDowngrade() ||
+        referralCounterAdjustment() ||
+        reviewAggregateUpdate();
+      allow delete: if isAdmin() ||
+        (signedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
     match /service_requests/{requestId} {
@@ -122,23 +334,36 @@ service cloud.firestore {
 
     match /business_reviews/{reviewId} {
       allow read: if true;
-      allow create, update, delete: if false;
+      allow create: if validReviewCreate(reviewId);
+      allow update, delete: if false;
     }
 
     match /listing_reports/{reportId} {
       allow read: if isAdmin();
+      allow create: if reportId.matches('^[a-z0-9]{16,80}$') &&
+        request.resource.data.businessId is string &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.reason in ["Incorrect details", "Business closed", "Suspicious listing", "Other"] &&
+        request.resource.data.note is string &&
+        request.resource.data.note.size() <= 500 &&
+        request.resource.data.status == "new" &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "businessId", "reason", "note", "status", "createdAt"
+        ]);
       allow update: if isAdmin() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "reviewedAt"]) &&
         request.resource.data.status in ["new", "reviewed", "dismissed"];
-      allow create, delete: if false;
+      allow delete: if false;
     }
 
     match /vendor_notifications/{notificationId} {
       allow read: if isAdmin();
+      allow create: if notificationId.matches('^[A-Za-z0-9_-]{5,200}$') && validBuyerLeadNotification();
       allow update: if isAdmin() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "sentAt", "updatedAt"]) &&
         request.resource.data.status in ["queued", "sent", "dismissed"];
-      allow create, delete: if false;
+      allow delete: if false;
     }
 
     match /payments/{paymentId} {
@@ -162,20 +387,49 @@ service cloud.firestore {
     }
 
     match /business_contact_claims/{claimId} {
-      allow read, write: if false;
+      allow read: if isAdmin();
+      allow create: if signedIn() &&
+        claimId.matches('^[0-9]{10,15}$') &&
+        request.resource.data.businessId == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly(["businessId", "ownerUid", "updatedAt"]);
+      allow update: if signedIn() &&
+        claimId.matches('^[0-9]{10,15}$') &&
+        resource.data.get('businessId', '') == request.auth.uid &&
+        request.resource.data.businessId == request.auth.uid &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly(["businessId", "ownerUid", "updatedAt"]);
+      allow delete: if isAdmin() ||
+        (signedIn() && resource.data.get('businessId', '') == request.auth.uid);
     }
 
     match /buyer_inquiry_events/{eventId} {
       allow read, write: if false;
+      allow create: if eventId.matches('^[A-Za-z0-9_-]{5,200}$') &&
+        request.resource.data.businessId is string &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.type is string &&
+        request.resource.data.type.size() <= 32 &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(["businessId", "type", "createdAt"]);
     }
 
     match /business_engagement_events/{eventId} {
       allow read, write: if false;
+      allow create: if eventId.matches('^[A-Za-z0-9_-]{5,200}$') &&
+        request.resource.data.businessId is string &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.type in ["profile_view", "whatsapp_click", "call_click"] &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(["businessId", "type", "createdAt"]);
     }
 
     match /buyer_requests/{requestId} {
       allow read: if isAdmin();
-      allow create, update, delete: if false;
+      allow create: if validBuyerRequest(requestId);
+      allow update, delete: if false;
     }
 
     match /buyer_request_rate_limits/{limitId} {

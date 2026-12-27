@@ -1,7 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, Timestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-functions.js";
+import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -16,7 +15,6 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
-const functions = getFunctions(app);
 const ADMIN_EMAIL = "swiftfindhq@gmail.com";
 
 function injectTopSafetyTicker() {
@@ -150,11 +148,13 @@ let adminVendorNotificationsUnsubscribe = null;
 let adminListingReports = [];
 let adminVendorNotifications = [];
 let adminPlatformOverview = {};
+let adminBuyerRequestStats = { total: 0, leads: 0 };
 let adminControlCenterListenersAttached = false;
 let adminExpiryCountdownTimer = null;
 let topVerifiedExpiryTimer = null;
 let ownerListingUnsubscribe = null;
 let adminPlatformOverviewUnsubscribe = null;
+let adminBuyerRequestsUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
@@ -178,7 +178,13 @@ const inquirySessionKeys = new Map();
 const countedInquiryBusinesses = new Set();
 const reviewSessionKeys = new Map();
 const trackedProfileViews = new Set();
-const ENGAGEMENT_FUNCTION_URL = "https://us-central1-swiftfind-cacc3.cloudfunctions.net/trackBusinessEngagement";
+
+const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+const BUYER_REQUEST_MAX_VENDORS = 5;
+const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
+const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const REFERRALS_PER_REWARD = 15;
+const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
 
 function isValidCacNumber(value) {
   return typeof value === "string" && /^(RC|BN)\s*-?\s*\d{4,12}$/i.test(value.trim());
@@ -275,26 +281,117 @@ function getEngagementSessionKey(businessId) {
   return key;
 }
 
-function postEngagement(businessId, type, sessionKey) {
-  const body = JSON.stringify({ data: { businessId, type, sessionKey } });
+function safeRecordId(value) {
+  return String(value ?? "").replace(/[^A-Za-z0-9_-]+/g, "-").slice(-200);
+}
+
+async function hashedRecordId(value) {
   try {
-    fetch(ENGAGEMENT_FUNCTION_URL, {
-      method: "POST",
-      mode: "cors",
-      keepalive: true,
-      headers: { "Content-Type": "application/json" },
-      body
-    }).catch(() => {});
-    return true;
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
   } catch (err) {
-    try {
-      const record = httpsCallable(functions, "trackBusinessEngagement");
-      record({ businessId, type, sessionKey }).catch(() => {});
-    } catch (fallbackError) {
-      console.warn("Could not record business engagement:", fallbackError);
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
     }
+    return `fnv${hash.toString(16).padStart(8, "0")}`;
+  }
+}
+
+function normalizeBuyerPhone(value) {
+  const digits = String(value ?? "").replace(/\D/g, "");
+  return digits.startsWith("0") ? `234${digits.slice(1)}` : digits;
+}
+
+function leadExpiryMillis(business) {
+  const expiry = business?.verifiedUntil ?? business?.verifiedExpiresAt ?? business?.badgeExpiresAt ?? business?.badge_expires_at;
+  if (expiry === undefined || expiry === null) return NaN;
+  if (typeof expiry.toMillis === "function") return expiry.toMillis();
+  if (typeof expiry.toDate === "function") return expiry.toDate().getTime();
+  if (expiry instanceof Date) return expiry.getTime();
+  return Number(expiry);
+}
+
+function normalizeLeadKey(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isLeadEligibleVendor(business, now = Date.now()) {
+  if (!business || business.published === false) return false;
+  const flagged = business.top_verified === true || business.isTopVerified === true;
+  if (!flagged) return false;
+  const expiry = leadExpiryMillis(business);
+  if (Number.isFinite(expiry)) {
+    if (expiry <= now) return false;
+  } else if (business.top_verified !== true && business.paystackSubscriptionStatus !== "active") {
     return false;
   }
+  return String(business.whatsapp || business.phone || "").replace(/\D/g, "").length >= 10;
+}
+
+function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit: maxVendors = BUYER_REQUEST_MAX_VENDORS } = {}, now = Date.now()) {
+  const cityKey = normalizeLeadKey(city);
+  const categoryKey = normalizeLeadKey(category);
+  if (!cityKey) return [];
+  const max = Math.max(0, Math.min(BUYER_REQUEST_MAX_VENDORS, Number(maxVendors) || BUYER_REQUEST_MAX_VENDORS));
+  return (Array.isArray(businesses) ? businesses : [])
+    .filter(business => isLeadEligibleVendor(business, now))
+    .filter(business => normalizeLeadKey(business.hub || business.city) === cityKey)
+    .filter(business => !categoryKey || normalizeLeadKey(business.category) === categoryKey)
+    .map(business => ({
+      business,
+      score: Number(business.ratingAverage ?? business.rating ?? 0) * 100 +
+        Number(business.reviewCount ?? business.reviews ?? 0) +
+        Math.min(100, Number(business.buyer_inquiries ?? business.buyerInquiries ?? 0) || 0)
+    }))
+    .sort((a, b) => b.score - a.score || String(a.business.name || "").localeCompare(String(b.business.name || "")))
+    .slice(0, max)
+    .map(entry => entry.business);
+}
+
+function buildBuyerLeadMessage({ city, requestDetails, buyerPhone }) {
+  const cleanCity = String(city || "").trim();
+  const details = String(requestDetails || "").trim();
+  const phone = String(buyerPhone || "").replace(/\D/g, "");
+  return `New Verified Buyer Lead in ${cleanCity}: '${details}' — Message buyer directly on WhatsApp: https://wa.me/${phone}`;
+}
+
+function recordEngagementEvent(businessId, type, sessionKey) {
+  if (!businessId || !ENGAGEMENT_TYPES.includes(type) || !sessionKey) return Promise.resolve(false);
+  const eventId = safeRecordId(`engagement_${businessId}_${type}_${sessionKey}`);
+  return setDoc(doc(db, "business_engagement_events", eventId), {
+    businessId,
+    type,
+    createdAt: serverTimestamp()
+  }).then(() => true).catch(error => {
+    console.warn("Could not record business engagement:", error.message);
+    return false;
+  });
+}
+
+function recordInquiryEvent(businessId, sessionKey) {
+  if (!businessId || !sessionKey) return Promise.resolve(false);
+  const eventId = safeRecordId(`inquiry_${businessId}_${sessionKey}`);
+  return setDoc(doc(db, "buyer_inquiry_events", eventId), {
+    businessId,
+    type: "contact",
+    createdAt: serverTimestamp()
+  }).then(() => true).catch(error => {
+    console.warn("Could not record buyer inquiry:", error.message);
+    return false;
+  });
+}
+
+function postEngagement(businessId, type, sessionKey) {
+  if (!ENGAGEMENT_TYPES.includes(type)) return false;
+  recordEngagementEvent(businessId, type, sessionKey);
+  if (type !== "profile_view") recordInquiryEvent(businessId, sessionKey);
+  return true;
 }
 
 function trackProfileView(businessId) {
@@ -546,30 +643,120 @@ window.submitBuyerRequest = async (event) => {
     return;
   }
   if (button) button.disabled = true;
+  const normalizedPhone = normalizeBuyerPhone(buyerPhone);
+  if (!/^\d{10,15}$/.test(normalizedPhone)) {
+    setFeedback("Enter a valid WhatsApp number with your country code.", "error");
+    phoneInput?.focus();
+    if (button) button.disabled = false;
+    return;
+  }
+  const bucket = Math.floor(Date.now() / BUYER_REQUEST_DEDUPE_WINDOW_MS);
+  const fingerprintKey = `${BUYER_REQUEST_THROTTLE_KEY}_${bucket}_${normalizedPhone}`;
+  let throttled = false;
+  let duplicate = false;
+  try {
+    const lastRequestAt = Number(localStorage.getItem(BUYER_REQUEST_THROTTLE_KEY) || 0);
+    throttled = Boolean(lastRequestAt) && Date.now() - lastRequestAt < BUYER_REQUEST_DEDUPE_WINDOW_MS;
+    duplicate = Boolean(localStorage.getItem(fingerprintKey));
+  } catch (err) {
+    console.warn("Could not read the buyer request throttle:", err);
+  }
+  if (throttled) {
+    setFeedback("Please wait a few minutes before broadcasting another request.", "warning");
+    if (button) button.disabled = false;
+    return;
+  }
+  if (duplicate) {
+    setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
+    if (button) button.disabled = false;
+    return;
+  }
   setFeedback("Routing your request to verified shops...", "warning");
   try {
-    const submit = httpsCallable(functions, "submitBuyerRequest");
-    const result = await submit({
+    const category = buyerRequestCategory || "";
+    const requestId = await hashedRecordId([
+      "buyer_request",
+      normalizedPhone,
+      city.toLowerCase(),
+      category.toLowerCase(),
+      requestDetails.toLowerCase(),
+      bucket
+    ].join(":"));
+    const vendorDocs = await Promise.all(["hub", "city"].map(field => getDocs(query(
+      collection(db, "businesses"),
+      where(field, "==", city),
+      limit(300)
+    )).catch(() => null)).concat(["top_verified", "isTopVerified"].map(field => getDocs(query(
+      collection(db, "businesses"),
+      where(field, "==", true),
+      limit(300)
+    )).catch(() => null))));
+    const businessMap = new Map();
+    vendorDocs.filter(Boolean).forEach(snapshot => {
+      snapshot.docs.forEach(item => businessMap.set(item.id, { id: item.id, ...item.data() }));
+    });
+    const vendors = selectTopVerifiedLeadVendors(Array.from(businessMap.values()), {
+      city,
+      category,
+      limit: BUYER_REQUEST_MAX_VENDORS
+    });
+    const message = buildBuyerLeadMessage({ city, requestDetails, buyerPhone: normalizedPhone });
+    const requestPayload = {
       requestDetails,
       city,
-      buyerPhone,
-      category: buyerRequestCategory || "",
-      sourcePath: window.location.pathname
+      category,
+      buyerWhatsapp: normalizedPhone,
+      sourcePath: window.location.pathname.slice(0, 200),
+      status: vendors.length ? "routed" : "awaiting_vendors",
+      matchedVendors: vendors.length,
+      vendorIds: vendors.map(vendor => vendor.id),
+      alertsSent: 0,
+      alertsQueued: vendors.length,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    };
+    const batch = writeBatch(db);
+    batch.set(doc(db, "buyer_requests", requestId), requestPayload);
+    vendors.forEach(vendor => {
+      const notificationId = safeRecordId(`buyer_lead_${requestId}_${vendor.id}`);
+      batch.set(doc(db, "vendor_notifications", notificationId), {
+        businessId: vendor.id,
+        businessName: vendor.name || "",
+        phone: normalizeBuyerPhone(String(vendor.whatsapp || vendor.phone || "")),
+        type: "buyer_lead",
+        channel: "whatsapp",
+        status: "queued",
+        message,
+        requestId,
+        buyerCity: city,
+        buyerCategory: category,
+        buyerWhatsapp: normalizedPhone,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp()
+      });
     });
-    const data = result.data || {};
-    const matched = Number(data.matchedVendors || 0);
-    localStorage.setItem("swiftfind_buyer_phone", buyerPhone);
-    if (data.duplicate) {
-      setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
-    } else if (matched > 0) {
+    await batch.commit();
+    try {
+      localStorage.setItem("swiftfind_buyer_phone", buyerPhone);
+      localStorage.setItem(BUYER_REQUEST_THROTTLE_KEY, String(Date.now()));
+      localStorage.setItem(fingerprintKey, String(Date.now()));
+    } catch (err) {
+      console.warn("Could not save the buyer request throttle:", err);
+    }
+    const matched = vendors.length;
+    if (matched > 0) {
       setFeedback(`Request sent to ${matched} active ★ Top Verified shop${matched === 1 ? "" : "s"} in ${city}. They will message you directly on WhatsApp.`, "success");
       if (need) need.value = "";
     } else {
-      setFeedback(`Request saved. No active ★ Top Verified shop matched ${city}${buyerRequestCategory ? ` · ${buyerRequestCategory}` : ""} yet. Our team will follow up.`, "warning");
+      setFeedback(`Request saved. No active ★ Top Verified shop matched ${city}${category ? ` · ${category}` : ""} yet. Our team will follow up.`, "warning");
     }
     window.setTimeout(window.closeBuyerRequestModal, 4200);
   } catch (error) {
-    setFeedback(error.message || "Could not send your request. Please try again.", "error");
+    if (error?.code === "permission-denied") {
+      setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
+    } else {
+      setFeedback(error.message || "Could not send your request. Please try again.", "error");
+    }
   } finally {
     if (button) button.disabled = false;
   }
@@ -985,7 +1172,7 @@ function initializeFirebaseAuth() {
       }
       currentUser = user;
       if (user) {
-        httpsCallable(functions, "expireMyTopVerifiedBadge")()
+        expireOwnTopVerifiedBadge()
           .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
         window.handleDashboardDeepLink?.();
       } else if (window.location.pathname === "/dashboard" || window.location.pathname === "/admin") {
@@ -1479,23 +1666,13 @@ window.incrementBusinessInquiry = async (businessId) => {
     sessionKey ||= crypto.randomUUID();
   }
   inquirySessionKeys.set(businessId, sessionKey);
+  countedInquiryBusinesses.add(businessId);
   try {
-    const recordInquiry = httpsCallable(functions, "recordBuyerInquiry");
-    const result = await recordInquiry({ businessId, sessionKey });
-    countedInquiryBusinesses.add(businessId);
-    try {
-      sessionStorage.setItem(`${storageKey}_counted`, "counted");
-    } catch (err) {
-      console.warn("Could not save the inquiry session marker:", err);
-    }
-    const cachedBusiness = firebaseBusinesses.find(b => b.id === businessId);
-    if (result.data?.counted && cachedBusiness) {
-      cachedBusiness.buyerInquiries = Number(cachedBusiness.buyerInquiries ?? cachedBusiness.inquiriesCount ?? 0) + 1;
-      window.saveSwiftFindCache(firebaseBusinesses);
-    }
+    sessionStorage.setItem(`${storageKey}_counted`, "counted");
   } catch (err) {
-    console.warn("Could not record listing inquiry:", err);
+    console.warn("Could not save the inquiry session marker:", err);
   }
+  await recordInquiryEvent(businessId, sessionKey);
 };
 
 window.handlePhotoUpload = (e) => {
@@ -1522,6 +1699,98 @@ window.handlePhotoUpload = (e) => {
   reader.readAsDataURL(file);
 };
 
+function businessContactVariants(value) {
+  const digits = String(value || "").replace(/\D/g, "");
+  if (digits.length < 10) return [];
+  const local = digits.startsWith("234") ? `0${digits.slice(3)}` : digits;
+  return [...new Set([digits, local, local.startsWith("0") ? `234${local.slice(1)}` : local])]
+    .filter(variant => variant.length >= 10);
+}
+
+async function findDuplicateBusinessContact(businessId, contacts) {
+  const variants = [...new Set(contacts.flatMap(businessContactVariants))];
+  if (!variants.length) return "";
+  const checks = variants.flatMap(variant => ["whatsapp", "phone"].map(field =>
+    getDocs(query(collection(db, "businesses"), where(field, "==", variant), limit(5))).catch(() => null)
+  ));
+  const snapshots = await Promise.all(checks);
+  for (const snapshot of snapshots.filter(Boolean)) {
+    for (const item of snapshot.docs) {
+      if (item.id === businessId) continue;
+      const data = item.data();
+      const otherVariants = [data.whatsapp, data.phone].flatMap(businessContactVariants);
+      if (otherVariants.some(contact => variants.includes(contact))) return item.id;
+    }
+  }
+  return "";
+}
+
+async function claimBusinessContacts(businessId, contacts) {
+  const claimIds = [...new Set(contacts.map(normalizeBuyerPhone).filter(contact => /^\d{10,15}$/.test(contact)))];
+  await Promise.all(claimIds.map(claimId => setDoc(doc(db, "business_contact_claims", claimId), {
+    businessId,
+    ownerUid: businessId,
+    updatedAt: serverTimestamp()
+  }, { merge: true }).catch(error => {
+    console.warn("Could not reserve the business contact:", claimId, error.message);
+  })));
+}
+
+async function releaseBusinessContacts(businessId, business) {
+  const claimIds = [...new Set([business?.whatsapp, business?.phone]
+    .map(normalizeBuyerPhone)
+    .filter(contact => /^\d{10,15}$/.test(contact)))];
+  await Promise.all(claimIds.map(claimId => deleteDoc(doc(db, "business_contact_claims", claimId)).catch(() => {})));
+}
+
+async function creditReferral(businessId, referrerCode, referrerSeenAt) {
+  if (!referrerCode || !/^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) || referrerCode === businessId) return false;
+  if (!Number.isFinite(referrerSeenAt)) return false;
+  const accountCreatedAt = currentUser?.metadata?.creationTime ? new Date(currentUser.metadata.creationTime).getTime() : NaN;
+  if (!Number.isFinite(accountCreatedAt)) return false;
+  if (accountCreatedAt < referrerSeenAt - 5 * 60 * 1000 || accountCreatedAt - referrerSeenAt > 30 * 24 * 60 * 60 * 1000) return false;
+  const businessRef = doc(db, "businesses", businessId);
+  const referrerRef = doc(db, "businesses", referrerCode);
+  return runTransaction(db, async (transaction) => {
+    const [ownSnap, referrerSnap] = await Promise.all([transaction.get(businessRef), transaction.get(referrerRef)]);
+    if (!ownSnap.exists() || !referrerSnap.exists()) return false;
+    if (ownSnap.data().ownerUid !== businessId || ownSnap.data().referralCreditGiven === true) return false;
+    if (referrerSnap.data().ownerUid !== referrerCode) return false;
+    const referrals = Number(referrerSnap.data().verifiedReferrals ?? referrerSnap.data().referralCount ?? 0);
+    const claimable = Number(referrerSnap.data().claimableReferrals ??
+      Math.max(0, referrals - Number(referrerSnap.data().referralRewardsClaimed || 0) * REFERRALS_PER_REWARD));
+    transaction.update(referrerRef, {
+      referralCount: referrals + 1,
+      verifiedReferrals: referrals + 1,
+      claimableReferrals: claimable + 1
+    });
+    transaction.update(businessRef, {
+      referredBy: referrerCode,
+      referralCreditGiven: true,
+      referralCreditedAt: serverTimestamp()
+    });
+    return true;
+  });
+}
+
+async function releaseReferralCredit(business) {
+  if (business?.referralCreditGiven !== true || typeof business.referredBy !== "string") return;
+  const referrerRef = doc(db, "businesses", business.referredBy);
+  await runTransaction(db, async (transaction) => {
+    const referrerSnap = await transaction.get(referrerRef);
+    if (!referrerSnap.exists()) return;
+    const referrals = Number(referrerSnap.data().verifiedReferrals ?? referrerSnap.data().referralCount ?? 0);
+    const claimable = Number(referrerSnap.data().claimableReferrals ??
+      Math.max(0, referrals - Number(referrerSnap.data().referralRewardsClaimed || 0) * REFERRALS_PER_REWARD));
+    if (referrals < 1 || claimable < 1) return;
+    transaction.update(referrerRef, {
+      referralCount: referrals - 1,
+      verifiedReferrals: referrals - 1,
+      claimableReferrals: claimable - 1
+    });
+  }).catch(error => console.warn("Could not release the referral credit:", error.message));
+}
+
 window.saveAndPublishBusiness = async (e) => {
   e.preventDefault();
   if (!currentUser) return;
@@ -1547,6 +1816,14 @@ window.saveAndPublishBusiness = async (e) => {
     const docRef = currentUser.email === "swiftfindhq@gmail.com" ? doc(collection(db, "businesses")) : doc(db, "businesses", currentUser.uid);
     const existingSnap = await getDoc(docRef);
     const existingData = existingSnap.exists() ? existingSnap.data() : {};
+    const whatsappValue = document.getElementById("biz-whatsapp").value.replace(/\D/g, "");
+    const phoneValue = document.getElementById("biz-phone").value.trim();
+    if (docRef.id === currentUser.uid) {
+      const duplicateId = await findDuplicateBusinessContact(docRef.id, [whatsappValue, phoneValue]);
+      if (duplicateId) {
+        throw new Error("These contact details are already used by another published business.");
+      }
+    }
 
     await setDoc(docRef, {
       ownerUid: currentUser.uid,
@@ -1554,8 +1831,8 @@ window.saveAndPublishBusiness = async (e) => {
       category: document.getElementById("biz-category").value,
       hub: document.getElementById("biz-hub").value,
       address: document.getElementById("biz-address").value.trim(),
-      whatsapp: document.getElementById("biz-whatsapp").value.replace(/\D/g, ""),
-      phone: document.getElementById("biz-phone").value.trim(),
+      whatsapp: whatsappValue,
+      phone: phoneValue,
       hours: document.getElementById("biz-hours").value.trim(),
       description: document.getElementById("biz-desc").value.trim(),
       cac,
@@ -1570,22 +1847,21 @@ window.saveAndPublishBusiness = async (e) => {
     const referrerSeenAt = Number(localStorage.getItem("swiftfind_referrer_at"));
     if (docRef.id === currentUser.uid) {
       try {
-        const publishProfile = httpsCallable(functions, "publishBusinessProfile");
-        const result = await publishProfile({
-          referrerCode: referrerCode && /^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) ? referrerCode : "",
+        await claimBusinessContacts(docRef.id, [whatsappValue, phoneValue]);
+        const credited = await creditReferral(
+          docRef.id,
+          referrerCode && /^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) ? referrerCode : "",
           referrerSeenAt
-        });
-        if (result.data?.credited) {
-          localStorage.removeItem("swiftfind_referrer");
-          localStorage.removeItem("swiftfind_referrer_at");
-        } else if (referrerCode) {
-          localStorage.removeItem("swiftfind_referrer");
-          localStorage.removeItem("swiftfind_referrer_at");
-        }
+        );
+        if (credited) console.info("Referral credited for this business.");
       } catch (err) {
         profileIssue = err.message || "Your business was published, but the contact check is pending.";
         console.warn("Could not verify published business contacts or credit referral:", err);
       }
+    }
+    if (referrerCode) {
+      localStorage.removeItem("swiftfind_referrer");
+      localStorage.removeItem("swiftfind_referrer_at");
     }
     localStorage.removeItem("swiftfind_dir_cache_v1");
     localStorage.removeItem("swiftfind_claim_request");
@@ -1621,8 +1897,16 @@ window.deleteMyBusiness = async () => {
   if (!confirmed) return;
 
   try {
-    const deleteProfile = httpsCallable(functions, "deleteBusinessProfile");
-    await deleteProfile();
+    const businessRef = doc(db, "businesses", currentUser.uid);
+    const snapshot = await getDoc(businessRef);
+    if (!snapshot.exists()) throw new Error("This business listing is no longer available.");
+    const business = snapshot.data();
+    if (business.ownerUid !== currentUser.uid) {
+      throw new Error("You can only delete your own business profile.");
+    }
+    await releaseReferralCredit(business);
+    await releaseBusinessContacts(currentUser.uid, business);
+    await deleteDoc(businessRef);
     localStorage.removeItem("swiftfind_dir_cache_v1");
     alert("Your business listing has been deleted.");
     window.location.reload();
@@ -1668,6 +1952,32 @@ function ownerBadgeStatusLabel(business) {
   if (isTopVerifiedActive(business)) return "Active ★ Top Verified";
   if (business?.topVerifiedPaymentStatus === "paid_pending_review") return "Payment received · badge activation pending";
   return "Standard Free Listing";
+}
+
+function downgradedBadgeFields(business, expiryMillis) {
+  const verificationLevel = business?.tier2Verified === true || business?.physicalVerified === true ? "tier_2" : "standard";
+  return {
+    isTopVerified: false,
+    verified: false,
+    verifiedBadge: false,
+    tier1Verified: false,
+    verification_level: verificationLevel,
+    verificationLevel,
+    badge_expires_at: Number.isFinite(expiryMillis) ? Timestamp.fromMillis(expiryMillis) : null,
+    topVerifiedExpiredAt: serverTimestamp()
+  };
+}
+
+async function expireOwnTopVerifiedBadge() {
+  if (!currentUser) return;
+  const businessRef = doc(db, "businesses", currentUser.uid);
+  const snapshot = await getDoc(businessRef);
+  if (!snapshot.exists()) return;
+  const business = snapshot.data();
+  const expiry = leadExpiryMillis(business);
+  if (business.isTopVerified !== true || !Number.isFinite(expiry) || expiry > Date.now()) return;
+  if (business.paystackSubscriptionStatus === "active") return;
+  await updateDoc(businessRef, downgradedBadgeFields(business, expiry));
 }
 
 function scheduleTopVerifiedExpiryRefresh(businesses) {
@@ -1802,8 +2112,14 @@ function renderAdminRevenueOverview() {
   )).length;
   const activeTopVerified = adminBusinesses.filter(business => isTopVerifiedActive(business)).length;
   const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
-  const buyerRequests = Number(adminPlatformOverview.total_buyer_requests || 0);
-  const buyerLeads = Number(adminPlatformOverview.total_buyer_leads_routed || 0);
+  const buyerRequests = Math.max(
+    Number(adminPlatformOverview.total_buyer_requests || 0),
+    adminBuyerRequestStats.total
+  );
+  const buyerLeads = Math.max(
+    Number(adminPlatformOverview.total_buyer_leads_routed || 0),
+    adminBuyerRequestStats.leads
+  );
   setText("admin-stat-total-listings", totalListings.toLocaleString("en-NG"));
   setText("admin-stat-claimed-shops", claimedShops.toLocaleString("en-NG"));
   setText("admin-stat-active-verified", activeTopVerified.toLocaleString("en-NG"));
@@ -2066,6 +2382,19 @@ function startAdminControlCenter() {
       err => showAdminListenerError("Could Not Load Vendor Reminders", err)
     );
   }
+  if (!adminBuyerRequestsUnsubscribe) {
+    adminBuyerRequestsUnsubscribe = onSnapshot(
+      query(collection(db, "buyer_requests"), orderBy("createdAt", "desc"), limit(500)),
+      snapshot => {
+        adminBuyerRequestStats = {
+          total: snapshot.size,
+          leads: snapshot.docs.reduce((sum, item) => sum + Number(item.data().matchedVendors || 0), 0)
+        };
+        renderAdminRevenueOverview();
+      },
+      err => showAdminListenerError("Could Not Load Buyer Requests", err)
+    );
+  }
   if (!adminPlatformOverviewUnsubscribe) {
     adminPlatformOverviewUnsubscribe = onSnapshot(
       doc(db, "platform_metrics", "overview"),
@@ -2087,11 +2416,14 @@ function stopAdminControlCenter() {
   adminListingReportsUnsubscribe?.();
   adminVendorNotificationsUnsubscribe?.();
   adminPlatformOverviewUnsubscribe?.();
+  adminBuyerRequestsUnsubscribe?.();
   adminServiceRequestsUnsubscribe = null;
   adminBusinessesUnsubscribe = null;
   adminListingReportsUnsubscribe = null;
   adminVendorNotificationsUnsubscribe = null;
   adminPlatformOverviewUnsubscribe = null;
+  adminBuyerRequestsUnsubscribe = null;
+  adminBuyerRequestStats = { total: 0, leads: 0 };
   adminServiceRequests = [];
   adminBusinesses = [];
   adminListingReports = [];
@@ -2366,19 +2698,46 @@ window.submitBusinessReview = async (event) => {
     button.textContent = "Submitting…";
   }
   try {
-    const submitReview = httpsCallable(functions, "submitBusinessReview");
-    const result = await submitReview({ businessId: reviewBusinessId, reviewerKey, inquirySessionKey, rating, comment });
+    const inquiryEventId = safeRecordId(`inquiry_${reviewBusinessId}_${inquirySessionKey}`);
+    const reviewId = await hashedRecordId(`${reviewBusinessId}:${reviewerKey}`);
+    const reviewRef = doc(db, "business_reviews", reviewId);
+    const businessRef = doc(db, "businesses", reviewBusinessId);
+    const result = await runTransaction(db, async (transaction) => {
+      const [businessSnap, reviewSnap] = await Promise.all([
+        transaction.get(businessRef),
+        transaction.get(reviewRef)
+      ]);
+      if (!businessSnap.exists()) throw new Error("This business listing is no longer available.");
+      if (reviewSnap.exists()) return { submitted: false, alreadySubmitted: true };
+      const business = businessSnap.data();
+      const reviewCount = Number(business.reviewCount || 0);
+      const ratingAverage = Number(business.ratingAverage || 0);
+      const nextReviewCount = reviewCount + 1;
+      const nextRatingAverage = Math.round(((ratingAverage * reviewCount + rating) / nextReviewCount) * 100) / 100;
+      transaction.set(reviewRef, {
+        businessId: reviewBusinessId,
+        rating,
+        comment,
+        inquiryEventId,
+        createdAt: serverTimestamp()
+      });
+      transaction.update(businessRef, {
+        ratingAverage: nextRatingAverage,
+        reviewCount: nextReviewCount
+      });
+      return { submitted: true, ratingAverage: nextRatingAverage, reviewCount: nextReviewCount };
+    });
     if (feedback) {
-      feedback.textContent = result.data?.alreadySubmitted
+      feedback.textContent = result.alreadySubmitted
         ? "A review has already been submitted from this browser session."
         : "Thanks! Your review has been added.";
       feedback.className = "mt-3 text-xs font-semibold text-emerald-700";
       feedback.classList.remove("hidden");
     }
     const cachedBusiness = firebaseBusinesses.find(item => item.id === reviewBusinessId);
-    if (cachedBusiness && result.data?.submitted) {
-      cachedBusiness.ratingAverage = result.data.ratingAverage;
-      cachedBusiness.reviewCount = result.data.reviewCount;
+    if (cachedBusiness && result.submitted) {
+      cachedBusiness.ratingAverage = result.ratingAverage;
+      cachedBusiness.reviewCount = result.reviewCount;
       window.saveSwiftFindCache(firebaseBusinesses);
       renderReviewRoute(cachedBusiness);
     }
@@ -2411,20 +2770,37 @@ window.reportBusinessListing = async (businessId, defaultReason = "") => {
   const note = prompt("Optional details (up to 500 characters):") || "";
   const storageKey = `swiftfind_report_${businessId}`;
   let reportKey;
+  let alreadySubmitted = false;
   try {
     reportKey = sessionStorage.getItem(storageKey);
     if (!reportKey) {
       reportKey = crypto.randomUUID();
       sessionStorage.setItem(storageKey, reportKey);
+    } else {
+      alreadySubmitted = Boolean(sessionStorage.getItem(`${storageKey}_sent`));
     }
   } catch {
     reportKey = crypto.randomUUID();
   }
+  if (alreadySubmitted) {
+    showToast("Already Reported", "This listing was already reported from this browser session.");
+    return;
+  }
   try {
-    const report = httpsCallable(functions, "reportBusinessListing");
-    const result = await report({ businessId, reportKey, reason, note });
-    showToast(result.data?.alreadySubmitted ? "Already Reported" : "Report Received",
-      result.data?.alreadySubmitted ? "This listing was already reported from this browser session." : "Thank you for helping us keep the directory accurate.");
+    const reportId = await hashedRecordId(`${businessId}:${reportKey}`);
+    await setDoc(doc(db, "listing_reports", reportId), {
+      businessId,
+      reason,
+      note: note.slice(0, 500),
+      status: "new",
+      createdAt: serverTimestamp()
+    });
+    try {
+      sessionStorage.setItem(`${storageKey}_sent`, "1");
+    } catch (err) {
+      console.warn("Could not save the report session marker:", err);
+    }
+    showToast("Report Received", "Thank you for helping us keep the directory accurate.");
   } catch (error) {
     showToast("Could Not Report Listing", error.message, "error");
   }
@@ -3073,8 +3449,41 @@ window.claimReferralReward = async () => {
     button.textContent = "Activating reward...";
   }
   try {
-    const claimReward = httpsCallable(functions, "claimReferralReward");
-    await claimReward();
+    const businessRef = doc(db, "businesses", currentUser.uid);
+    const snapshot = await getDoc(businessRef);
+    if (!snapshot.exists()) throw new Error("Publish your business profile before claiming a referral reward.");
+    const business = snapshot.data();
+    const referrals = Number(business.verifiedReferrals ?? business.referralCount ?? 0);
+    const rewardsClaimed = Number(business.referralRewardsClaimed || 0);
+    const claimableReferrals = Number(business.claimableReferrals ??
+      Math.max(0, referrals - rewardsClaimed * REFERRALS_PER_REWARD));
+    if (claimableReferrals < REFERRALS_PER_REWARD) {
+      throw new Error(`You need ${REFERRALS_PER_REWARD} verified referrals to claim this badge.`);
+    }
+    if (!isValidCacNumber(business.cac) || !hasLiveShopProof(business)) {
+      throw new Error("Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
+    }
+    const verifiedAt = Timestamp.now();
+    const verifiedUntil = Timestamp.fromMillis(verifiedAt.toMillis() + TOP_VERIFIED_DAYS_MS);
+    const verificationLevel = business.tier2Verified === true || business.physicalVerified === true ? "tier_2" : "tier_1";
+    await updateDoc(businessRef, {
+      referralRewardsClaimed: rewardsClaimed + 1,
+      claimableReferrals: claimableReferrals - REFERRALS_PER_REWARD,
+      isTopVerified: true,
+      verified: true,
+      verifiedBadge: true,
+      verifiedAt,
+      verifiedUntil,
+      verifiedExpiresAt: verifiedUntil,
+      badgeExpiresAt: verifiedUntil,
+      badge_expires_at: verifiedUntil,
+      tier1Verified: true,
+      tier1VerificationEligible: true,
+      tier1VerifiedAt: verifiedAt,
+      tier1VerificationPending: false,
+      verification_level: verificationLevel,
+      verificationLevel
+    });
     showToast("Free Badge Activated", "Your referral reward is active for 30 days.");
     await loadUserDashboard();
   } catch (err) {

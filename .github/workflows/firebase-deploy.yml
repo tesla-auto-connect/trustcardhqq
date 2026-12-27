@@ -32,25 +32,5 @@ jobs:
       - name: Test Cloud Functions domain logic
         run: npm --prefix functions test
 
-      - name: Configure Paystack checkout parameters
-        env:
-          PAYSTACK_SECRET_KEY: ${{ secrets.PAYSTACK_SECRET_KEY }}
-          PAYSTACK_PUBLIC_KEY: ${{ vars.PAYSTACK_PUBLIC_KEY }}
-          PAYSTACK_TOP_VERIFIED_PLAN_CODE: ${{ vars.PAYSTACK_TOP_VERIFIED_PLAN_CODE }}
-          PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO: ${{ vars.PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO }}
-        run: |
-          if [ -z "$PAYSTACK_SECRET_KEY" ] || [ -z "$PAYSTACK_PUBLIC_KEY" ] || [ -z "$PAYSTACK_TOP_VERIFIED_PLAN_CODE" ]; then
-            echo "Set PAYSTACK_SECRET_KEY (Actions secret) and PAYSTACK_PUBLIC_KEY plus PAYSTACK_TOP_VERIFIED_PLAN_CODE (repository variables) before deploying." >&2
-            exit 1
-          fi
-          {
-            printf 'PAYSTACK_SECRET_KEY=%s\n' "$PAYSTACK_SECRET_KEY"
-            printf 'PAYSTACK_PUBLIC_KEY=%s\n' "$PAYSTACK_PUBLIC_KEY"
-            printf 'PAYSTACK_TOP_VERIFIED_PLAN_CODE=%s\n' "$PAYSTACK_TOP_VERIFIED_PLAN_CODE"
-            if [ -n "$PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO" ]; then
-              printf 'PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO=%s\n' "$PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO"
-            fi
-          } > functions/.env.swiftfind-cacc3
-
-      - name: Deploy Cloud Functions, Hosting, and Firestore rules
-        run: firebase deploy --only functions,hosting,firestore:rules --project swiftfind-cacc3 --non-interactive
+      - name: Deploy Hosting and Firestore rules
+        run: firebase deploy --only hosting,firestore:rules --project swiftfind-cacc3 --non-interactive
