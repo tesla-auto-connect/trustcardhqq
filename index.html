@@ -462,7 +462,7 @@
         <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
       </div>
       <h3 class="text-lg font-extrabold text-slate-900 mb-2">Gold ★ Top Verified · ₦5,000/month</h3>
-      <p class="text-xs text-slate-600 mb-4">Recurring Paystack subscription; your badge activates after the charge is verified by our server.</p>
+      <p class="text-xs text-slate-600 mb-4">Recurring Paystack subscription. Your payment is recorded instantly; the Gold badge is activated after admin review.</p>
       <label for="badge-payment-type" class="mb-1 block text-xs font-semibold text-slate-700">Payment option</label>
       <select id="badge-payment-type" class="mb-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
         <option value="monthly">Monthly subscription · ₦5,000</option>
@@ -481,7 +481,7 @@
         <h2 id="service-request-title" class="text-lg font-extrabold text-slate-900">Request a Service</h2>
         <button type="button" onclick="closeServiceRequest()" aria-label="Close" class="text-slate-400">✕</button>
       </div>
-      <p id="service-request-description" class="text-xs text-slate-600 mb-4">Pay securely first, then submit the onboarding details for your Admin Service Orders Feed.</p>
+      <p id="service-request-description" class="text-xs text-slate-600 mb-4">Sign in, pay securely with Paystack, then submit the onboarding details for your Admin Service Orders Feed.</p>
       <form id="service-request-form" onsubmit="submitServiceRequest(event)" class="space-y-3">
         <input id="service-request-business" required maxlength="120" type="text" placeholder="Business Name" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
         <input id="service-request-city" required maxlength="100" type="text" placeholder="City" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
@@ -497,7 +497,7 @@
         </div>
         <p id="service-request-feedback" role="status" aria-live="polite" class="hidden text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
         <button id="service-request-pay" type="button" onclick="startServiceCheckout()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl">Pay and continue</button>
-        <button id="service-payment-retry" type="button" onclick="verifyPendingServicePayment()" class="hidden w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl">Retry payment verification</button>
+        <button id="service-payment-retry" type="button" onclick="verifyPendingServicePayment()" class="hidden w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl">Retry saving paid order</button>
         <button id="service-request-submit" type="submit" class="hidden w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 rounded-xl">Submit paid service intake</button>
       </form>
     </div>
@@ -921,7 +921,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=21"></script>
+<script type="module" src="/owner.js?v=22"></script>
   
   
 </body>

@@ -157,6 +157,10 @@ let ownerListingUnsubscribe = null;
 let adminPlatformOverviewUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
+const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
+const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
+const PAYSTACK_TOP_VERIFIED_PLAN_CODE = "PLN_29oahp08lwqfnue";
+const PENDING_SERVICE_ORDER_KEY = "swiftfind_pending_service_order";
 const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
   "Physical Shop Verification": { amountNaira: 20000 },
   "Custom .com.ng Website": { amountNaira: 35000 },
@@ -167,6 +171,7 @@ let buyerRequestCategory = "";
 let pendingServiceOrderId = "";
 let pendingServicePaymentReference = "";
 let pendingServicePaymentService = "";
+let pendingServiceOrderDraft = null;
 let reviewBusinessId = "";
 let routeBusinessLookupKey = "";
 const inquirySessionKeys = new Map();
@@ -1169,9 +1174,15 @@ async function loadUserDashboard() {
     referralPanel?.classList.remove("hidden");
     claimButton?.classList.toggle("hidden", !canClaimReward);
     const status = document.getElementById("verification-status-label");
-    if (status) status.textContent = isTopVerifiedActive(listing) ? "Active ★ Top Verified" : "Standard Free Listing";
+    if (status) status.textContent = ownerBadgeStatusLabel(listing);
     const upgradeButton = document.getElementById("upgrade-btn");
-    if (upgradeButton) upgradeButton.textContent = isTopVerifiedActive(listing) ? "Renew ★ Top Verified" : "Upgrade to ★ Top Verified";
+    if (upgradeButton) {
+      upgradeButton.textContent = isTopVerifiedActive(listing)
+        ? "Renew ★ Top Verified"
+        : listing.topVerifiedPaymentStatus === "paid_pending_review"
+          ? "Payment received · pending activation"
+          : "Upgrade to ★ Top Verified";
+    }
   }, (err) => console.warn("Could not refresh owner dashboard metrics:", err));
   const claimRequestRaw = localStorage.getItem("swiftfind_claim_request");
   let claimRequest = null;
@@ -1221,7 +1232,7 @@ async function loadUserDashboard() {
       img.src = b.photo;
       img.classList.remove("hidden");
     }
-    document.getElementById("verification-status-label").textContent = isTopVerifiedActive(b) ? "Active ★ Top Verified" : "Standard Free Listing";
+    document.getElementById("verification-status-label").textContent = ownerBadgeStatusLabel(b);
   } else if (claimRequest) {
     document.getElementById("biz-name").value = claimRequest.name || "";
     document.getElementById("biz-category").value = claimRequest.category || "";
@@ -1653,6 +1664,12 @@ function isTopVerifiedActive(business, now = Date.now()) {
   return Number.isFinite(expiryTime) && expiryTime > now;
 }
 
+function ownerBadgeStatusLabel(business) {
+  if (isTopVerifiedActive(business)) return "Active ★ Top Verified";
+  if (business?.topVerifiedPaymentStatus === "paid_pending_review") return "Payment received · badge activation pending";
+  return "Standard Free Listing";
+}
+
 function scheduleTopVerifiedExpiryRefresh(businesses) {
   if (topVerifiedExpiryTimer) clearTimeout(topVerifiedExpiryTimer);
   const now = Date.now();
@@ -1982,7 +1999,8 @@ function startAdminControlCenter() {
               tier1VerificationEligible: true,
               tier1VerificationPending: false,
               verification_level: tier2Active ? "tier_2" : "tier_1",
-              verificationLevel: tier2Active ? "tier_2" : "tier_1"
+              verificationLevel: tier2Active ? "tier_2" : "tier_1",
+              topVerifiedPaymentStatus: "active"
             }
           : {
               isTopVerified: false,
@@ -1994,7 +2012,8 @@ function startAdminControlCenter() {
               badge_expires_at: Timestamp.fromMillis(now),
               tier1Verified: false,
               verification_level: tier2Active ? "tier_2" : "standard",
-              verificationLevel: tier2Active ? "tier_2" : "standard"
+              verificationLevel: tier2Active ? "tier_2" : "standard",
+              topVerifiedPaymentStatus: "revoked"
             });
         showToast(action === "activate" ? "Badge Activated" : "Badge Revoked", action === "activate"
           ? "Top Verified is active for 30 days."
@@ -2440,6 +2459,73 @@ async function ensureTierOneEligibility() {
   return true;
 }
 
+function createPaystackReference(prefix) {
+  const randomPart = (typeof crypto !== "undefined" && crypto.randomUUID
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random()}`).replace(/[^a-zA-Z0-9]/g, "").slice(0, 24);
+  return `${prefix}-${Date.now()}-${randomPart}`.slice(0, 100);
+}
+
+function openPaystackCheckout({ email, amountKobo, reference, planCode = "", metadata = {}, onSuccess, onCancel }) {
+  if (!window.PaystackPop || typeof window.PaystackPop.setup !== "function") {
+    throw new Error("Paystack checkout could not load. Refresh and try again.");
+  }
+  const handler = window.PaystackPop.setup({
+    key: PAYSTACK_PUBLIC_KEY,
+    email,
+    amount: amountKobo,
+    currency: "NGN",
+    ref: reference,
+    ...(planCode ? { plan: planCode } : {}),
+    metadata,
+    callback: (response) => {
+      Promise.resolve(onSuccess(response)).catch((error) => {
+        console.error("[SwiftFind] Paystack callback handling failed", error);
+      });
+    },
+    onClose: () => {
+      if (typeof onCancel === "function") onCancel();
+    }
+  });
+  if (!handler || typeof handler.openIframe !== "function") {
+    throw new Error("Paystack checkout could not open. Refresh and try again.");
+  }
+  handler.openIframe();
+}
+
+function serviceAmountKobo(service) {
+  const amountNaira = Number(SERVICE_CHECKOUT_OPTIONS[service]?.amountNaira);
+  return Number.isSafeInteger(amountNaira) && amountNaira > 0 ? amountNaira * 100 : 0;
+}
+
+function readPendingServiceOrderDraft() {
+  try {
+    const raw = localStorage.getItem(PENDING_SERVICE_ORDER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    console.warn("Could not read pending service order draft:", error);
+    return null;
+  }
+}
+
+function rememberPendingServiceOrderDraft(draft) {
+  pendingServiceOrderDraft = draft;
+  try {
+    localStorage.setItem(PENDING_SERVICE_ORDER_KEY, JSON.stringify(draft));
+  } catch (error) {
+    console.warn("Could not persist pending service order draft:", error);
+  }
+}
+
+function clearPendingServiceOrderDraft() {
+  pendingServiceOrderDraft = null;
+  try {
+    localStorage.removeItem(PENDING_SERVICE_ORDER_KEY);
+  } catch (error) {
+    console.warn("Could not clear pending service order draft:", error);
+  }
+}
+
 window.handleDashboardDeepLink = () => {
   const params = new URLSearchParams(window.location.search);
   const renewalRequested = ["1", "top_verified", "top-verified"].includes(params.get("renew") || "");
@@ -2462,35 +2548,81 @@ window.handleDashboardDeepLink = () => {
 };
 
 if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
-window.openVerifyModal = () => {
+async function saveTopVerifiedSubscription(response, fallbackReference) {
+  const paidReference = String(response?.reference || response?.trxref || fallbackReference || "").trim();
+  if (!paidReference) throw new Error("Paystack did not return a payment reference.");
+  const business = await loadOwnListing();
+  const subscriptionRef = doc(db, "paystack_subscriptions", paidReference);
+  const existing = await getDoc(subscriptionRef);
+  if (existing.exists()) {
+    if (existing.data().ownerUid !== currentUser.uid) {
+      throw new Error("This Paystack reference belongs to a different account.");
+    }
+  } else {
+    await setDoc(subscriptionRef, {
+      ownerUid: currentUser.uid,
+      businessId: dashboardListingId || currentUser.uid,
+      businessName: business?.name || "",
+      email: currentUser.email || "",
+      planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE,
+      amount: TOP_VERIFIED_AMOUNT_KOBO,
+      currency: "NGN",
+      paymentReference: paidReference,
+      paymentType: "monthly",
+      status: "active",
+      verificationStatus: "paystack_inline_callback",
+      activationStatus: "pending_admin_review",
+      paymentChannel: String(response?.channel || ""),
+      createdAt: serverTimestamp(),
+      paidAt: serverTimestamp(),
+      badgeExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000)
+    });
+  }
+  try {
+    await updateDoc(doc(db, "businesses", currentUser.uid), {
+      topVerifiedPaymentReference: paidReference,
+      topVerifiedPaymentStatus: "paid_pending_review",
+      topVerifiedPaymentAt: serverTimestamp()
+    });
+  } catch (error) {
+    console.warn("Subscription saved, but the dashboard payment status could not be updated:", error);
+  }
+  return paidReference;
+}
+
+window.openVerifyModal = async () => {
   document.getElementById("verify-modal").classList.remove("hidden");
   const oneTimeOption = document.getElementById("badge-one-time-option");
   oneTimeOption?.classList.add("hidden");
+  const paymentType = document.getElementById("badge-payment-type");
+  if (paymentType) paymentType.value = "monthly";
+  const feedback = document.getElementById("payment-feedback");
   if (!currentUser) return;
-  const loadOptions = httpsCallable(functions, "beginTopVerifiedCheckout");
-  loadOptions({ optionsOnly: true }).then(({ data }) => {
-    if (oneTimeOption) {
-      oneTimeOption.hidden = !data.oneTimeAmountKobo;
-      oneTimeOption.classList.toggle("hidden", !data.oneTimeAmountKobo);
-      if (data.oneTimeAmountKobo) {
-        oneTimeOption.textContent = `One-time 30-day badge · ₦${(data.oneTimeAmountKobo / 100).toLocaleString()}`;
-      }
+  feedback?.classList.add("hidden");
+  const business = await loadOwnListing();
+  if (!business) {
+    if (feedback) {
+      feedback.textContent = "Publish your business profile before starting payment.";
+      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
+      feedback.classList.remove("hidden");
     }
-    const feedback = document.getElementById("payment-feedback");
-    if (feedback && data.tierOneEligible === false) {
+    return;
+  }
+  if (business.topVerifiedPaymentStatus === "paid_pending_review") {
+    if (feedback) {
+      feedback.textContent = "Your Top Verified payment is already recorded and awaiting admin activation. Do not pay again.";
+      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
+      feedback.classList.remove("hidden");
+    }
+    return;
+  }
+  if (!isTierOneVerificationEligible(business)) {
+    if (feedback) {
       feedback.textContent = "Tier 1 · Digital Verified needs your CAC RC/BN number and a live shop photo or shop-front video URL before checkout.";
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
       feedback.classList.remove("hidden");
     }
-  }).catch((error) => {
-    console.error("[SwiftFind] Could not load Top Verified checkout options", error);
-    const feedback = document.getElementById("payment-feedback");
-    if (feedback) {
-      feedback.textContent = error.message || "Could not load checkout options.";
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-      feedback.classList.remove("hidden");
-    }
-  });
+  }
 };
 window.closeVerifyModal = () => document.getElementById("verify-modal").classList.add("hidden");
 
@@ -2519,74 +2651,52 @@ window.startTopVerifiedCheckout = async () => {
     return;
   }
   if (!await ensureTierOneEligibility()) return;
+  const business = await loadOwnListing();
+  if (business?.topVerifiedPaymentStatus === "paid_pending_review") {
+    showToast("Payment Already Received", "Your Top Verified payment is awaiting admin activation. Do not pay again.", "warning");
+    return;
+  }
   const button = document.getElementById("paystack-checkout-btn");
   if (button) {
     button.disabled = true;
-    button.textContent = "Preparing secure checkout…";
+    button.textContent = "Opening secure checkout…";
   }
+  let paymentCompleted = false;
   try {
-    const beginCheckout = httpsCallable(functions, "beginTopVerifiedCheckout");
-    const paymentType = document.getElementById("badge-payment-type").value;
-    const { data: checkout } = await beginCheckout({ paymentType });
-    const oneTime = checkout.paymentType === "one-time";
-    if (oneTime && !checkout.oneTimeAmountKobo) {
-      throw new Error("The one-time 30-day badge option is not currently configured.");
-    }
-    const oneTimeOption = document.getElementById("badge-one-time-option");
-    if (oneTimeOption) {
-      oneTimeOption.hidden = !checkout.oneTimeAmountKobo;
-      oneTimeOption.classList.toggle("hidden", !checkout.oneTimeAmountKobo);
-      if (checkout.oneTimeAmountKobo) {
-        oneTimeOption.textContent = `One-time 30-day badge · ₦${(checkout.oneTimeAmountKobo / 100).toLocaleString()}`;
-      }
-    }
-    if (!window.PaystackPop) throw new Error("Paystack checkout could not load. Refresh and try again.");
-    const metadata = {
-      ownerUid: currentUser.uid,
-      businessId: currentUser.uid,
-      purpose: oneTime ? "top_verified_30_day" : "top_verified_monthly",
-      planCode: oneTime ? "" : checkout.planCode
-    };
-    const paystack = new window.PaystackPop();
-    paystack.newTransaction({
-      key: checkout.publicKey,
+    const reference = createPaystackReference("SF-TV");
+    openPaystackCheckout({
       email,
-      amount: oneTime ? checkout.oneTimeAmountKobo : checkout.amount,
-      currency: checkout.currency || "NGN",
-      ref: checkout.reference,
-      ...(oneTime ? {} : { plan: checkout.planCode }),
-      metadata,
-      onSuccess: async (transaction) => {
+      amountKobo: TOP_VERIFIED_AMOUNT_KOBO,
+      reference,
+      planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE,
+      metadata: {
+        ownerUid: currentUser.uid,
+        businessId: dashboardListingId || currentUser.uid,
+        purpose: "top_verified_monthly",
+        planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE
+      },
+      onSuccess: async (response) => {
+        paymentCompleted = true;
         try {
-          const verifyPayment = httpsCallable(functions, "verifyTopVerifiedPayment");
-          const verified = await verifyPayment({ reference: transaction.reference });
-          if (feedback) {
-            const pendingProof = verified.data?.activated === false;
-            feedback.textContent = pendingProof
-              ? "Payment received. Add your CAC RC/BN number and live shop photo or video so we can activate Tier 1 · Digital Verified."
-              : "Payment verified. Your Gold ★ Top Verified badge is active.";
-            feedback.className = pendingProof
-              ? "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800"
-              : "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
-            feedback.classList.remove("hidden");
-          }
+          const paidReference = await saveTopVerifiedSubscription(response, reference);
+          showToast("Payment Received", `Subscription ${paidReference} is saved. Your Gold ★ Top Verified badge is pending admin activation.`, "success");
           window.closeVerifyModal();
           await loadUserDashboard();
           window.renderLiveDirectory();
         } catch (error) {
+          console.error("[SwiftFind] Could not save Top Verified subscription", error);
           if (feedback) {
-            feedback.textContent = error.message || "Payment completed but could not yet be verified. Please retry shortly.";
+            feedback.textContent = error.message || "Payment completed, but the subscription could not be saved. Contact support with your Paystack reference.";
             feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
             feedback.classList.remove("hidden");
           }
         }
       },
       onCancel: () => {
-        if (feedback) {
-          feedback.textContent = "Checkout cancelled. No payment was taken.";
-          feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-          feedback.classList.remove("hidden");
-        }
+        if (paymentCompleted || !feedback) return;
+        feedback.textContent = "Checkout cancelled. No payment was taken.";
+        feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
+        feedback.classList.remove("hidden");
       }
     });
   } catch (error) {
@@ -2645,8 +2755,16 @@ window.openServiceRequest = async (service) => {
   const selected = document.getElementById("service-request-selected");
   const feedback = document.getElementById("service-request-feedback");
   if (!modal || !selected) return;
+  if (!pendingServicePaymentReference) {
+    const draft = readPendingServiceOrderDraft();
+    if (draft?.reference) {
+      pendingServiceOrderDraft = draft;
+      pendingServicePaymentReference = draft.reference;
+      pendingServicePaymentService = draft.service || "";
+    }
+  }
   if (pendingServicePaymentReference && pendingServicePaymentService !== service) {
-    showToast("Finish Payment Verification", "Retry verification for your completed payment before starting another service order.", "error");
+    showToast("Finish Saving Your Paid Order", "Retry saving your completed payment before starting another service order.", "error");
     return;
   }
   selected.value = service;
@@ -2660,7 +2778,7 @@ window.openServiceRequest = async (service) => {
   document.getElementById("service-payment-retry")?.classList.toggle("hidden", !pendingServicePaymentReference);
   document.getElementById("service-request-pay")?.classList.toggle("hidden", Boolean(pendingServicePaymentReference));
   if (pendingServicePaymentReference && feedback) {
-    setServiceFeedback(feedback, "A payment was completed, but verification is pending. Retry verification; do not pay again.", "warning");
+    setServiceFeedback(feedback, "A payment was completed, but the paid order is not saved yet. Retry saving; do not pay again.", "warning");
   }
   const inspection = service === "Physical Shop Verification";
   const addressInput = document.getElementById("service-request-address");
@@ -2698,42 +2816,89 @@ window.closeServiceRequest = () => document.getElementById("service-request-moda
 window.verifyPendingServicePayment = async (reference = pendingServicePaymentReference) => {
   const feedback = document.getElementById("service-request-feedback");
   const retryButton = document.getElementById("service-payment-retry");
-  if (!reference) return;
-  pendingServicePaymentReference = reference;
+  const draft = pendingServiceOrderDraft || readPendingServiceOrderDraft();
+  if (!draft) {
+    setServiceFeedback(feedback, "No pending paid order was found. Start a new checkout.", "warning");
+    return;
+  }
+  const paidReference = String(reference || draft.reference || "").trim();
+  if (!paidReference) return;
+  pendingServicePaymentReference = paidReference;
+  pendingServicePaymentService = draft.service;
   if (retryButton) {
     retryButton.disabled = true;
-    retryButton.textContent = "Verifying payment…";
+    retryButton.textContent = "Saving paid order…";
   }
   try {
-    const verifyPayment = httpsCallable(functions, "verifyPaidServicePayment");
-    const { data } = await verifyPayment({ reference });
-    pendingServiceOrderId = data.serviceRequestId;
-    pendingServicePaymentReference = "";
-    pendingServicePaymentService = "";
-    document.getElementById("service-request-address").required = true;
-    document.getElementById("service-request-landmark").required = true;
-    document.getElementById("service-intake-fields")?.classList.remove("hidden");
-    document.getElementById("service-request-submit")?.classList.remove("hidden");
-    document.getElementById("service-request-pay")?.classList.add("hidden");
-    retryButton?.classList.add("hidden");
-    if (feedback) {
-      setServiceFeedback(feedback, "Payment verified. Complete the intake form to send your paid order to our service team.", "success");
-    }
+    const savedReference = await savePaidServiceOrder({ ...draft, reference: paidReference });
+    showServiceIntakeStep(savedReference);
   } catch (error) {
-    logServiceError("Service payment verification failed", error);
+    logServiceError("Service order save failed", error);
     setServiceFeedback(
       feedback,
-      serviceCheckoutErrorMessage(error, "Payment was received but could not be verified yet. Retry verification; do not pay again."),
+      serviceCheckoutErrorMessage(error, "Payment was received but the order could not be saved yet. Retry saving; do not pay again."),
       "error"
     );
     retryButton?.classList.remove("hidden");
   } finally {
     if (retryButton) {
       retryButton.disabled = false;
-      retryButton.textContent = "Retry payment verification";
+      retryButton.textContent = "Retry saving paid order";
     }
   }
 };
+
+async function savePaidServiceOrder(draft, response = {}) {
+  if (!currentUser) throw new Error("Sign in to save your paid service order.");
+  const paidReference = String(response?.reference || response?.trxref || draft.reference || "").trim();
+  if (!paidReference) throw new Error("Paystack did not return a payment reference.");
+  const orderRef = doc(db, "service_requests", paidReference);
+  const existing = await getDoc(orderRef);
+  if (existing.exists()) {
+    if (existing.data().requesterUid !== currentUser.uid) {
+      throw new Error("This Paystack reference belongs to a different account.");
+    }
+    return paidReference;
+  }
+  await setDoc(orderRef, {
+    businessName: draft.fields.businessName,
+    city: draft.fields.city,
+    phone: draft.fields.phone,
+    email: draft.fields.email,
+    service: draft.fields.service,
+    amount: draft.amountKobo,
+    currency: "NGN",
+    paymentReference: paidReference,
+    paymentStatus: "paid",
+    intakeStatus: "awaiting",
+    status: "pending",
+    requesterUid: currentUser.uid,
+    verificationStatus: "paystack_inline_callback",
+    paymentChannel: String(response?.channel || ""),
+    createdAt: serverTimestamp(),
+    paidAt: serverTimestamp()
+  });
+  return paidReference;
+}
+
+function showServiceIntakeStep(reference) {
+  const feedback = document.getElementById("service-request-feedback");
+  pendingServiceOrderId = reference;
+  pendingServicePaymentReference = "";
+  pendingServicePaymentService = "";
+  clearPendingServiceOrderDraft();
+  const addressInput = document.getElementById("service-request-address");
+  const landmarkInput = document.getElementById("service-request-landmark");
+  if (addressInput) addressInput.required = true;
+  if (landmarkInput) landmarkInput.required = true;
+  document.getElementById("service-intake-fields")?.classList.remove("hidden");
+  document.getElementById("service-request-submit")?.classList.remove("hidden");
+  document.getElementById("service-request-pay")?.classList.add("hidden");
+  document.getElementById("service-payment-retry")?.classList.add("hidden");
+  if (feedback) {
+    setServiceFeedback(feedback, "Payment received. Complete the intake form to send your paid order to our service team.", "success");
+  }
+}
 
 window.startServiceCheckout = async () => {
   const button = document.getElementById("service-request-pay");
@@ -2745,41 +2910,75 @@ window.startServiceCheckout = async () => {
     email: document.getElementById("service-request-email").value.trim(),
     service: document.getElementById("service-request-selected").value
   };
+  if (!currentUser) {
+    setServiceFeedback(feedback, "Sign in before paying for a service so we can attach the order to your account.", "warning");
+    window.openAuth(false);
+    return;
+  }
   if (!fields.businessName || !fields.city || !fields.phone || !fields.email) {
     document.getElementById("service-request-form").reportValidity();
     return;
   }
-  if (!SERVICE_CHECKOUT_OPTIONS[fields.service]) {
+  const amountKobo = serviceAmountKobo(fields.service);
+  if (!amountKobo) {
     setServiceFeedback(feedback, "Please choose a valid service and try again.", "error");
     return;
   }
   if (button) {
     button.disabled = true;
-    button.textContent = "Preparing checkout…";
+    button.textContent = "Opening secure checkout…";
   }
+  const reference = createPaystackReference("SF-SVC");
+  const draft = { reference, service: fields.service, amountKobo, fields };
+  rememberPendingServiceOrderDraft(draft);
+  pendingServicePaymentService = fields.service;
+  pendingServicePaymentReference = "";
+  let paymentCompleted = false;
   try {
-    const beginCheckout = httpsCallable(functions, "beginServiceCheckout");
-    const { data: checkout } = await beginCheckout(fields);
-    pendingServicePaymentService = fields.service;
-    if (!window.PaystackPop) throw new Error("Paystack checkout could not load. Refresh and try again.");
-    const paystack = new window.PaystackPop();
-    paystack.newTransaction({
-      key: checkout.publicKey,
-      email: checkout.email,
-      amount: checkout.amount,
-      currency: checkout.currency || "NGN",
-      ref: checkout.reference,
-      metadata: checkout.metadata,
-      onSuccess: async (transaction) => {
-        await window.verifyPendingServicePayment(transaction.reference);
+    openPaystackCheckout({
+      email: fields.email,
+      amountKobo,
+      reference,
+      metadata: {
+        purpose: "paid_service",
+        service: fields.service,
+        businessName: fields.businessName,
+        city: fields.city,
+        phone: fields.phone,
+        ownerUid: currentUser.uid
+      },
+      onSuccess: async (response) => {
+        paymentCompleted = true;
+        const paidReference = String(response?.reference || response?.trxref || reference).trim();
+        const paidDraft = { ...draft, reference: paidReference };
+        rememberPendingServiceOrderDraft(paidDraft);
+        pendingServicePaymentReference = paidReference;
+        try {
+          const savedReference = await savePaidServiceOrder(paidDraft, response);
+          showServiceIntakeStep(savedReference);
+        } catch (error) {
+          logServiceError("Service order save failed after payment", error, { service: fields.service, reference: paidReference });
+          setServiceFeedback(
+            feedback,
+            serviceCheckoutErrorMessage(error, "Payment was received but the order could not be saved. Retry saving; do not pay again."),
+            "error"
+          );
+          document.getElementById("service-payment-retry")?.classList.remove("hidden");
+          document.getElementById("service-request-pay")?.classList.add("hidden");
+        }
       },
       onCancel: () => {
+        if (paymentCompleted) return;
         pendingServicePaymentService = "";
+        pendingServicePaymentReference = "";
+        clearPendingServiceOrderDraft();
         setServiceFeedback(feedback, "Checkout cancelled. No payment was taken.", "warning");
       }
     });
   } catch (error) {
     pendingServicePaymentService = "";
+    pendingServicePaymentReference = "";
+    clearPendingServiceOrderDraft();
     logServiceError("Service checkout initialization failed", error, { service: fields.service });
     setServiceFeedback(feedback, serviceCheckoutErrorMessage(error), "error");
   } finally {
@@ -2800,15 +2999,16 @@ window.submitServiceRequest = async (event) => {
     submitButton.textContent = "Submitting paid order…";
   }
   try {
-    if (!pendingServiceOrderId) throw new Error("Complete and verify Paystack payment before submitting service intake.");
-    const submitIntake = httpsCallable(functions, "submitPaidServiceIntake");
-    await submitIntake({
-      serviceRequestId: pendingServiceOrderId,
+    if (!pendingServiceOrderId) throw new Error("Complete Paystack payment before submitting service intake.");
+    await updateDoc(doc(db, "service_requests", pendingServiceOrderId), {
       streetAddress: document.getElementById("service-request-address").value.trim(),
       landmark: document.getElementById("service-request-landmark").value.trim(),
       preferredInspectionWindow: document.getElementById("service-request-window").value.trim(),
       businessAssets: document.getElementById("service-request-assets").value.trim(),
-      shopVideoUrl: document.getElementById("service-request-video").value.trim()
+      shopVideoUrl: document.getElementById("service-request-video").value.trim(),
+      intakeStatus: "submitted",
+      intakeSubmittedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
     });
     if (feedback) {
       setServiceFeedback(feedback, "Paid order received! Your complete intake is now in the Admin Service Orders Feed.", "success");
@@ -2818,6 +3018,7 @@ window.submitServiceRequest = async (event) => {
     document.getElementById("service-request-submit")?.classList.add("hidden");
     pendingServiceOrderId = "";
     pendingServicePaymentService = "";
+    clearPendingServiceOrderDraft();
   } catch (err) {
     logServiceError("Service intake submission failed", err, { service });
     setServiceFeedback(feedback, serviceCheckoutErrorMessage(err, "Could not submit your request. Please try again; your payment is safe."), "error");

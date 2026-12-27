@@ -35,6 +35,55 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly(validOwnerProfileFields());
     }
 
+    function validServiceOrderCreate(requestId) {
+      return signedIn() &&
+        requestId == request.resource.data.paymentReference &&
+        request.resource.data.requesterUid == request.auth.uid &&
+        request.resource.data.paymentStatus == "paid" &&
+        request.resource.data.intakeStatus == "awaiting" &&
+        request.resource.data.status == "pending" &&
+        request.resource.data.currency == "NGN" &&
+        request.resource.data.amount is int &&
+        ((request.resource.data['service'] == "Physical Shop Verification" && request.resource.data.amount == 2000000) ||
+         (request.resource.data['service'] == "Custom .com.ng Website" && request.resource.data.amount == 3500000) ||
+         (request.resource.data['service'] == "Google Maps & WhatsApp Catalog Setup" && request.resource.data.amount == 1500000)) &&
+        request.resource.data.paymentReference is string &&
+        request.resource.data.paymentReference.size() >= 8 &&
+        request.resource.data.paymentReference.size() <= 128 &&
+        request.resource.data.paymentReference.matches('^[A-Za-z0-9_-]+$') &&
+        request.resource.data.keys().hasOnly([
+          "businessName", "city", "phone", "email", "service", "amount",
+          "currency", "paymentReference", "paymentStatus", "intakeStatus",
+          "status", "requesterUid", "verificationStatus", "paymentChannel",
+          "createdAt", "paidAt"
+        ]);
+    }
+
+    function validTopVerifiedSubscriptionCreate(subscriptionId) {
+      return signedIn() &&
+        subscriptionId == request.resource.data.paymentReference &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.businessId == request.auth.uid &&
+        request.resource.data.planCode == "PLN_29oahp08lwqfnue" &&
+        request.resource.data.amount is int &&
+        request.resource.data.amount == 500000 &&
+        request.resource.data.currency == "NGN" &&
+        request.resource.data.paymentType == "monthly" &&
+        request.resource.data.status == "active" &&
+        request.resource.data.verificationStatus == "paystack_inline_callback" &&
+        request.resource.data.activationStatus == "pending_admin_review" &&
+        request.resource.data.paymentReference is string &&
+        request.resource.data.paymentReference.size() >= 8 &&
+        request.resource.data.paymentReference.size() <= 128 &&
+        request.resource.data.paymentReference.matches('^[A-Za-z0-9_-]+$') &&
+        request.resource.data.keys().hasOnly([
+          "ownerUid", "businessId", "businessName", "email", "planCode",
+          "amount", "currency", "paymentReference", "paymentType", "status",
+          "verificationStatus", "activationStatus", "paymentChannel",
+          "createdAt", "paidAt", "badgeExpiresAt"
+        ]);
+    }
+
     match /businesses/{businessId} {
       allow read: if true;
       allow create: if isAdmin() || validOwnerBusiness(businessId);
@@ -45,18 +94,30 @@ service cloud.firestore {
          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
            "name", "category", "hub", "address", "whatsapp", "phone",
            "hours", "description", "cac", "photo", "photoUrl",
-           "shopVideoUrl", "ownerEmail", "updatedAt", "slug"
+           "shopVideoUrl", "ownerEmail", "updatedAt", "slug",
+           "topVerifiedPaymentReference", "topVerifiedPaymentStatus", "topVerifiedPaymentAt"
          ]));
       allow delete: if isAdmin();
     }
 
     match /service_requests/{requestId} {
-      allow read: if isAdmin();
-      allow create, delete: if false;
-      allow update: if isAdmin() &&
+      allow read: if isAdmin() ||
+        (signedIn() && (resource == null || resource.data.requesterUid == request.auth.uid));
+      allow create: if validServiceOrderCreate(requestId);
+      allow update: if (isAdmin() &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]) &&
         (request.resource.data.status == "pending" ||
-         request.resource.data.status == "completed");
+         request.resource.data.status == "completed")) ||
+        (signedIn() &&
+         resource.data.requesterUid == request.auth.uid &&
+         request.resource.data.requesterUid == request.auth.uid &&
+         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+           "streetAddress", "landmark", "preferredInspectionWindow",
+           "businessAssets", "shopVideoUrl", "intakeStatus",
+           "intakeSubmittedAt", "updatedAt"
+         ]) &&
+         request.resource.data.intakeStatus == "submitted");
+      allow delete: if false;
     }
 
     match /business_reviews/{reviewId} {
@@ -90,8 +151,10 @@ service cloud.firestore {
     }
 
     match /paystack_subscriptions/{subscriptionId} {
-      allow read: if isAdmin();
-      allow create, update, delete: if false;
+      allow read: if isAdmin() ||
+        (signedIn() && (resource == null || resource.data.ownerUid == request.auth.uid));
+      allow create: if validTopVerifiedSubscriptionCreate(subscriptionId);
+      allow update, delete: if false;
     }
 
     match /paystack_webhook_events/{eventId} {
