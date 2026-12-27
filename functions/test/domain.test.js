@@ -84,6 +84,23 @@ test("paid service verification uses fixed service prices and purpose metadata",
   }), false);
 });
 
+test("paid service catalog matches the advertised NGN prices", () => {
+  assert.deepEqual({ ...SERVICE_PRICES_KOBO }, {
+    "Custom .com.ng Website": 3500000,
+    "Physical Shop Verification": 2000000,
+    "Google Maps & WhatsApp Catalog Setup": 1500000
+  });
+  for (const [service, amount] of Object.entries(SERVICE_PRICES_KOBO)) {
+    assert.equal(isSuccessfulServicePayment({
+      status: "success",
+      amount,
+      currency: "NGN",
+      reference: `ref_${service}`,
+      metadata: { purpose: "paid_service", service }
+    }), true, service);
+  }
+});
+
 test("Paystack metadata strings are parsed without throwing on malformed input", () => {
   assert.deepEqual(parseMetadata('{"ownerUid":"owner-1"}'), { ownerUid: "owner-1" });
   assert.deepEqual(parseMetadata("{bad"), {});
