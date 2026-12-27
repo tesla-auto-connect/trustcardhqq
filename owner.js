@@ -157,6 +157,11 @@ let ownerListingUnsubscribe = null;
 let adminPlatformOverviewUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
+const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
+  "Physical Shop Verification": { amountNaira: 20000 },
+  "Custom .com.ng Website": { amountNaira: 35000 },
+  "Google Maps & WhatsApp Catalog Setup": { amountNaira: 15000 }
+});
 let currentDirectoryRoute = { city: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 let buyerRequestCategory = "";
 let pendingServiceOrderId = "";
@@ -2596,6 +2601,42 @@ window.startTopVerifiedCheckout = async () => {
   }
 };
 
+function servicePayLabel(service) {
+  const amount = SERVICE_CHECKOUT_OPTIONS[service]?.amountNaira;
+  return amount ? `Pay ₦${amount.toLocaleString("en-NG")} and continue` : "Pay and continue";
+}
+
+function setServiceFeedback(feedback, message, tone = "error") {
+  if (!feedback) return;
+  const tones = {
+    success: "bg-emerald-50 border border-emerald-200 text-emerald-800",
+    warning: "bg-amber-50 border border-amber-200 text-amber-800",
+    error: "bg-red-50 border border-red-200 text-red-700"
+  };
+  feedback.textContent = message;
+  feedback.className = `text-xs font-semibold rounded-lg px-3 py-2 text-center ${tones[tone] || tones.error}`;
+  feedback.classList.remove("hidden");
+}
+
+function serviceCheckoutErrorMessage(error, fallback = "Payment checkout could not start. Please refresh and retry; if it continues, contact support.") {
+  const code = String(error?.code || "").replace(/^functions\//, "");
+  const raw = typeof error?.message === "string" ? error.message.trim() : "";
+  const generic = !raw || /^(internal|internal error|unknown|error)$/i.test(raw);
+  if (!generic && code !== "internal") return raw;
+  return {
+    "failed-precondition": "Payment is not configured correctly on our side. Please contact support so we can finish your order.",
+    "unavailable": "The payment service is temporarily unavailable. Please try again in a moment.",
+    "invalid-argument": "Please check your service details and try again.",
+    "unauthenticated": "Please sign in again, then retry the service payment.",
+    "permission-denied": "This payment does not belong to your account.",
+    "not-found": "The payment service is not available. Please refresh and try again."
+  }[code] || fallback;
+}
+
+function logServiceError(action, error, extra = {}) {
+  console.error(`[SwiftFind] ${action}`, error, extra);
+}
+
 window.openServiceRequest = async (service) => {
   const modal = document.getElementById("service-request-modal");
   const selected = document.getElementById("service-request-selected");
@@ -2616,9 +2657,7 @@ window.openServiceRequest = async (service) => {
   document.getElementById("service-payment-retry")?.classList.toggle("hidden", !pendingServicePaymentReference);
   document.getElementById("service-request-pay")?.classList.toggle("hidden", Boolean(pendingServicePaymentReference));
   if (pendingServicePaymentReference && feedback) {
-    feedback.textContent = "A payment was completed, but verification is pending. Retry verification; do not pay again.";
-    feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-    feedback.classList.remove("hidden");
+    setServiceFeedback(feedback, "A payment was completed, but verification is pending. Retry verification; do not pay again.", "warning");
   }
   const inspection = service === "Physical Shop Verification";
   const addressInput = document.getElementById("service-request-address");
@@ -2633,11 +2672,7 @@ window.openServiceRequest = async (service) => {
   assetsInput?.classList.toggle("hidden", inspection);
   if (assetsInput) assetsInput.required = !inspection;
   videoInput?.classList.toggle("hidden", inspection);
-  document.getElementById("service-request-pay").textContent = {
-    "Physical Shop Verification": "Pay ₦20,000 and continue",
-    "Custom .com.ng Website": "Pay ₦35,000 and continue",
-    "Google Maps & WhatsApp Catalog Setup": "Pay ₦15,000 and continue"
-  }[service] || "Pay and continue";
+  document.getElementById("service-request-pay").textContent = servicePayLabel(service);
   modal.classList.remove("hidden");
   if (currentUser) {
     try {
@@ -2679,16 +2714,15 @@ window.verifyPendingServicePayment = async (reference = pendingServicePaymentRef
     document.getElementById("service-request-pay")?.classList.add("hidden");
     retryButton?.classList.add("hidden");
     if (feedback) {
-      feedback.textContent = "Payment verified. Complete the intake form to send your paid order to our service team.";
-      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
-      feedback.classList.remove("hidden");
+      setServiceFeedback(feedback, "Payment verified. Complete the intake form to send your paid order to our service team.", "success");
     }
   } catch (error) {
-    if (feedback) {
-      feedback.textContent = error.message || "Payment completed but could not be verified yet. Retry verification; do not pay again.";
-      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-      feedback.classList.remove("hidden");
-    }
+    logServiceError("Service payment verification failed", error);
+    setServiceFeedback(
+      feedback,
+      serviceCheckoutErrorMessage(error, "Payment was received but could not be verified yet. Retry verification; do not pay again."),
+      "error"
+    );
     retryButton?.classList.remove("hidden");
   } finally {
     if (retryButton) {
@@ -2712,6 +2746,10 @@ window.startServiceCheckout = async () => {
     document.getElementById("service-request-form").reportValidity();
     return;
   }
+  if (!SERVICE_CHECKOUT_OPTIONS[fields.service]) {
+    setServiceFeedback(feedback, "Please choose a valid service and try again.", "error");
+    return;
+  }
   if (button) {
     button.disabled = true;
     button.textContent = "Preparing checkout…";
@@ -2733,27 +2771,17 @@ window.startServiceCheckout = async () => {
       },
       onCancel: () => {
         pendingServicePaymentService = "";
-        if (feedback) {
-          feedback.textContent = "Checkout cancelled. No payment was taken.";
-          feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-          feedback.classList.remove("hidden");
-        }
+        setServiceFeedback(feedback, "Checkout cancelled. No payment was taken.", "warning");
       }
     });
   } catch (error) {
-    if (feedback) {
-      feedback.textContent = error.message || "Could not start Paystack checkout.";
-      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-      feedback.classList.remove("hidden");
-    }
+    pendingServicePaymentService = "";
+    logServiceError("Service checkout initialization failed", error, { service: fields.service });
+    setServiceFeedback(feedback, serviceCheckoutErrorMessage(error), "error");
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = {
-        "Physical Shop Verification": "Pay ₦20,000 and continue",
-        "Custom .com.ng Website": "Pay ₦35,000 and continue",
-        "Google Maps & WhatsApp Catalog Setup": "Pay ₦15,000 and continue"
-      }[fields.service] || "Pay and continue";
+      button.textContent = servicePayLabel(fields.service);
     }
   }
 };
@@ -2779,8 +2807,7 @@ window.submitServiceRequest = async (event) => {
       shopVideoUrl: document.getElementById("service-request-video").value.trim()
     });
     if (feedback) {
-      feedback.textContent = "Paid order received! Your complete intake is now in the Admin Service Orders Feed.";
-      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
+      setServiceFeedback(feedback, "Paid order received! Your complete intake is now in the Admin Service Orders Feed.", "success");
     }
     document.getElementById("service-request-form").reset();
     document.getElementById("service-request-selected").value = service;
@@ -2788,10 +2815,8 @@ window.submitServiceRequest = async (event) => {
     pendingServiceOrderId = "";
     pendingServicePaymentService = "";
   } catch (err) {
-    if (feedback) {
-      feedback.textContent = err.message || "Could not submit your request. Please try again.";
-      feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-    }
+    logServiceError("Service intake submission failed", err, { service });
+    setServiceFeedback(feedback, serviceCheckoutErrorMessage(err, "Could not submit your request. Please try again; your payment is safe."), "error");
   } finally {
     feedback?.classList.remove("hidden");
     if (submitButton) {

@@ -61,20 +61,60 @@ function normalizePhone(value) {
 }
 
 async function paystackRequest(path, options = {}) {
-  const response = await fetch(`https://api.paystack.co${path}`, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${paystackSecret.value()}`,
-      "Content-Type": "application/json",
-      ...options.headers
+  const secret = paystackSecret.value();
+  if (!secret) {
+    throw new HttpsError("failed-precondition", "Paystack is not configured for this environment. Please contact support.");
+  }
+  let response;
+  try {
+    response = await fetch(`https://api.paystack.co${path}`, {
+      ...options,
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        "Content-Type": "application/json",
+        ...options.headers
+      }
+    });
+  } catch (error) {
+    logger.error("Paystack network request failed", { path, message: error?.message, stack: error?.stack });
+    throw new HttpsError("unavailable", "The payment provider is unreachable right now. Please try again.");
+  }
+  let result;
+  try {
+    result = await response.json();
+  } catch (error) {
+    logger.error("Paystack returned an unreadable response", { path, status: response.status, message: error?.message });
+    throw new HttpsError("unavailable", "The payment provider returned an invalid response. Please try again.");
+  }
+  if (!response.ok || !result || result.status !== true) {
+    logger.error("Paystack API request failed", { path, status: response.status, message: result?.message });
+    if ([400, 401, 403, 404].includes(response.status)) {
+      throw new HttpsError("failed-precondition", "Paystack rejected the payment configuration. Please contact support.");
     }
-  });
-  const result = await response.json();
-  if (!response.ok || result.status !== true) {
-    logger.error("Paystack API request failed", { path, status: response.status, message: result.message });
-    throw new HttpsError("unavailable", "Could not verify Paystack payment. Please try again.");
+    throw new HttpsError("unavailable", "The payment provider could not process this request. Please try again.");
   }
   return result.data;
+}
+
+function rethrowUnhandledServiceError(operation, error, message, details = {}) {
+  if (error instanceof HttpsError) {
+    if (error.code === "internal") {
+      logger.error(operation, {
+        ...details,
+        code: error.code,
+        message: error.message,
+        stack: error.stack || ""
+      });
+    }
+    throw error;
+  }
+  logger.error(operation, {
+    ...details,
+    code: error?.code || "",
+    message: error?.message || String(error),
+    stack: error?.stack || ""
+  });
+  throw new HttpsError("unavailable", message);
 }
 
 function safeDocumentId(value) {
@@ -364,52 +404,62 @@ exports.verifyTopVerifiedPayment = onCall({ secrets: [paystackSecret] }, async (
   return applyVerifiedPayment(transactionData);
 });
 
-exports.beginServiceCheckout = onCall({ secrets: [paystackSecret] }, async (request) => {
-  const service = getString(request.data?.service, "Service", 100);
-  const amount = SERVICE_PRICES_KOBO[service];
-  if (!amount) throw new HttpsError("invalid-argument", "Choose a supported service.");
-  const publicKey = paystackPublicKey.value();
-  if (!publicKey) throw new HttpsError("failed-precondition", "Paystack public key must be configured before checkout.");
-  const email = getString(request.data?.email, "Email address", 254);
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new HttpsError("invalid-argument", "Enter a valid email address.");
-  }
-  const businessName = getString(request.data?.businessName, "Business name", 120);
-  const city = getString(request.data?.city, "City", 100);
-  const phone = getString(request.data?.phone, "Phone number", 40);
-  if (!/^[+()\d.\-\s]+$/.test(phone) || phone.replace(/\D/g, "").length < 7 || phone.replace(/\D/g, "").length > 15) {
-    throw new HttpsError("invalid-argument", "Enter a valid phone or WhatsApp number.");
-  }
-  const reference = randomBytes(18).toString("hex");
-  const ownerUid = request.auth?.uid || "";
-  const intent = {
-    kind: "paid_service",
-    service,
-    amount,
-    email,
-    businessName,
-    city,
-    phone,
-    ownerUid,
-    status: "pending",
-    createdAt: FieldValue.serverTimestamp()
-  };
-  await db.collection("payment_intents").doc(safeDocumentId(reference)).create(intent);
-  return {
-    publicKey,
-    amount,
-    reference,
-    service,
-    email,
-    metadata: {
-      purpose: "paid_service",
-      service,
+// This callable only needs the public key, so it must not bind PAYSTACK_SECRET_KEY.
+// A missing secret made the whole function fail before the handler could return a useful error.
+exports.beginServiceCheckout = onCall(async (request) => {
+  const service = request.data?.service;
+  try {
+    const serviceName = getString(service, "Service", 100);
+    const amount = SERVICE_PRICES_KOBO[serviceName];
+    if (!amount) throw new HttpsError("invalid-argument", "Choose a supported service.");
+    const publicKey = paystackPublicKey.value();
+    if (!publicKey) throw new HttpsError("failed-precondition", "Paystack public key must be configured before checkout.");
+    const email = getString(request.data?.email, "Email address", 254);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      throw new HttpsError("invalid-argument", "Enter a valid email address.");
+    }
+    const businessName = getString(request.data?.businessName, "Business name", 120);
+    const city = getString(request.data?.city, "City", 100);
+    const phone = getString(request.data?.phone, "Phone number", 40);
+    if (!/^[+()\d.\-\s]+$/.test(phone) || phone.replace(/\D/g, "").length < 7 || phone.replace(/\D/g, "").length > 15) {
+      throw new HttpsError("invalid-argument", "Enter a valid phone or WhatsApp number.");
+    }
+    const reference = randomBytes(18).toString("hex");
+    const ownerUid = request.auth?.uid || "";
+    const intent = {
+      kind: "paid_service",
+      service: serviceName,
+      amount,
+      email,
       businessName,
       city,
       phone,
-      ownerUid
-    }
-  };
+      ownerUid,
+      status: "pending",
+      createdAt: FieldValue.serverTimestamp()
+    };
+    await db.collection("payment_intents").doc(safeDocumentId(reference)).create(intent);
+    return {
+      publicKey,
+      amount,
+      reference,
+      service: serviceName,
+      email,
+      metadata: {
+        purpose: "paid_service",
+        service: serviceName,
+        businessName,
+        city,
+        phone,
+        ownerUid
+      }
+    };
+  } catch (error) {
+    rethrowUnhandledServiceError("beginServiceCheckout failed", error, "Service checkout could not be started. Please retry in a moment, or contact support if it continues.", {
+      service: typeof service === "string" ? service.slice(0, 100) : "",
+      uid: request.auth?.uid || ""
+    });
+  }
 });
 
 async function applyPaidServicePayment(transactionData) {
@@ -480,16 +530,22 @@ async function applyPaidServicePayment(transactionData) {
 }
 
 exports.verifyPaidServicePayment = onCall({ secrets: [paystackSecret] }, async (request) => {
-  const reference = getString(request.data?.reference, "Payment reference", 128);
-  const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
-  const metadata = parseMetadata(transactionData.metadata);
-  if (metadata.ownerUid && metadata.ownerUid !== request.auth?.uid) {
-    throw new HttpsError("permission-denied", "This payment belongs to a different account.");
+  try {
+    const reference = getString(request.data?.reference, "Payment reference", 128);
+    const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
+    const metadata = parseMetadata(transactionData.metadata);
+    if (metadata.ownerUid && metadata.ownerUid !== request.auth?.uid) {
+      throw new HttpsError("permission-denied", "This payment belongs to a different account.");
+    }
+    return await applyPaidServicePayment(transactionData);
+  } catch (error) {
+    rethrowUnhandledServiceError("verifyPaidServicePayment failed", error, "Payment was received, but the order could not be saved yet. Please retry verification; do not pay again.", {
+      uid: request.auth?.uid || ""
+    });
   }
-  return applyPaidServicePayment(transactionData);
 });
 
-exports.submitPaidServiceIntake = onCall(async (request) => {
+async function submitPaidServiceIntakeHandler(request) {
   const serviceRequestId = getString(request.data?.serviceRequestId, "Service order", 128);
   const ref = db.collection("service_requests").doc(serviceRequestId);
   const streetAddress = getString(request.data?.streetAddress, "Street address", 200);
@@ -543,6 +599,16 @@ exports.submitPaidServiceIntake = onCall(async (request) => {
     transaction.update(ref, intake);
     return { accepted: true };
   });
+}
+
+exports.submitPaidServiceIntake = onCall(async (request) => {
+  try {
+    return await submitPaidServiceIntakeHandler(request);
+  } catch (error) {
+    rethrowUnhandledServiceError("submitPaidServiceIntake failed", error, "Your intake could not be saved. Please retry; your payment is safe.", {
+      uid: request.auth?.uid || ""
+    });
+  }
 });
 
 async function applySubscriptionEvent(event) {

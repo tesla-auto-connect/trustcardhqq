@@ -44,6 +44,28 @@ Setup is ₦15,000. Cloud Functions deployment requires the Firebase project to
 have billing and the Functions, Build, and Scheduler services enabled. The
 daily badge lifecycle job also requires Cloud Scheduler.
 
+## Service checkout troubleshooting
+
+`beginServiceCheckout` deliberately does not bind `PAYSTACK_SECRET_KEY`. It only
+creates a pending `payment_intents` document and returns the public key, so a
+missing secret no longer fails service payments before Paystack opens. The
+secret is required only by `verifyPaidServicePayment` and the badge verification
+paths.
+
+If the "Request a Service" modal fails:
+
+1. Check the `beginServiceCheckout` log entry. Non-validation failures include
+   the error code and stack.
+2. Confirm `PAYSTACK_PUBLIC_KEY` is present in the deployed Functions
+   environment.
+3. Confirm the function can write to `payment_intents` with the Admin SDK.
+4. Confirm the selected service exactly matches one of the three server-side
+   service names. The modal and backend both use `SERVICE_PRICES_KOBO`.
+
+The frontend logs the full callable error to the console and maps Firebase error
+codes to actionable red-banner messages. The pay button is always re-enabled
+after a failed initialization.
+
 ## Buyer engagement tracking
 
 `trackBusinessEngagement` is an unauthenticated callable that records
