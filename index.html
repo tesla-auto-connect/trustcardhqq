@@ -109,6 +109,20 @@
       </div>
     </section>
 
+    <section id="scarcity-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#101828] via-[#1b2a41] to-[#233a54] p-5 text-white shadow-lg" aria-labelledby="scarcity-banner-headline">
+      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">Top Verified slots · live counter</p>
+          <h2 id="scarcity-banner-headline" class="mt-1 text-lg font-extrabold">0 of 3 Top Verified Spots Claimed — 3 Spots Left</h2>
+          <p id="scarcity-banner-copy" class="mt-1 max-w-xl text-xs text-slate-300">Only three Top Verified slots exist for this category in this city.</p>
+          <div id="scarcity-banner-dots" class="mt-2 flex items-center gap-1.5" aria-hidden="true"></div>
+        </div>
+        <button type="button" onclick="openVerifyModal()" class="shrink-0 rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 shadow transition hover:bg-amber-300">
+          Claim a Top Verified Slot →
+        </button>
+      </div>
+    </section>
+
     <!-- Live Directory Section -->
     <div>
       <div class="flex items-center justify-between mb-3">
@@ -451,6 +465,36 @@
           <p class="text-xs text-slate-500">Loading vendor reminders...</p>
         </div>
       </section>
+
+      <section class="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Escrow Payouts</h3>
+            <p class="mt-1 text-xs text-slate-500">Buyer-confirmed escrow orders waiting for the shop payout. Mark an order paid once you have settled the vendor.</p>
+          </div>
+          <button type="button" onclick="renderAdminEscrowPayouts()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Refresh</button>
+        </div>
+        <div id="admin-escrow-payouts" class="mt-3 space-y-2" aria-live="polite">
+          <p class="text-xs text-slate-500">Loading escrow orders...</p>
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Claim Requests · Imported Listings</h3>
+            <p class="mt-1 text-xs text-slate-500">Shop owners who asked to take over an imported listing. Approving attaches the listing to their account.</p>
+          </div>
+          <button type="button" onclick="renderAdminClaimRequests()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Refresh</button>
+        </div>
+        <div id="admin-claim-requests" class="mt-3 space-y-2" aria-live="polite">
+          <p class="text-xs text-slate-500">Loading claim requests...</p>
+        </div>
+      </section>
+
+      <section id="admin-outreach-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <p class="text-xs text-slate-500">Loading outreach queue...</p>
+      </section>
     </section>
   </section>
 
@@ -643,6 +687,8 @@
     <a href="https://wa.me/2348128745721" target="_blank" class="text-emerald-600 hover:underline font-semibold">WhatsApp Support</a>
     <span>•</span>
     <a href="mailto:support@swiftfindhq.com.ng" class="text-emerald-600 hover:underline font-semibold">Email Us</a>
+    <span>•</span>
+    <a href="javascript:void(0)" onclick="showEscrowConfirm()" class="text-emerald-600 hover:underline font-semibold">Confirm Escrow Release</a>
   </div>
 </footer>
 
@@ -919,9 +965,63 @@
         </script>
   
 
+<div id="escrow-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="escrow-modal-title">
+  <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow Protected</span>
+        <h2 id="escrow-modal-title" class="text-lg font-extrabold text-slate-900">Pay Safely via SwiftFind Escrow</h2>
+        <p class="mt-1 text-xs text-slate-500"><span id="escrow-business-name"></span> · <span id="escrow-business-market"></span></p>
+      </div>
+      <button type="button" onclick="closeEscrowModal()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close escrow checkout">✕</button>
+    </div>
+
+    <div id="escrow-pay-panel" class="mt-4 space-y-3">
+      <label class="block text-xs font-bold text-slate-700">Agreed item price (₦)
+        <input id="escrow-item-price" type="number" min="500" step="50" inputmode="numeric" placeholder="e.g. 85000" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </label>
+      <label class="block text-xs font-bold text-slate-700">Email for your Paystack receipt
+        <input id="escrow-buyer-email" type="email" placeholder="you@example.com" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      </label>
+      <div class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+        <div class="flex justify-between"><span>Item price</span><span id="escrow-summary-item">₦0</span></div>
+        <div class="flex justify-between"><span>SwiftFind escrow fee (3%)</span><span id="escrow-summary-fee">₦0</span></div>
+        <div class="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-slate-900"><span>Total to pay</span><span id="escrow-summary-total">₦0</span></div>
+      </div>
+      <button type="button" onclick="startEscrowCheckout()" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Pay into escrow with Paystack</button>
+      <p class="text-center text-[10px] text-slate-500">Your money is held until you confirm receipt with your 4-digit PIN. Swift Find releases the payout to the shop after your confirmation.</p>
+      <button type="button" onclick="showEscrowConfirm()" class="w-full text-xs font-bold text-blue-700 hover:underline">Already paid? Confirm receipt with your PIN</button>
+    </div>
+
+    <div id="escrow-pin-panel" class="hidden mt-4 space-y-3">
+      <div class="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-center">
+        <p class="text-[11px] font-bold uppercase tracking-wide text-emerald-800">Your 4-digit release PIN</p>
+        <p id="escrow-pin-value" class="mt-1 text-3xl font-extrabold tracking-[0.4em] text-emerald-900">0000</p>
+        <p class="mt-1 text-[11px] text-emerald-800">Keep this safe. Only this PIN releases the money to the shop.</p>
+      </div>
+      <p class="text-[11px] text-slate-600">Order ID: <span id="escrow-order-reference" class="font-mono font-bold"></span></p>
+      <button type="button" onclick="showEscrowConfirm()" class="w-full rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-800">Confirm receipt now</button>
+      <button type="button" onclick="closeEscrowModal()" class="w-full text-xs font-bold text-slate-500">Done</button>
+    </div>
+
+    <div id="escrow-confirm-panel" class="hidden mt-4 space-y-3">
+      <label class="block text-xs font-bold text-slate-700">Escrow order ID
+        <input id="escrow-confirm-order" type="text" placeholder="Paste the order ID from your receipt" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
+      </label>
+      <label class="block text-xs font-bold text-slate-700">4-digit release PIN
+        <input id="escrow-confirm-pin" type="text" inputmode="numeric" maxlength="4" placeholder="••••" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-center text-lg font-extrabold tracking-[0.5em]" />
+      </label>
+      <button type="button" onclick="confirmEscrowRelease()" class="w-full rounded-xl bg-slate-900 py-3 text-sm font-extrabold text-white hover:bg-slate-800">Release payment to shop</button>
+      <p class="text-center text-[10px] text-slate-500">Only confirm after you have received and checked the item.</p>
+    </div>
+
+    <p id="escrow-feedback" class="hidden mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+  </div>
+</div>
+
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=23"></script>
+<script type="module" src="/owner.js?v=24"></script>
   
   
 </body>

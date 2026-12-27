@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -138,7 +139,7 @@ let dashboardListingId = "";
 let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
-let adminOutreachTab = "new";
+let adminOutreachTab = "pending";
 let adminServiceRequests = [];
 let adminBusinesses = [];
 let adminServiceRequestsUnsubscribe = null;
@@ -158,6 +159,10 @@ let adminBuyerRequestsUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
+const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
+const ESCROW_FEE_RATE = 0.03;
+const ESCROW_MIN_ITEM_NGN = 500;
+const ESCROW_MAX_ITEM_NGN = 5000000;
 const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
 const PAYSTACK_TOP_VERIFIED_PLAN_CODE = "PLN_29oahp08lwqfnue";
 const PENDING_SERVICE_ORDER_KEY = "swiftfind_pending_service_order";
@@ -455,10 +460,14 @@ function directorySlug(value) {
     .replace(/^-|-$/g, "");
 }
 
+function matchDirectoryCategory(slug) {
+  return CATEGORIES.find(category => directorySlug(category) === String(slug || "").toLowerCase()) || "";
+}
+
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
-  const route = { city: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
+  const route = { city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 
   if (segments[0] === "review" && segments[1]) {
     route.reviewSlug = segments[1].toLowerCase();
@@ -483,18 +492,61 @@ function parseDirectoryRoute() {
   }
 
   if (segments[0] === "category" && segments[1]) {
-    route.category = CATEGORIES.find(category => directorySlug(category) === segments[1].toLowerCase()) || "";
+    route.category = matchDirectoryCategory(segments[1]);
     return route;
   }
 
-  const city = DIRECTORY_CITIES.find(name => directorySlug(name) === (segments[0] || "").toLowerCase());
+  // /state/anambra, /state/anambra/phone-laptop-repairs, /state/anambra/category/phone-laptop-repairs
+  if (segments[0] === "state" && segments[1]) {
+    const state = findState(segments[1]);
+    if (state) {
+      route.state = state.name;
+      const categorySlug = segments[2] === "category" ? segments[3] : segments[2];
+      route.category = matchDirectoryCategory(categorySlug);
+    }
+    return route;
+  }
+
+  // /onitsha, /onitsha/phone-laptop-repairs, /ikeja, /port-harcourt ...
+  const city = knownCityNames().find(name => directorySlug(name) === (segments[0] || "").toLowerCase());
   if (city) {
     route.city = city;
-    if (segments[1]) {
-      route.category = CATEGORIES.find(category => directorySlug(category) === segments[1].toLowerCase()) || "";
-    }
+    route.state = stateForCity(city);
+    if (segments[1]) route.category = matchDirectoryCategory(segments[1]);
+    return route;
+  }
+
+  const state = findState(segments[0]);
+  if (state) {
+    route.state = state.name;
+    if (segments[1]) route.category = matchDirectoryCategory(segments[1]);
   }
   return route;
+}
+
+function ensureHubOption(city) {
+  const hubSelect = document.getElementById("filter-hub");
+  if (!hubSelect || !city) return;
+  if (!Array.from(hubSelect.options).some(option => option.value === city)) {
+    const option = document.createElement("option");
+    option.value = city;
+    option.textContent = city;
+    hubSelect.appendChild(option);
+  }
+}
+
+function populateHubOptions() {
+  const hubSelect = document.getElementById("filter-hub");
+  if (!hubSelect) return;
+  const current = hubSelect.value;
+  hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+  knownCityNames().forEach((city) => {
+    const option = document.createElement("option");
+    option.value = city;
+    option.textContent = city;
+    hubSelect.appendChild(option);
+  });
+  if (current) hubSelect.value = current;
 }
 
 function applyDirectoryRoute(route) {
@@ -502,14 +554,9 @@ function applyDirectoryRoute(route) {
   const hubSelect = document.getElementById("filter-hub");
   const categorySelect = document.getElementById("filter-category");
   if (hubSelect) {
-    if (route.city && !Array.from(hubSelect.options).some(option => option.value === route.city)) {
-      const option = document.createElement("option");
-      option.value = route.city;
-      option.textContent = route.city;
-      hubSelect.appendChild(option);
-    }
+    ensureHubOption(route.city);
     hubSelect.value = route.city;
-    hubSelect.classList.toggle("hidden", !route.city);
+    hubSelect.classList.toggle("hidden", !route.city && !route.state);
   }
   if (categorySelect) categorySelect.value = route.category;
   highlightedShopId = route.businessId || "";
@@ -519,10 +566,13 @@ function applyDirectoryRoute(route) {
 function routePathFromFilters() {
   const city = document.getElementById("filter-hub")?.value || "";
   const category = document.getElementById("filter-category")?.value || "";
-  const citySlug = DIRECTORY_CITIES.some(name => name === city) ? directorySlug(city) : "";
+  const state = currentDirectoryRoute.state || "";
+  const citySlug = isKnownCity(city) ? directorySlug(city) : "";
   const categorySlug = category ? directorySlug(category) : "";
   if (citySlug && categorySlug) return `/${citySlug}/${categorySlug}`;
   if (citySlug) return `/${citySlug}`;
+  if (state && categorySlug) return `/state/${directorySlug(state)}/${categorySlug}`;
+  if (state) return `/state/${directorySlug(state)}`;
   if (categorySlug) return `/category/${categorySlug}`;
   return "/";
 }
@@ -763,26 +813,29 @@ window.submitBuyerRequest = async (event) => {
 };
 
 function updateDirectoryMetadata(listedBusinesses = []) {
-  const { city, category, businessSlug, businessId, reviewSlug } = currentDirectoryRoute;
+  const { city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
   const cityLabel = city || "";
   const categoryLabel = category || "";
-  let title = "Top Verified Businesses & Handwork Worldwide | SwiftFind HQ";
+  const stateLabel = state || (cityLabel ? stateForCity(cityLabel) : "");
+  const placeLabel = cityLabel || stateLabel;
+  const titleSuffix = stateLabel && cityLabel && stateLabel !== cityLabel ? `, ${stateLabel}` : "";
+  let title = "Top Verified Businesses & Handwork Worldwide | Swift Find";
   let heading = "Verified Businesses & Services Worldwide";
   if (businessSlug || reviewSlug) {
     const slug = businessSlug || reviewSlug;
     const business = slug.replace(/-/g, " ");
-    title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | SwiftFind HQ`;
+    title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | Swift Find`;
     heading = reviewSlug
       ? `Review ${business.replace(/\b\w/g, char => char.toUpperCase())}`
       : `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
-  } else if (cityLabel && categoryLabel) {
-    title = `Verified ${categoryLabel} in ${cityLabel} | SwiftFind HQ`;
-    heading = `Verified ${categoryLabel} Businesses & Services in ${cityLabel}`;
-  } else if (cityLabel) {
-    title = `Verified Businesses in ${cityLabel} | SwiftFind HQ`;
-    heading = `Verified Businesses & Services in ${cityLabel}`;
+  } else if (placeLabel && categoryLabel) {
+    title = `Swift Find ${placeLabel} | Verified ${categoryLabel}${titleSuffix}`;
+    heading = `Verified ${categoryLabel} in ${placeLabel}${titleSuffix}`;
+  } else if (placeLabel) {
+    title = `Swift Find ${placeLabel} | Verified Businesses, Shops & Handwork${titleSuffix}`;
+    heading = `Verified Businesses & Services in ${placeLabel}${titleSuffix}`;
   } else if (categoryLabel) {
-    title = `Verified ${categoryLabel} | SwiftFind HQ`;
+    title = `Swift Find | Verified ${categoryLabel} Nationwide`;
     heading = `Verified ${categoryLabel} Businesses & Services`;
   }
 
@@ -797,11 +850,14 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     title = `Review ${profileBusiness.name} | SwiftFind HQ`;
     heading = `Review ${profileBusiness.name}`;
   }
+  const slotSummary = topVerifiedSlotSummary(listedBusinesses, { city: cityLabel, state: stateLabel, category: categoryLabel });
   const description = (businessSlug || reviewSlug) && profileBusiness
-    ? `Explore ${profileBusiness.name} in ${profileBusiness.hub || profileBusiness.city || "your area"} on SwiftFind HQ. View shop details and contact the business directly.`
+    ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on Swift Find. View shop details and contact the business directly.`
     : businessSlug || reviewSlug
-      ? `View this business profile on SwiftFind HQ and contact the shop directly.`
-      : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"}${cityLabel ? ` in ${cityLabel}` : " worldwide"} on SwiftFind HQ. Compare local shops and contact businesses directly.`;
+      ? `View this business profile on Swift Find and contact the shop directly.`
+      : placeLabel
+        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp — Swift Find Nigeria.`
+        : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} nationwide on Swift Find. Compare local shops, see open Top Verified spots and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) headingElement.textContent = heading;
@@ -857,6 +913,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
           "@type": "PostalAddress",
           streetAddress: business.address || undefined,
           addressLocality: city || undefined,
+          addressRegion: businessStateLabel(business) || undefined,
           addressCountry: business.country || "NG"
         },
         openingHours: business.hours || undefined
@@ -904,13 +961,44 @@ function updateDirectoryMetadata(listedBusinesses = []) {
       }
       return schema;
     });
+  const listId = `https://swiftfindhq.com.ng${window.location.pathname}#businesses`;
+  const itemList = {
+    "@type": "ItemList",
+    "@id": listId,
+    name: placeLabel
+      ? `Verified ${categoryLabel || "businesses"} in ${placeLabel}${titleSuffix}`
+      : "Verified businesses on Swift Find",
+    numberOfItems: localBusinesses.length,
+    itemListElement: localBusinesses.slice(0, 20).map((schema, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      item: schema
+    }))
+  };
+  const collectionPage = {
+    "@type": "CollectionPage",
+    "@id": `https://swiftfindhq.com.ng${window.location.pathname}`,
+    name: title,
+    description,
+    about: placeLabel
+      ? {
+          "@type": cityLabel ? "City" : "AdministrativeArea",
+          name: placeLabel,
+          containedInPlace: stateLabel
+            ? { "@type": "AdministrativeArea", name: `${stateLabel} State, Nigeria` }
+            : undefined
+        }
+      : undefined,
+    mainEntity: { "@id": listId }
+  };
   structuredData.textContent = JSON.stringify({
     "@context": "https://schema.org",
-    "@graph": localBusinesses
+    "@graph": [collectionPage, itemList, ...localBusinesses]
   });
 }
 
 function initializeDirectoryRouting() {
+  populateHubOptions();
   applyDirectoryRoute(parseDirectoryRoute());
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
   document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
@@ -1174,6 +1262,8 @@ function initializeFirebaseAuth() {
       if (user) {
         expireOwnTopVerifiedBadge()
           .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
+        flushPendingClaimRequest()
+          .catch(err => console.warn("Could not send the pending claim request:", err));
         window.handleDashboardDeepLink?.();
       } else if (window.location.pathname === "/dashboard" || window.location.pathname === "/admin") {
         window.openAuth(false);
@@ -1339,9 +1429,9 @@ function renderOwnerVerificationLevel(listing) {
 
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
-  const snap = await getDoc(doc(db, "businesses", currentUser.uid));
+  const ownerRef = await resolveOwnerBusinessRef();
   if (ownerListingUnsubscribe) ownerListingUnsubscribe();
-  ownerListingUnsubscribe = onSnapshot(doc(db, "businesses", currentUser.uid), (listingSnap) => {
+  ownerListingUnsubscribe = onSnapshot(ownerRef, (listingSnap) => {
     if (!listingSnap.exists()) return;
     const listing = listingSnap.data();
     const referralCountEl = document.getElementById("owner-referral-count");
@@ -1813,7 +1903,9 @@ window.saveAndPublishBusiness = async (e) => {
       }
       if (parsedVideoUrl.protocol !== "https:") throw new Error("Shop photo/video links must use HTTPS.");
     }
-    const docRef = currentUser.email === "swiftfindhq@gmail.com" ? doc(collection(db, "businesses")) : doc(db, "businesses", currentUser.uid);
+    const docRef = currentUser.email === "swiftfindhq@gmail.com"
+      ? doc(collection(db, "businesses"))
+      : await resolveOwnerBusinessRef();
     const existingSnap = await getDoc(docRef);
     const existingData = existingSnap.exists() ? existingSnap.data() : {};
     const whatsappValue = document.getElementById("biz-whatsapp").value.replace(/\D/g, "");
@@ -1948,6 +2040,83 @@ function isTopVerifiedActive(business, now = Date.now()) {
   return Number.isFinite(expiryTime) && expiryTime > now;
 }
 
+function businessCityLabel(business) {
+  return business?.hub || business?.city || "";
+}
+
+function businessStateLabel(business) {
+  return business?.state || stateForCity(businessCityLabel(business)) || "";
+}
+
+function businessMarketLabel(business) {
+  const city = businessCityLabel(business);
+  const state = businessStateLabel(business);
+  if (!city) return state || "Nigeria";
+  return state && state !== city ? `${city}, ${state}` : city;
+}
+
+function isKnownCity(name) {
+  const needle = String(name || "").trim().toLowerCase();
+  if (!needle) return false;
+  if (DIRECTORY_CITIES.some((city) => city.toLowerCase() === needle)) return true;
+  return NIGERIA_CITIES.some((city) => city.name.toLowerCase() === needle);
+}
+
+function knownCityNames() {
+  const names = new Set([...DIRECTORY_CITIES, ...NIGERIA_CITIES.map((city) => city.name)]);
+  return Array.from(names).sort((a, b) => a.localeCompare(b));
+}
+
+function topVerifiedSlotSummary(businesses, { city = "", state = "", category = "" } = {}) {
+  const cityNeedle = String(city || "").toLowerCase();
+  const stateNeedle = String(state || "").toLowerCase();
+  const claimed = businesses.filter((business) => {
+    if (!isTopVerifiedActive(business)) return false;
+    if (category && business.category !== category) return false;
+    if (cityNeedle && businessCityLabel(business).toLowerCase() !== cityNeedle) return false;
+    if (stateNeedle && businessStateLabel(business).toLowerCase() !== stateNeedle) return false;
+    return true;
+  }).length;
+  const total = TOP_VERIFIED_SLOTS_PER_MARKET;
+  return { claimed: Math.min(claimed, total), remaining: Math.max(total - claimed, 0), total };
+}
+
+function updateScarcityBanner(businesses) {
+  const banner = document.getElementById("scarcity-banner");
+  if (!banner) return;
+  const route = currentDirectoryRoute;
+  const city = route.city || "";
+  const state = route.state || "";
+  const category = route.category || "";
+  const onProfile = Boolean(route.businessSlug || route.reviewSlug);
+  const locationLabel = city || state || "";
+  if (onProfile || !locationLabel) {
+    banner.classList.add("hidden");
+    return;
+  }
+  const summary = topVerifiedSlotSummary(businesses, { city, state, category });
+  const scope = category ? `${category} in ${locationLabel}` : locationLabel;
+  const headline = document.getElementById("scarcity-banner-headline");
+  const copy = document.getElementById("scarcity-banner-copy");
+  const dots = document.getElementById("scarcity-banner-dots");
+  if (headline) {
+    headline.textContent = `${summary.claimed} of ${summary.total} Top Verified Spots Claimed — ${summary.remaining} Spot${summary.remaining === 1 ? "" : "s"} Left`;
+  }
+  if (copy) {
+    copy.textContent = summary.remaining > 0
+      ? `Only ${summary.total} ★ Top Verified slots exist for ${scope}. Claimed shops get first place and every buyer request routed to them.`
+      : `All ${summary.total} ★ Top Verified slots for ${scope} are taken. The next opening is announced to the waiting list first.`;
+  }
+  if (dots) {
+    dots.innerHTML = Array.from({ length: summary.total }, (_, index) => {
+      const filled = index < summary.claimed;
+      return `<span class="inline-flex h-2.5 w-8 rounded-full ${filled ? "bg-amber-400" : "bg-white/25"}"></span>`;
+    }).join("");
+  }
+  banner.classList.remove("hidden");
+  banner.dataset.scope = scope;
+}
+
 function ownerBadgeStatusLabel(business) {
   if (isTopVerifiedActive(business)) return "Active ★ Top Verified";
   if (business?.topVerifiedPaymentStatus === "paid_pending_review") return "Payment received · badge activation pending";
@@ -1958,9 +2127,11 @@ function downgradedBadgeFields(business, expiryMillis) {
   const verificationLevel = business?.tier2Verified === true || business?.physicalVerified === true ? "tier_2" : "standard";
   return {
     isTopVerified: false,
+    top_verified: false,
     verified: false,
     verifiedBadge: false,
     tier1Verified: false,
+    verifiedTier: "listed",
     verification_level: verificationLevel,
     verificationLevel,
     badge_expires_at: Number.isFinite(expiryMillis) ? Timestamp.fromMillis(expiryMillis) : null,
@@ -1970,7 +2141,7 @@ function downgradedBadgeFields(business, expiryMillis) {
 
 async function expireOwnTopVerifiedBadge() {
   if (!currentUser) return;
-  const businessRef = doc(db, "businesses", currentUser.uid);
+  const businessRef = await resolveOwnerBusinessRef();
   const snapshot = await getDoc(businessRef);
   if (!snapshot.exists()) return;
   const business = snapshot.data();
@@ -2354,7 +2525,7 @@ function startAdminControlCenter() {
   }
   if (!adminBusinessesUnsubscribe) {
     adminBusinessesUnsubscribe = onSnapshot(
-      collection(db, "businesses"),
+      query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(300)),
       snapshot => {
         adminBusinesses = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         renderAdminControlCenter();
@@ -2408,6 +2579,9 @@ function startAdminControlCenter() {
   if (!adminExpiryCountdownTimer) {
     adminExpiryCountdownTimer = setInterval(renderAdminControlCenter, 60 * 1000);
   }
+  if (!adminOutreachLoaded && !adminOutreachLoading) window.refreshAdminOutreachQueue();
+  window.renderAdminEscrowPayouts();
+  window.renderAdminClaimRequests();
 }
 
 function stopAdminControlCenter() {
@@ -2495,16 +2669,19 @@ window.renderLiveDirectory = () => {
       console.warn("Could not load the business profile for this route:", error);
     });
   }
+  const routeState = currentDirectoryRoute.state || "";
   const filtered = allBusinesses
     .filter(b =>
       currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
         ? b === profileBusiness
         : (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
-          (!hub || b.hub === hub) &&
+          (!hub || businessCityLabel(b) === hub) &&
+          (!routeState || businessStateLabel(b) === routeState) &&
           (!cat || b.category === cat)
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
   updateDirectoryMetadata(filtered);
+  updateScarcityBanner(allBusinesses);
   if (currentDirectoryRoute.businessSlug && profileBusiness?.id) {
     trackProfileView(profileBusiness.id);
   }
@@ -2525,6 +2702,12 @@ window.renderLiveDirectory = () => {
           claimLink.dataset.businessHub,
           claimLink.dataset.businessCategory
         );
+        return;
+      }
+      const escrowButton = event.target.closest("[data-escrow-business-id]");
+      if (escrowButton) {
+        event.preventDefault();
+        window.openEscrowModal(escrowButton.dataset.escrowBusinessId);
         return;
       }
       const reportButton = event.target.closest("[data-report-business-id]");
@@ -2565,13 +2748,16 @@ window.renderLiveDirectory = () => {
     <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
-        <div class="flex justify-between items-start gap-2 mb-2">
+        <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
-          ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full shrink-0">★ Top Verified</span>' : ''}
+          <span class="flex items-center gap-1 shrink-0">
+            ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified</span>' : ''}
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200" title="Buyers can pay through SwiftFind Escrow">🛡️ Escrow</span>
+          </span>
         </div>
         <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${escapeHtml(b.name)}</a></h3>
-        ${!b.verified && b.id && b.ownerUid !== currentUser?.uid
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(b.hub)}" data-business-category="${escapeHtml(b.category)}" class="mt-1 text-[11px] font-semibold text-blue-700 hover:text-blue-900 hover:underline">Own this shop? Claim &amp; Verify</button>`
+        ${!b.verified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!b.ownerUid ? "Claim This Business" : "Own this shop? Claim &amp; Verify"}</button>`
           : ""}
         <p class="mt-1 text-xs">${rating}</p>
         <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${escapeHtml(b.description)}</p>
@@ -2582,9 +2768,16 @@ window.renderLiveDirectory = () => {
         </div>
       </div>
       ${isProfileRoute ? renderVerificationBreakdown(b) : ""}
-                <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-            <a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" href="https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" rel="noopener" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>
-            <a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" href="tel:+${phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>
+      <div class="px-4 pb-2">
+        <button type="button" data-escrow-business-id="${escapeHtml(b.id || "")}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-100">🛡️ Pay Safely via SwiftFind Escrow</button>
+      </div>
+      <div class="px-4 pb-4 grid grid-cols-3 gap-2">
+            ${whatsapp
+              ? `<a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" href="https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" rel="noopener" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>`
+              : `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id || "")}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="bg-blue-600 hover:bg-blue-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition">Claim Shop</button>`}
+            ${phone
+              ? `<a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" href="tel:+${phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>`
+              : `<a href="${escapeHtml(b.mapUrl || googleMapsSearchUrl({ name: b.name, address: b.address, city: businessCityLabel(b), state: businessStateLabel(b) }))}" target="_blank" rel="noopener" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition">Google Maps</a>`}
             <a href="mailto:support@swiftfindhq.com.ng?subject=${encodeURIComponent(`Listing question: ${b.name}`)}" class="bg-slate-100 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center">Support</a>
       </div>
       <div class="px-4 pb-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -3470,6 +3663,8 @@ window.claimReferralReward = async () => {
       referralRewardsClaimed: rewardsClaimed + 1,
       claimableReferrals: claimableReferrals - REFERRALS_PER_REWARD,
       isTopVerified: true,
+      top_verified: true,
+      verifiedTier: "top_verified",
       verified: true,
       verifiedBadge: true,
       verifiedAt,
@@ -3503,7 +3698,8 @@ window.getThreeDayPendingVendors = function () {
   return firebaseBusinesses.filter(b => {
     const joinedAt = b.createdAt ? Number(b.createdAt) : 0;
     const isThreeDaysOld = joinedAt > 0 && (now - joinedAt) >= THREE_DAYS_MS;
-    return !b.verified && isThreeDaysOld && !b.followUpSent;
+    const isOwnedListing = Boolean(b.ownerUid) && b.source !== "osm";
+    return isOwnedListing && !b.verified && isThreeDaysOld && !b.followUpSent;
   });
 };
 
@@ -3532,119 +3728,314 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
   window.location.href = `mailto:${ownerEmail}?subject=${subject}&body=${body}`;
 };
 
+// ---------------------------------------------------------------------------
+// WhatsApp outreach & follow-up pipeline (zero links, high-status tone)
+// ---------------------------------------------------------------------------
+
+const OUTREACH_TABS = [
+  { id: "pending", label: "Pending Outreach", status: "pending" },
+  { id: "contacted", label: "Awaiting Reply", status: "contacted" },
+  { id: "followed_up", label: "Followed Up", status: "followed_up" }
+];
+
+const OUTREACH_OPENERS = [
+  (b) => `Good day ${b.name}. I'm from Swift Find, the Nigerian directory buyers use to find shops like yours in ${b.market}.\n\nWe keep only three Top Verified slots open for ${b.category} in ${b.market}. ${b.slotsLine} A customer searching there today reaches whichever shop holds the slot first.\n\nIf you want one of them, search "Swift Find" on Google and open your city page. No rush on my side either way.`,
+  (b) => `Hello ${b.name}, this is Swift Find. We list verified ${b.category.toLowerCase()} businesses in ${b.market} for buyers who search before they buy.\n\nThree Top Verified slots exist per category in ${b.market} and ${b.slotsLine} When a slot is taken the next shop behind you gets the customer.\n\nYou can see the page by searching "Swift Find" on Google and choosing ${b.city}. I'll leave the decision with you.`,
+  (b) => `${b.name}, good afternoon. Swift Find here — we route buyers who are searching for ${b.category.toLowerCase()} in ${b.market}.\n\nEach category in ${b.market} carries only three Top Verified slots. ${b.slotsLine} Shops that hold a slot are the ones buyers see first and message directly.\n\nIf it interests you, search "Swift Find" on Google and look at the ${b.city} page. If not, no problem at all.`,
+  (b) => `Good morning ${b.name}. I run listings at Swift Find, a Nigerian business directory. Your shop came up while we were mapping ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe cap Top Verified at three per category in each city, and ${b.slotsLine} The remaining slot decides which shop a ready buyer is sent to first.\n\nHave a look by searching "Swift Find" on Google whenever you have a moment.`,
+  (b) => `Hello ${b.name}, Swift Find here. Quick note for ${b.market}: three Top Verified slots per category, no more. ${b.slotsLine}\n\nBuyers searching for ${b.category.toLowerCase()} are shown those shops first and message them directly on WhatsApp. When all three are taken, the rest of the category waits.\n\nIf you'd like to see it, search "Swift Find" on Google and open the ${b.city} page. Either way, I wish you good sales.`,
+  (b) => `${b.name}, good day. This is Swift Find — the directory that sends buyers to verified ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe keep the field tight: three Top Verified slots per category, per city. ${b.slotsLine} The shop holding the last slot takes the enquiries that come in.\n\nSearch "Swift Find" on Google if you want to look at the ${b.city} page. No follow-up needed if it's not for you.`,
+  (b) => `Good afternoon ${b.name}. I'm writing from Swift Find about ${b.category.toLowerCase()} listings in ${b.market}.\n\nThere are three Top Verified positions for your category in ${b.city}, and ${b.slotsLine} Buyers are routed to those positions first, so the last one usually goes to whoever moves on it.\n\nYou can check it yourself by searching "Swift Find" on Google. Thank you for your time.`,
+  (b) => `Hello ${b.name}, Swift Find here. We are the directory buyers check before they travel to a shop in ${b.market}.\n\nFor ${b.category.toLowerCase()} in ${b.city} we allow three Top Verified slots only. ${b.slotsLine} Once they are filled, the next shop in line gets the enquiries.\n\nIf you want to see the page, search "Swift Find" on Google. I'll leave it there.`
+];
+
+const OUTREACH_FOLLOWUPS = {
+  curious: [
+    (b) => `Thanks for asking, ${b.name}. Swift Find is a Nigerian directory: buyers search their city and category, see the shops listed, and message them directly on WhatsApp.\n\nTop Verified is the paid position — three slots per category in ${b.market}. ${b.slotsLine} You can look at your own city page by searching "Swift Find" on Google.`,
+    (b) => `Appreciate the question, ${b.name}. In short: we put ${b.category.toLowerCase()} shops in front of buyers who are already searching in ${b.market}.\n\nThree Top Verified slots exist per category in ${b.city}, and ${b.slotsLine} The rest of the category stays below them.\n\nSearch "Swift Find" on Google to see how the ${b.city} page reads.`,
+    (b) => `Good question, ${b.name}. The directory is free to be listed in. Top Verified is the position that buyers see first, capped at three shops per category in ${b.market}.\n\n${b.slotsLine} If a slot is open and someone else takes it, the next enquiry goes to them.\n\nYou can review it yourself — search "Swift Find" on Google, then open ${b.city}.`,
+    (b) => `Happy to explain, ${b.name}. Buyers land on Swift Find, choose ${b.city} and ${b.category.toLowerCase()}, and message a shop straight from the page.\n\nOnly three Top Verified slots exist per category in ${b.market}. ${b.slotsLine} Everything else sits underneath.\n\nSearch "Swift Find" on Google if you'd like to see the layout.`,
+    (b) => `Fair question, ${b.name}. Nothing complicated: a buyer opens Swift Find, picks ${b.city}, and sees ${b.category.toLowerCase()} shops with the Top Verified ones first.\n\nThree slots per category in ${b.market}, and ${b.slotsLine} You can confirm all of it by searching "Swift Find" on Google.`
+  ],
+  skeptic: [
+    (b) => `Fair point, ${b.name} — and no, I won't send links. If you want to check us, search "Swift Find" on Google and open the ${b.city} page yourself.\n\nThat page shows the three Top Verified slots for ${b.category.toLowerCase()} in ${b.market}. ${b.slotsLine} Judge it on what you see.`,
+    (b) => `Understood, ${b.name}. No links from me. Search "Swift Find" on Google, choose ${b.city}, and the page will show exactly which slots are taken in ${b.category.toLowerCase()}.\n\n${b.slotsLine} If it doesn't look right to you, ignore this message entirely.`,
+    (b) => `That's a healthy instinct, ${b.name}. I'd rather you verify it independently: search "Swift Find" on Google and look at the ${b.city} listings.\n\nThree Top Verified slots per category in ${b.market}, ${b.slotsLine} The page speaks for itself better than I can.`,
+    (b) => `Completely reasonable, ${b.name}. I won't push a link. Search "Swift Find" on Google and open ${b.city} — the ${b.category.toLowerCase()} section shows what a buyer sees.\n\n${b.slotsLine} If the page doesn't convince you, there's nothing more to discuss.`,
+    (b) => `No argument there, ${b.name}. Verify us on your own terms: search "Swift Find" on Google, then open the ${b.city} page.\n\n${b.slotsLine} for ${b.category.toLowerCase()} in ${b.market}. Take your time with it.`
+  ],
+  price: [
+    (b) => `Straight answer, ${b.name}: Top Verified is a monthly position, and it is capped at three shops per category in ${b.market}.\n\n${b.slotsLine} If you want the exact figure and what it covers, search "Swift Find" on Google, open ${b.city}, and the badge section shows it plainly.`,
+    (b) => `Fair question, ${b.name}. It's a monthly subscription rather than a one-off, which is why the slots stay limited to three per category in ${b.market}.\n\n${b.slotsLine} Search "Swift Find" on Google and open the ${b.city} page to see the details in writing.`,
+    (b) => `Understood, ${b.name}. I'd rather you read the terms than take my word: search "Swift Find" on Google, open ${b.city}, and the Top Verified section lists the monthly amount and what changes for your shop.\n\n${b.slotsLine} No pressure to decide today.`,
+    (b) => `Good to know you're weighing it, ${b.name}. The position is monthly and limited to three per category in ${b.market}, so ${b.slotsLine.toLowerCase()}\n\nSearch "Swift Find" on Google for the ${b.city} page and the exact terms.`,
+    (b) => `${b.name}, the honest summary: monthly, three slots per category in ${b.market}, and buyers are routed to those slots first.\n\n${b.slotsLine} If you want the figure in writing, search "Swift Find" on Google and open ${b.city}.`
+  ],
+  not_interested: [
+    (b) => `Noted, ${b.name} — thank you for the straight answer. I'll leave the ${b.category.toLowerCase()} slot in ${b.market} open for now.\n\nIf it stays unused, it goes to the next shop in line at the end of the month. No hard feelings either way.`,
+    (b) => `Understood, ${b.name}. I won't take more of your time.\n\nThe slot stays available until someone in ${b.market} takes it; after that the ${b.category.toLowerCase()} enquiries go to them. Wishing your shop a strong season.`,
+    (b) => `Appreciated, ${b.name}. Consider it closed on my side.\n\nJust so it isn't a surprise later: only three Top Verified slots exist for ${b.category.toLowerCase()} in ${b.market}, and unused ones pass to the next shop in line. All the best.`,
+    (b) => `Fair enough, ${b.name}. I'll step back.\n\nIf you change your mind, search "Swift Find" on Google and the ${b.city} page will show whether the slot is still open. Good sales to you.`,
+    (b) => `No problem at all, ${b.name}. Thanks for replying — most don't.\n\nThe ${b.category.toLowerCase()} slot in ${b.market} stays open until the next shop claims it. Wishing you well.`
+  ]
+};
+
+const OUTREACH_INTENTS = [
+  { id: "curious", label: "Curious / What's that?" },
+  { id: "skeptic", label: "Link Skeptic / No links" },
+  { id: "price", label: "Asking Price / How it works" },
+  { id: "not_interested", label: "Not Interested / Takeaway" }
+];
+
+let adminOutreachRows = [];
+let adminOutreachFilters = { state: "", city: "" };
+
+function outreachContext(business) {
+  const city = businessCityLabel(business) || "your city";
+  const state = businessStateLabel(business);
+  const market = state && state !== city ? `${city}, ${state}` : city;
+  const summary = topVerifiedSlotSummary(firebaseBusinesses.length ? firebaseBusinesses : adminOutreachRows, { city, state });
+  const slotsLine = summary.remaining === 0
+    ? `All ${summary.total} slots are currently taken, so the position only opens when one is released.`
+    : `${summary.remaining} of ${summary.total} slot${summary.remaining === 1 ? " is" : "s are"} still open.`;
+  return {
+    name: String(business.name || "there").trim(),
+    category: business.category || "local business",
+    city,
+    market,
+    slotsLine
+  };
+}
+
+function stripLinks(text) {
+  return String(text || "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/www\.\S+/gi, "")
+    .replace(/\bwa\.me\S*/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function buildOutreachMessage(kind, business, intent = "") {
+  const context = outreachContext(business);
+  let template;
+  let variantIndex;
+  let pool;
+  if (kind === "follow_up") {
+    pool = OUTREACH_FOLLOWUPS[intent] || OUTREACH_FOLLOWUPS.curious;
+    variantIndex = Math.floor(Math.random() * pool.length);
+    template = pool[variantIndex];
+  } else {
+    pool = OUTREACH_OPENERS;
+    variantIndex = Math.floor(Math.random() * pool.length);
+    template = pool[variantIndex];
+  }
+  return {
+    message: stripLinks(template(context)),
+    variant: variantIndex + 1,
+    totalVariants: pool.length
+  };
+}
+
+function outreachTabStatus() {
+  return (OUTREACH_TABS.find(tab => tab.id === adminOutreachTab) || OUTREACH_TABS[0]).status;
+}
+
 window.setAdminOutreachTab = function (tab) {
-  adminOutreachTab = tab === "contacted" ? "contacted" : "new";
+  adminOutreachTab = OUTREACH_TABS.some(item => item.id === tab) ? tab : "pending";
+  adminOutreachLoaded = false;
+  window.renderAdminFollowUpPanel();
+  window.refreshAdminOutreachQueue();
+};
+
+window.setAdminOutreachFilter = function (field, value) {
+  if (field !== "state" && field !== "city") return;
+  adminOutreachFilters[field] = value || "";
+  if (field === "state") adminOutreachFilters.city = "";
   window.renderAdminFollowUpPanel();
 };
 
 window.refreshAdminOutreachQueue = async function () {
-  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com" || adminOutreachLoading) return;
+  if (!isAuthorizedAdmin(currentUser) || adminOutreachLoading) return;
   adminOutreachLoading = true;
+  adminOutreachLoaded = false;
+  window.renderAdminFollowUpPanel();
   try {
-    const snapshot = await getDocs(collection(db, "businesses"));
-    adminOutreachBusinesses = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-    adminOutreachLoaded = true;
-    window.renderAdminFollowUpPanel();
+    const snapshot = await getDocs(query(
+      collection(db, "businesses"),
+      where("outreachStatus", "==", outreachTabStatus()),
+      limit(120)
+    ));
+    adminOutreachRows = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+    adminOutreachBusinesses = adminOutreachRows;
   } catch (err) {
     showToast("Could Not Load Outreach Queue", err.message, "error");
+    adminOutreachRows = [];
   } finally {
     adminOutreachLoading = false;
+    adminOutreachLoaded = true;
+    window.renderAdminFollowUpPanel();
   }
 };
 
+function outreachPhone(business) {
+  return formatWhatsApp(business.whatsapp || business.phone);
+}
+
+function openWhatsAppWithMessage(phone, message) {
+  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+}
+
 window.openOutreachWhatsApp = async function (bizId) {
-  const business = adminOutreachBusinesses.find(item => item.id === bizId);
+  const business = adminOutreachRows.find(item => item.id === bizId);
   if (!business) return;
-  const phone = formatWhatsApp(business.whatsapp || business.phone);
+  const phone = outreachPhone(business);
   if (!phone) {
     showToast("Missing WhatsApp Number", `${business.name || "This business"} has no valid contact number.`, "error");
     return;
   }
-  const message = `Good day ${business.name || "there"}! Quick question—is your shop in ${business.hub || business.city || "your city"} still open for orders today? Someone searched for ${business.category || "your service"} on our local business directory (SwiftFind HQ) and I wanted to make sure your WhatsApp number is active before directing buyers to you.`;
-  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  const { message, variant, totalVariants } = buildOutreachMessage("first", business);
+  openWhatsAppWithMessage(phone, message);
   try {
-    await updateDoc(doc(db, "businesses", bizId), { contactedAt: serverTimestamp() });
+    await updateDoc(doc(db, "businesses", bizId), {
+      outreachStatus: "contacted",
+      contactedAt: serverTimestamp(),
+      outreachChannel: "whatsapp",
+      outreachVariant: variant,
+      outreachVariantsAvailable: totalVariants,
+      outreachMessage: message
+    });
+    business.outreachStatus = "contacted";
     business.contactedAt = new Date();
-    window.renderAdminFollowUpPanel();
+    adminOutreachLoaded = false;
+    window.refreshAdminOutreachQueue();
   } catch (err) {
     showToast("Could Not Save Contact Status", err.message, "error");
   }
 };
 
-window.sendOutreachFollowUp = async function (bizId) {
-  const business = adminOutreachBusinesses.find(item => item.id === bizId);
+window.sendOutreachFollowUp = async function (bizId, intent = "curious") {
+  const business = adminOutreachRows.find(item => item.id === bizId);
   if (!business) return;
-  const phone = formatWhatsApp(business.whatsapp || business.phone);
+  const phone = outreachPhone(business);
   if (!phone) {
     showToast("Missing WhatsApp Number", `${business.name || "This business"} has no valid contact number.`, "error");
     return;
   }
-  const message = `Hello ${business.name || "there"}, just following up on my earlier message. Is your shop in ${business.hub || business.city || "your city"} currently open for ${business.category || "orders"}? Let me know if you would like buyers from SwiftFind HQ directed to your WhatsApp.`;
-  window.open(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+  const safeIntent = OUTREACH_INTENTS.some(item => item.id === intent) ? intent : "curious";
+  const { message, variant, totalVariants } = buildOutreachMessage("follow_up", business, safeIntent);
+  openWhatsAppWithMessage(phone, message);
   try {
     await updateDoc(doc(db, "businesses", bizId), {
-      outreachFollowUpAt: serverTimestamp()
+      outreachStatus: "followed_up",
+      outreachIntent: safeIntent,
+      outreachVariant: variant,
+      outreachVariantsAvailable: totalVariants,
+      outreachMessage: message,
+      followedUpAt: serverTimestamp(),
+      outreachChannel: "whatsapp"
     });
-    business.outreachFollowUpAt = new Date();
-    window.renderAdminFollowUpPanel();
+    business.outreachStatus = "followed_up";
+    business.followedUpAt = new Date();
+    adminOutreachLoaded = false;
+    window.refreshAdminOutreachQueue();
   } catch (err) {
     showToast("Could Not Save Follow-Up Status", err.message, "error");
   }
 };
 
-window.renderAdminFollowUpPanel = function () {
-  if (!currentUser || currentUser.email !== "swiftfindhq@gmail.com") return;
+function outreachFilterOptions() {
+  const states = new Set(NIGERIA_STATES.map(state => state.name));
+  const cities = new Set(knownCityNames());
+  adminOutreachRows.forEach((business) => {
+    const state = businessStateLabel(business);
+    const city = businessCityLabel(business);
+    if (state) states.add(state);
+    if (city) cities.add(city);
+  });
+  return {
+    states: Array.from(states).sort((a, b) => a.localeCompare(b)),
+    cities: Array.from(cities).sort((a, b) => a.localeCompare(b))
+  };
+}
 
-  let panel = document.getElementById("admin-followup-panel");
+function outreachTimestampLabel(value) {
+  const millis = timestampMillis(value);
+  if (!millis) return "";
+  return new Date(millis).toLocaleDateString("en-NG", { day: "numeric", month: "short" });
+}
+
+window.renderAdminFollowUpPanel = function () {
+  if (!isAuthorizedAdmin(currentUser)) return;
+
+  let panel = document.getElementById("admin-outreach-panel");
   if (!panel) {
     panel = document.createElement("div");
-    panel.id = "admin-followup-panel";
+    panel.id = "admin-outreach-panel";
     panel.className = "max-w-3xl mx-auto my-6 px-4";
-    document.body.insertBefore(panel, document.querySelector("footer"));
+    const footer = document.querySelector("footer");
+    if (footer) document.body.insertBefore(panel, footer);
+    else document.body.appendChild(panel);
   }
 
   if (!panel.dataset.outreachListenerAttached) {
     panel.addEventListener("click", (event) => {
       const button = event.target.closest("[data-outreach-action]");
       if (!button) return;
-      const { outreachAction, businessId } = button.dataset;
+      const { outreachAction, businessId, outreachIntent } = button.dataset;
       if (outreachAction === "open") window.openOutreachWhatsApp(businessId);
-      if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId);
+      if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId, outreachIntent);
       if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
       if (outreachAction === "three-day-whatsapp") {
-        const business = adminOutreachBusinesses.find(item => item.id === businessId);
+        const business = adminOutreachRows.find(item => item.id === businessId);
         if (business) window.sendThreeDayWhatsApp(business.id, business.name, business.whatsapp || business.phone);
       }
       if (outreachAction === "three-day-email") {
-        const business = adminOutreachBusinesses.find(item => item.id === businessId);
+        const business = adminOutreachRows.find(item => item.id === businessId);
         if (business) window.sendThreeDayGmail(business.id, business.name, business.ownerEmail);
       }
     });
     panel.dataset.outreachListenerAttached = "true";
   }
 
-  if (!adminOutreachLoaded) {
-    panel.innerHTML = `<div class="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-sm text-slate-700">Loading admin outreach queue...</div>`;
-    if (!adminOutreachLoading) window.refreshAdminOutreachQueue();
-    return;
-  }
+  const options = outreachFilterOptions();
+  const filteredRows = adminOutreachRows.filter((business) => {
+    if (adminOutreachFilters.state && businessStateLabel(business) !== adminOutreachFilters.state) return false;
+    if (adminOutreachFilters.city && businessCityLabel(business) !== adminOutreachFilters.city) return false;
+    return true;
+  });
 
-  const newOutreach = adminOutreachBusinesses.filter(b => !b.contactedAt);
-  const contactedOutreach = adminOutreachBusinesses.filter(b => Boolean(b.contactedAt));
-  const activeOutreach = adminOutreachTab === "contacted" ? contactedOutreach : newOutreach;
-  const outreachRows = activeOutreach.length
-    ? activeOutreach.map(b => `
-        <div class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <div class="text-xs font-bold text-slate-900">${escapeHtml(b.name)}</div>
-            <div class="text-[11px] text-slate-500">${escapeHtml(b.hub || b.city)} • ${escapeHtml(b.category)} • ${escapeHtml(b.whatsapp || b.phone)}</div>
+  const tabButtons = OUTREACH_TABS.map(tab => `
+    <button type="button" onclick="setAdminOutreachTab('${tab.id}')" class="${adminOutreachTab === tab.id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">${tab.label}</button>
+  `).join("");
+
+  const rows = filteredRows.length
+    ? filteredRows.map((business) => {
+        const phone = outreachPhone(business);
+        const meta = [businessCityLabel(business), businessStateLabel(business), business.category, phone || "no phone"]
+          .filter(Boolean)
+          .map(escapeHtml)
+          .join(" • ");
+        const stamp = outreachTimestampLabel(business.followedUpAt || business.contactedAt);
+        const actions = adminOutreachTab === "pending"
+          ? `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send First Message</button>`
+          : adminOutreachTab === "contacted"
+            ? `<div class="flex flex-wrap gap-1.5 justify-end">
+                 ${OUTREACH_INTENTS.map(intent => `<button type="button" data-outreach-action="follow-up" data-outreach-intent="${intent.id}" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-[11px] font-bold px-2.5 py-2 rounded-lg">${intent.label}</button>`).join("")}
+               </div>`
+            : `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs font-bold px-3 py-2 rounded-lg">Message Again</button>`;
+        return `
+          <div class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(business.name)}</div>
+              <div class="text-[11px] text-slate-500 truncate">${meta}</div>
+              ${stamp ? `<div class="text-[10px] text-slate-400 mt-0.5">Last touched ${escapeHtml(stamp)}${business.outreachIntent ? ` · ${escapeHtml(business.outreachIntent)}` : ""}</div>` : ""}
+            </div>
+            ${actions}
           </div>
-          ${adminOutreachTab === "contacted"
-            ? `<button type="button" data-outreach-action="follow-up" data-business-id="${escapeHtml(b.id)}" class="bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Follow-Up</button>`
-            : `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(b.id)}" class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3 py-2 rounded-lg">1-Tap WhatsApp Opener</button>`}
-        </div>
-      `).join("")
-    : `<p class="text-xs text-slate-500 py-2">No businesses in this list.</p>`;
+        `;
+      }).join("")
+    : `<p class="text-xs text-slate-500 py-2">${adminOutreachLoaded ? "No businesses in this list yet." : "Loading outreach queue..."}</p>`;
 
   const due = getThreeDayPendingVendors();
   panel.innerHTML = `
@@ -3652,16 +4043,24 @@ window.renderAdminFollowUpPanel = function () {
       <section class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Outreach Queue</h3>
-            <p class="text-xs text-slate-500 mt-1">Opener messages are personalized and contain no links.</p>
+            <h3 class="text-sm font-extrabold text-slate-900">Outreach &amp; Follow-Up</h3>
+            <p class="text-xs text-slate-500 mt-1">Calm, high-status messages with zero links. Owners are told to search Swift Find on Google.</p>
           </div>
           <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
         </div>
-        <div class="flex gap-2 my-4">
-          <button type="button" onclick="setAdminOutreachTab('new')" class="${adminOutreachTab === "new" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">New (${newOutreach.length})</button>
-          <button type="button" onclick="setAdminOutreachTab('contacted')" class="${adminOutreachTab === "contacted" ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">Contacted (${contactedOutreach.length})</button>
+        <div class="grid grid-cols-2 gap-2 mt-3">
+          <select onchange="setAdminOutreachFilter('state', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
+            <option value="">All states</option>
+            ${options.states.map(state => `<option value="${escapeHtml(state)}" ${adminOutreachFilters.state === state ? "selected" : ""}>${escapeHtml(state)}</option>`).join("")}
+          </select>
+          <select onchange="setAdminOutreachFilter('city', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
+            <option value="">All cities</option>
+            ${options.cities.map(city => `<option value="${escapeHtml(city)}" ${adminOutreachFilters.city === city ? "selected" : ""}>${escapeHtml(city)}</option>`).join("")}
+          </select>
         </div>
-        <div class="space-y-2">${outreachRows}</div>
+        <div class="flex flex-wrap gap-2 my-4">${tabButtons}</div>
+        <div class="space-y-2">${rows}</div>
+        <p class="mt-3 text-[10px] text-slate-400">Showing ${filteredRows.length} of ${adminOutreachRows.length} loaded for this tab (newest 120).</p>
       </section>
       <section class="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
         <h3 class="text-sm font-extrabold text-amber-950 mb-1">Admin 3-Day Upgrade Follow-Ups (${due.length})</h3>
@@ -3671,7 +4070,7 @@ window.renderAdminFollowUpPanel = function () {
             <div class="bg-white p-3 rounded-xl border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <div class="text-xs font-bold text-slate-900">${escapeHtml(b.name)}</div>
-                <div class="text-[11px] text-slate-500">${escapeHtml(b.hub)} • ${escapeHtml(b.category)}</div>
+                <div class="text-[11px] text-slate-500">${escapeHtml(businessMarketLabel(b))} • ${escapeHtml(b.category)}</div>
               </div>
               <div class="flex gap-2">
                 <button type="button" data-outreach-action="three-day-whatsapp" data-business-id="${escapeHtml(b.id)}" class="bg-emerald-600 text-white text-xs font-bold px-3 py-2 rounded-lg">WhatsApp</button>
@@ -3681,33 +4080,471 @@ window.renderAdminFollowUpPanel = function () {
           `).join("")}
         </div>
       </section>
-      ${(() => {
-      const counts = {};
-      adminOutreachBusinesses.forEach(item => {
-        if (item.referredBy && item.referredBy.trim() !== "") {
-          const name = item.referredBy.trim();
-          counts[name] = (counts[name] || 0) + 1;
-        }
-      });
-      const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
-      if (entries.length === 0) return "";
-      return `
-        <div class="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-xs">
-          <div class="font-bold text-emerald-900 mb-1.5">🏆 Referral Leaderboard (15 = Free Badge)</div>
-          ${entries.map(([refName, total]) => `
-            <div class="flex justify-between py-1 border-b border-emerald-100 last:border-0">
-              <span class="font-semibold text-slate-800">${escapeHtml(refName)}</span>
-              <span class="${total >= 15 ? 'text-emerald-700 font-extrabold' : 'text-slate-600'}">
-                ${total} / 15 ${total >= 15 ? '✅ FREE BADGE!' : ''}
-              </span>
-            </div>
-          `).join("")}
-        </div>
-      `;
-    })()}
     </div>
   `;
 };
+
+// ---------------------------------------------------------------------------
+// SwiftFind Escrow checkout (Paystack inline, 3% fee, 4-digit release PIN)
+// ---------------------------------------------------------------------------
+
+const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
+let escrowBusiness = null;
+
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value)));
+  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function generateEscrowPin() {
+  const buffer = new Uint32Array(1);
+  crypto.getRandomValues(buffer);
+  return String(1000 + (buffer[0] % 9000));
+}
+
+function escrowFeeFor(itemPriceNgn) {
+  // Floor keeps the client in lockstep with the math.floor() check in firestore.rules.
+  return Math.floor(Number(itemPriceNgn) * ESCROW_FEE_RATE);
+}
+
+function rememberPendingEscrow(order) {
+  try {
+    localStorage.setItem(ESCROW_PENDING_KEY, JSON.stringify(order));
+  } catch (error) {
+    console.warn("Could not persist escrow order locally:", error);
+  }
+}
+
+function readPendingEscrow() {
+  try {
+    const raw = localStorage.getItem(ESCROW_PENDING_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function clearPendingEscrow() {
+  try {
+    localStorage.removeItem(ESCROW_PENDING_KEY);
+  } catch (error) {
+    console.warn("Could not clear pending escrow order:", error);
+  }
+}
+
+async function resolveOwnerBusinessRef() {
+  const ownRef = doc(db, "businesses", currentUser.uid);
+  const ownSnap = await getDoc(ownRef);
+  if (ownSnap.exists()) return ownRef;
+  const claimed = await getDocs(query(
+    collection(db, "businesses"),
+    where("ownerUid", "==", currentUser.uid),
+    limit(1)
+  ));
+  return claimed.empty ? ownRef : claimed.docs[0].ref;
+}
+
+function findDirectoryBusiness(businessId) {
+  return [...firebaseBusinesses, ...(sharedBusiness ? [sharedBusiness] : [])]
+    .find(business => business.id === businessId) || null;
+}
+
+window.openEscrowModal = (businessId) => {
+  const modal = document.getElementById("escrow-modal");
+  const business = findDirectoryBusiness(businessId);
+  if (!modal || !business) {
+    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
+    return;
+  }
+  escrowBusiness = business;
+  const nameEl = document.getElementById("escrow-business-name");
+  const marketEl = document.getElementById("escrow-business-market");
+  if (nameEl) nameEl.textContent = business.name || "This shop";
+  if (marketEl) marketEl.textContent = `${businessMarketLabel(business)} • ${business.category || ""}`;
+  const emailInput = document.getElementById("escrow-buyer-email");
+  if (emailInput && !emailInput.value) emailInput.value = currentUser?.email || "";
+  const priceInput = document.getElementById("escrow-item-price");
+  if (priceInput) priceInput.value = "";
+  const feedback = document.getElementById("escrow-feedback");
+  if (feedback) feedback.classList.add("hidden");
+  const pinPanel = document.getElementById("escrow-pin-panel");
+  if (pinPanel) pinPanel.classList.add("hidden");
+  const payPanel = document.getElementById("escrow-pay-panel");
+  if (payPanel) payPanel.classList.remove("hidden");
+  const confirmPanel = document.getElementById("escrow-confirm-panel");
+  if (confirmPanel) confirmPanel.classList.add("hidden");
+  updateEscrowSummary();
+  modal.classList.remove("hidden");
+};
+
+window.closeEscrowModal = () => {
+  document.getElementById("escrow-modal")?.classList.add("hidden");
+};
+
+window.showEscrowConfirm = () => {
+  document.getElementById("escrow-modal")?.classList.remove("hidden");
+  const payPanel = document.getElementById("escrow-pay-panel");
+  const confirmPanel = document.getElementById("escrow-confirm-panel");
+  const pinPanel = document.getElementById("escrow-pin-panel");
+  if (payPanel) payPanel.classList.add("hidden");
+  if (pinPanel) pinPanel.classList.add("hidden");
+  if (confirmPanel) confirmPanel.classList.remove("hidden");
+  const pending = readPendingEscrow();
+  const orderInput = document.getElementById("escrow-confirm-order");
+  if (orderInput && pending?.orderId && !orderInput.value) orderInput.value = pending.orderId;
+};
+
+function setEscrowFeedback(message, tone = "error") {
+  const feedback = document.getElementById("escrow-feedback");
+  if (!feedback) return;
+  feedback.textContent = message;
+  feedback.className = `mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center ${
+    tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
+  }`;
+}
+
+function updateEscrowSummary() {
+  const input = document.getElementById("escrow-item-price");
+  const itemEl = document.getElementById("escrow-summary-item");
+  const feeEl = document.getElementById("escrow-summary-fee");
+  const totalEl = document.getElementById("escrow-summary-total");
+  const price = Math.round(Number(input?.value || 0));
+  const fee = Number.isFinite(price) && price > 0 ? escrowFeeFor(price) : 0;
+  const naira = (value) => `₦${Number(value || 0).toLocaleString("en-NG")}`;
+  if (itemEl) itemEl.textContent = naira(price);
+  if (feeEl) feeEl.textContent = naira(fee);
+  if (totalEl) totalEl.textContent = naira(price + fee);
+}
+
+window.startEscrowCheckout = async () => {
+  if (!currentUser) {
+    showToast("Sign In Required", "Escrow orders are tied to your account so only you can release the money.", "error");
+    window.openAuth(true);
+    return;
+  }
+  const business = escrowBusiness;
+  if (!business?.id) {
+    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
+    return;
+  }
+  const priceInput = document.getElementById("escrow-item-price");
+  const emailInput = document.getElementById("escrow-buyer-email");
+  const itemPrice = Math.round(Number(priceInput?.value || 0));
+  const email = String(emailInput?.value || currentUser.email || "").trim();
+  if (!Number.isFinite(itemPrice) || itemPrice < ESCROW_MIN_ITEM_NGN) {
+    setEscrowFeedback(`Enter the agreed item price of at least ₦${ESCROW_MIN_ITEM_NGN.toLocaleString("en-NG")}.`);
+    return;
+  }
+  if (itemPrice > ESCROW_MAX_ITEM_NGN) {
+    setEscrowFeedback(`Escrow is capped at ₦${ESCROW_MAX_ITEM_NGN.toLocaleString("en-NG")} per order. Contact support for larger deals.`);
+    return;
+  }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    setEscrowFeedback("Enter a valid email address for your Paystack receipt.");
+    return;
+  }
+
+  const feeNgn = escrowFeeFor(itemPrice);
+  const totalNgn = itemPrice + feeNgn;
+  const orderRef = doc(collection(db, "escrow_orders"));
+  const reference = createPaystackReference("ESCROW");
+  setEscrowFeedback("Opening Paystack checkout…", "success");
+
+  try {
+    openPaystackCheckout({
+      email,
+      amountKobo: totalNgn * 100,
+      reference,
+      metadata: {
+        type: "escrow_order",
+        businessId: business.id,
+        businessName: business.name || "",
+        itemPriceNgn: itemPrice,
+        feeNgn,
+        orderId: orderRef.id
+      },
+      onSuccess: async (response) => {
+        const paidReference = String(response?.reference || response?.trxref || reference).trim();
+        const pin = generateEscrowPin();
+        const pinHash = await sha256Hex(`${orderRef.id}:${pin}`);
+        await setDoc(orderRef, {
+          orderId: orderRef.id,
+          businessId: business.id,
+          businessName: business.name || "",
+          businessCity: businessCityLabel(business),
+          buyerUid: currentUser.uid,
+          buyerEmail: email,
+          itemPriceNgn: itemPrice,
+          feeNgn,
+          totalNgn,
+          currency: "NGN",
+          paystackReference: paidReference,
+          status: "paid_in_escrow",
+          pinHash,
+          createdAt: serverTimestamp(),
+          paidAt: serverTimestamp()
+        });
+        rememberPendingEscrow({ orderId: orderRef.id, businessId: business.id, pin, itemPrice, feeNgn, totalNgn });
+        const pinEl = document.getElementById("escrow-pin-value");
+        if (pinEl) pinEl.textContent = pin;
+        const refEl = document.getElementById("escrow-order-reference");
+        if (refEl) refEl.textContent = orderRef.id;
+        document.getElementById("escrow-pay-panel")?.classList.add("hidden");
+        document.getElementById("escrow-pin-panel")?.classList.remove("hidden");
+        setEscrowFeedback("Payment received. Your money is held in escrow until you confirm delivery.", "success");
+      },
+      onCancel: () => setEscrowFeedback("Checkout closed. Nothing was charged.")
+    });
+  } catch (error) {
+    setEscrowFeedback(error.message || "Could not start Paystack checkout. Please try again.");
+  }
+};
+
+window.confirmEscrowRelease = async () => {
+  if (!currentUser) {
+    showToast("Sign In Required", "Sign in with the account that paid for this order.", "error");
+    window.openAuth(true);
+    return;
+  }
+  const orderId = String(document.getElementById("escrow-confirm-order")?.value || "").trim();
+  const pin = String(document.getElementById("escrow-confirm-pin")?.value || "").trim();
+  if (!/^[A-Za-z0-9]{10,60}$/.test(orderId)) {
+    setEscrowFeedback("Enter the escrow order ID from your receipt.");
+    return;
+  }
+  if (!/^\d{4}$/.test(pin)) {
+    setEscrowFeedback("Enter the 4-digit release PIN shown after payment.");
+    return;
+  }
+  try {
+    const orderRef = doc(db, "escrow_orders", orderId);
+    const snapshot = await getDoc(orderRef);
+    if (!snapshot.exists()) {
+      setEscrowFeedback("No escrow order found with that ID.");
+      return;
+    }
+    const order = snapshot.data();
+    if (order.buyerUid !== currentUser.uid) {
+      setEscrowFeedback("This order belongs to a different account.");
+      return;
+    }
+    if (order.status === "ready_for_payout") {
+      setEscrowFeedback("This order is already released. The shop will be paid out shortly.", "success");
+      return;
+    }
+    if (order.status !== "paid_in_escrow") {
+      setEscrowFeedback(`This order is ${String(order.status || "not releasable").replace(/_/g, " ")}.`);
+      return;
+    }
+    const candidateHash = await sha256Hex(`${orderId}:${pin}`);
+    if (candidateHash !== order.pinHash) {
+      setEscrowFeedback("That PIN does not match this order. Check your receipt and try again.");
+      return;
+    }
+    await updateDoc(orderRef, {
+      status: "ready_for_payout",
+      buyerConfirmedAt: serverTimestamp(),
+      releasedAt: serverTimestamp()
+    });
+    clearPendingEscrow();
+    setEscrowFeedback("Confirmed. The shop will be paid out by Swift Find.", "success");
+    document.getElementById("escrow-confirm-panel")?.classList.add("hidden");
+  } catch (error) {
+    setEscrowFeedback(error.message || "Could not release this order. Please try again.");
+  }
+};
+
+function escrowStatusLabel(status) {
+  const labels = {
+    paid_in_escrow: "Paid · in escrow",
+    ready_for_payout: "Buyer confirmed · payout due",
+    paid_out: "Paid out to shop"
+  };
+  return labels[status] || status || "unknown";
+}
+
+window.renderAdminEscrowPayouts = async function () {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  const container = document.getElementById("admin-escrow-payouts");
+  if (!container) return;
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "escrow_orders"),
+      where("status", "in", ["ready_for_payout", "paid_in_escrow"]),
+      limit(40)
+    ));
+    const orders = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
+      .sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
+    if (!orders.length) {
+      container.innerHTML = `<p class="text-xs text-slate-500 py-2">No escrow orders are waiting for payout.</p>`;
+      return;
+    }
+    container.innerHTML = orders.map((order) => `
+      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="min-w-0">
+          <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(order.businessName || "Shop")} · ${escapeHtml(order.businessCity || "")}</div>
+          <div class="text-[11px] text-slate-500">Item ₦${Number(order.itemPriceNgn || 0).toLocaleString("en-NG")} · fee ₦${Number(order.feeNgn || 0).toLocaleString("en-NG")} · ${escapeHtml(escrowStatusLabel(order.status))}</div>
+          <div class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · ${escapeHtml(order.buyerEmail || "")}</div>
+        </div>
+        ${order.status === "ready_for_payout"
+          ? `<button type="button" onclick="markEscrowPaidOut('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Mark Paid Out</button>`
+          : `<span class="text-[10px] font-bold text-amber-700">Awaiting buyer PIN</span>`}
+      </div>
+    `).join("");
+  } catch (error) {
+    container.innerHTML = `<p class="text-xs text-rose-600">Could not load escrow orders: ${escapeHtml(error.message)}</p>`;
+  }
+};
+
+window.markEscrowPaidOut = async (orderId) => {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  try {
+    await updateDoc(doc(db, "escrow_orders", orderId), {
+      status: "paid_out",
+      paidOutAt: serverTimestamp()
+    });
+    showToast("Payout Recorded", "The shop has been marked as paid.");
+    window.renderAdminEscrowPayouts();
+  } catch (error) {
+    showToast("Could Not Record Payout", error.message, "error");
+  }
+};
+
+// ---------------------------------------------------------------------------
+// Claim requests for imported (unclaimed) listings
+// ---------------------------------------------------------------------------
+
+const CLAIM_REQUEST_KEY = "swiftfind_claim_request";
+
+function readPendingClaim() {
+  try {
+    const raw = localStorage.getItem(CLAIM_REQUEST_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch (error) {
+    return null;
+  }
+}
+
+function clearPendingClaim() {
+  try {
+    localStorage.removeItem(CLAIM_REQUEST_KEY);
+  } catch (error) {
+    console.warn("Could not clear pending claim:", error);
+  }
+}
+
+async function submitClaimRequest(payload) {
+  if (!currentUser || !payload?.businessId) return false;
+  await addDoc(collection(db, "claim_requests"), {
+    businessId: String(payload.businessId),
+    businessName: String(payload.name || "").slice(0, 120),
+    claimantUid: currentUser.uid,
+    claimantEmail: String(currentUser.email || "").slice(0, 160),
+    claimantPhone: "",
+    message: "",
+    status: "pending",
+    createdAt: serverTimestamp()
+  });
+  return true;
+}
+
+async function flushPendingClaimRequest() {
+  if (!currentUser) return;
+  const pending = readPendingClaim();
+  if (!pending?.businessId) return;
+  try {
+    await submitClaimRequest(pending);
+    clearPendingClaim();
+    showToast("Claim Request Sent", "Our team verifies the shop and hands it to your account within 24 hours.");
+  } catch (error) {
+    showToast("Could Not Send Claim", error.message, "error");
+  }
+}
+
+window.startBusinessClaim = async (businessId, name, hub, category) => {
+  try {
+    localStorage.setItem(CLAIM_REQUEST_KEY, JSON.stringify({ businessId, name, hub, category }));
+  } catch (err) {
+    showToast("Could Not Save Claim Details", err.message, "error");
+    return;
+  }
+  if (!currentUser) {
+    window.openAuth(true);
+    return;
+  }
+  await flushPendingClaimRequest();
+  window.showView("dashboard");
+};
+
+window.renderAdminClaimRequests = async function () {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  const container = document.getElementById("admin-claim-requests");
+  if (!container) return;
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "claim_requests"),
+      where("status", "==", "pending"),
+      limit(30)
+    ));
+    if (snapshot.empty) {
+      container.innerHTML = `<p class="text-xs text-slate-500 py-2">No claim requests are waiting.</p>`;
+      return;
+    }
+    container.innerHTML = snapshot.docs.map((item) => {
+      const request = item.data();
+      return `
+        <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(request.businessName || "Listing")}</div>
+            <div class="text-[11px] text-slate-500 truncate">${escapeHtml(request.claimantEmail || "")} · listing ${escapeHtml(request.businessId || "")}</div>
+          </div>
+          <div class="flex gap-2">
+            <button type="button" onclick="approveClaimRequest('${escapeHtml(item.id)}', '${escapeHtml(request.businessId || "")}', '${escapeHtml(request.claimantUid || "")}')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Approve</button>
+            <button type="button" onclick="dismissClaimRequest('${escapeHtml(item.id)}')" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Dismiss</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } catch (error) {
+    container.innerHTML = `<p class="text-xs text-rose-600">Could not load claim requests: ${escapeHtml(error.message)}</p>`;
+  }
+};
+
+window.approveClaimRequest = async (requestId, businessId, claimantUid) => {
+  if (!isAuthorizedAdmin(currentUser) || !businessId || !claimantUid) return;
+  try {
+    await updateDoc(doc(db, "businesses", businessId), {
+      ownerUid: claimantUid,
+      claimed: true,
+      claimedAt: serverTimestamp(),
+      claimedBy: claimantUid,
+      updatedAt: serverTimestamp()
+    });
+    await updateDoc(doc(db, "claim_requests", requestId), {
+      status: "approved",
+      reviewedAt: serverTimestamp()
+    });
+    showToast("Claim Approved", "The listing now belongs to the claimant's account.");
+    window.renderAdminClaimRequests();
+  } catch (error) {
+    showToast("Could Not Approve Claim", error.message, "error");
+  }
+};
+
+window.dismissClaimRequest = async (requestId) => {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  try {
+    await updateDoc(doc(db, "claim_requests", requestId), {
+      status: "dismissed",
+      reviewedAt: serverTimestamp()
+    });
+    window.renderAdminClaimRequests();
+  } catch (error) {
+    showToast("Could Not Dismiss Claim", error.message, "error");
+  }
+};
+
+document.getElementById("escrow-item-price")?.addEventListener("input", updateEscrowSummary);
 
 document.getElementById("buyer-request-city")?.addEventListener("change", updateBuyerRequestCityLabel);
 document.getElementById("buyer-request-modal")?.addEventListener("click", (event) => {

@@ -101,8 +101,11 @@ service cloud.firestore {
           "verified", "verifiedBadge", "verifiedAt", "verifiedUntil",
           "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at",
           "tier1Verified", "tier1VerificationEligible", "tier1VerifiedAt",
-          "tier1VerificationPending", "verification_level", "verificationLevel"
-        ]);
+          "tier1VerificationPending", "verification_level", "verificationLevel",
+          "top_verified", "verifiedTier"
+        ]) &&
+        request.resource.data.get('top_verified', true) == true &&
+        request.resource.data.get('verifiedTier', 'top_verified') == "top_verified";
     }
 
     // Owners may only clear an already-expired badge that is not backed by an active subscription.
@@ -126,8 +129,10 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
           "verification_level", "verificationLevel", "badge_expires_at",
-          "topVerifiedExpiredAt"
-        ]);
+          "topVerifiedExpiredAt", "top_verified", "verifiedTier"
+        ]) &&
+        request.resource.data.get('top_verified', false) == false &&
+        request.resource.data.get('verifiedTier', 'listed') == "listed";
     }
 
     // Referral counts are credited when another business publishes through a referral
@@ -439,6 +444,106 @@ service cloud.firestore {
     match /platform_metrics/{metricId} {
       allow read: if isAdmin();
       allow create, update, delete: if false;
+    }
+
+    // Buyer-funded escrow. The buyer pays through Paystack, the order is written
+    // with a hashed 4-digit release PIN, and only the paying account can release
+    // the payout to the shop. Admins record the payout afterwards.
+    function validEscrowOrderCreate(orderId) {
+      return signedIn() &&
+        orderId.matches('^[A-Za-z0-9]{10,60}$') &&
+        request.resource.data.orderId == orderId &&
+        request.resource.data.buyerUid == request.auth.uid &&
+        request.resource.data.businessId is string &&
+        request.resource.data.businessId.size() >= 1 &&
+        request.resource.data.businessId.size() <= 200 &&
+        request.resource.data.itemPriceNgn is int &&
+        request.resource.data.itemPriceNgn >= 500 &&
+        request.resource.data.itemPriceNgn <= 5000000 &&
+        request.resource.data.feeNgn is int &&
+        request.resource.data.feeNgn == math.floor(request.resource.data.itemPriceNgn * 3 / 100) &&
+        request.resource.data.totalNgn is int &&
+        request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
+        request.resource.data.currency == "NGN" &&
+        request.resource.data.status == "paid_in_escrow" &&
+        request.resource.data.pinHash is string &&
+        request.resource.data.pinHash.matches('^[a-f0-9]{64}$') &&
+        request.resource.data.paystackReference is string &&
+        request.resource.data.paystackReference.size() >= 8 &&
+        request.resource.data.paystackReference.size() <= 128 &&
+        request.resource.data.paystackReference.matches('^[A-Za-z0-9_-]+$') &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.paidAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "orderId", "businessId", "businessName", "businessCity", "buyerUid",
+          "buyerEmail", "itemPriceNgn", "feeNgn", "totalNgn", "currency",
+          "paystackReference", "status", "pinHash", "createdAt", "paidAt"
+        ]);
+    }
+
+    function escrowBuyerRelease() {
+      return signedIn() &&
+        resource.data.buyerUid == request.auth.uid &&
+        request.resource.data.buyerUid == request.auth.uid &&
+        resource.data.status == "paid_in_escrow" &&
+        request.resource.data.status == "ready_for_payout" &&
+        request.resource.data.pinHash == resource.data.pinHash &&
+        request.resource.data.itemPriceNgn == resource.data.itemPriceNgn &&
+        request.resource.data.feeNgn == resource.data.feeNgn &&
+        request.resource.data.totalNgn == resource.data.totalNgn &&
+        request.resource.data.paystackReference == resource.data.paystackReference &&
+        request.resource.data.buyerConfirmedAt == request.time &&
+        request.resource.data.releasedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "buyerConfirmedAt", "releasedAt"
+        ]);
+    }
+
+    function escrowAdminPayout() {
+      return isAdmin() &&
+        resource.data.status == "ready_for_payout" &&
+        request.resource.data.status == "paid_out" &&
+        request.resource.data.paidOutAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "paidOutAt"]);
+    }
+
+    match /escrow_orders/{orderId} {
+      allow read: if isAdmin() ||
+        (signedIn() && resource.data.get('buyerUid', '') == request.auth.uid);
+      allow create: if validEscrowOrderCreate(orderId);
+      allow update: if escrowBuyerRelease() || escrowAdminPayout();
+      allow delete: if false;
+    }
+
+    // Owners of imported (unclaimed) listings ask to take them over. Only the
+    // admin can approve, and approval attaches the listing to the claimant.
+    match /claim_requests/{claimId} {
+      allow read: if isAdmin() ||
+        (signedIn() && resource.data.get('claimantUid', '') == request.auth.uid);
+      allow create: if signedIn() &&
+        request.resource.data.claimantUid == request.auth.uid &&
+        request.resource.data.businessId is string &&
+        request.resource.data.businessId.size() >= 1 &&
+        request.resource.data.businessId.size() <= 200 &&
+        request.resource.data.businessName is string &&
+        request.resource.data.businessName.size() <= 120 &&
+        request.resource.data.claimantEmail is string &&
+        request.resource.data.claimantEmail.size() <= 160 &&
+        request.resource.data.claimantPhone is string &&
+        request.resource.data.claimantPhone.size() <= 20 &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() <= 400 &&
+        request.resource.data.status == "pending" &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "businessId", "businessName", "claimantUid", "claimantEmail",
+          "claimantPhone", "message", "status", "createdAt"
+        ]);
+      allow update: if isAdmin() &&
+        request.resource.data.status in ["pending", "approved", "dismissed"] &&
+        request.resource.data.reviewedAt == request.time &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "reviewedAt"]);
+      allow delete: if false;
     }
   }
 }
