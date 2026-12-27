@@ -4,6 +4,17 @@ const SERVICE_PRICES_KOBO = Object.freeze({
   "Physical Shop Verification": 2000000,
   "Google Maps & WhatsApp Catalog Setup": 1500000
 });
+const CAC_FORMAT_REGEX = /^(RC|BN)\s*-?\s*\d{4,12}$/i;
+const BADGE_EXPIRY_REMINDER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const PROOF_OF_DEMAND_THRESHOLD = 5;
+const DASHBOARD_URL = "https://swiftfindhq.com.ng/dashboard";
+const BADGE_RENEWAL_URL = `${DASHBOARD_URL}?renew=top_verified`;
+const BADGE_UPGRADE_URL = `${DASHBOARD_URL}?upgrade=top_verified`;
+const VERIFICATION_LEVELS = Object.freeze({
+  STANDARD: "standard",
+  TIER_1: "tier_1",
+  TIER_2: "tier_2"
+});
 
 function parseMetadata(value) {
   if (typeof value === "string") {
@@ -17,7 +28,7 @@ function parseMetadata(value) {
 }
 
 function getVerifiedExpiryMillis(business) {
-  const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt;
+  const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
   if (expiry && typeof expiry.toMillis === "function") return expiry.toMillis();
   if (expiry && typeof expiry.toDate === "function") return expiry.toDate().getTime();
   if (expiry instanceof Date) return expiry.getTime();
@@ -62,12 +73,106 @@ function isSuccessfulServicePayment(transactionData) {
     typeof transactionData.reference === "string";
 }
 
+function isValidCacNumber(value) {
+  return typeof value === "string" && CAC_FORMAT_REGEX.test(value.trim());
+}
+
+function isHttpsUrl(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    return new URL(value.trim()).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function hasLiveShopProof(business) {
+  const photo = [business.photoUrl, business.photo]
+    .find((value) => typeof value === "string" &&
+      (/^https:\/\//i.test(value.trim()) || /^data:image\//i.test(value.trim())));
+  return Boolean(photo) || isHttpsUrl(business.shopVideoUrl);
+}
+
+function isTierOneVerificationEligible(business) {
+  return Boolean(business) &&
+    isValidCacNumber(business.cac) &&
+    hasLiveShopProof(business);
+}
+
+function verificationLevelFor(business, now = Date.now()) {
+  if (!business) return VERIFICATION_LEVELS.STANDARD;
+  const storedLevel = business.verification_level || business.verificationLevel || "";
+  if (storedLevel === VERIFICATION_LEVELS.TIER_2 ||
+    business.tier2Verified === true ||
+    business.physicalVerified === true) {
+    return VERIFICATION_LEVELS.TIER_2;
+  }
+  const tierOneActive = business.tier1Verified === true ||
+    storedLevel === VERIFICATION_LEVELS.TIER_1 ||
+    isTopVerifiedActive(business, now);
+  if (tierOneActive && isTierOneVerificationEligible(business)) {
+    return VERIFICATION_LEVELS.TIER_1;
+  }
+  return VERIFICATION_LEVELS.STANDARD;
+}
+
+function readEngagementCount(business, snakeKey, camelKey) {
+  const value = business?.[snakeKey] ?? business?.[camelKey] ?? 0;
+  const count = Number(value);
+  return Number.isFinite(count) && count > 0 ? count : 0;
+}
+
+function isBadgeReminderDue(business, now = Date.now(), windowMs = BADGE_EXPIRY_REMINDER_WINDOW_MS) {
+  if (business?.isTopVerified !== true) return false;
+  const expiry = getVerifiedExpiryMillis(business);
+  if (!Number.isFinite(expiry) || expiry <= now) return false;
+  if (expiry - now > windowMs) return false;
+  const remindedFor = business.renewalReminderExpiryAt ?? business.renewalReminderForExpiry ?? null;
+  const remindedMillis = remindedFor && typeof remindedFor.toMillis === "function"
+    ? remindedFor.toMillis()
+    : remindedFor && typeof remindedFor.toDate === "function"
+      ? remindedFor.toDate().getTime()
+      : Number(remindedFor);
+  return remindedMillis !== expiry;
+}
+
+function isBadgeExpiryDue(business, now = Date.now()) {
+  if (business?.isTopVerified !== true) return false;
+  const expiry = getVerifiedExpiryMillis(business);
+  if (!Number.isFinite(expiry) || expiry > now) return false;
+  return business.paystackSubscriptionStatus !== "active";
+}
+
+function isProofOfDemandUpsellDue(business) {
+  if (!business || business.isTopVerified === true) return false;
+  if (business.proofOfDemandUpsellQueuedAt || business.proofOfDemandUpsellSentAt) return false;
+  const views = readEngagementCount(business, "profile_views", "profileViews");
+  const inquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries");
+  return views >= PROOF_OF_DEMAND_THRESHOLD || inquiries >= PROOF_OF_DEMAND_THRESHOLD;
+}
+
 module.exports = {
   TOP_VERIFIED_AMOUNT_KOBO,
   SERVICE_PRICES_KOBO,
+  CAC_FORMAT_REGEX,
+  BADGE_EXPIRY_REMINDER_WINDOW_MS,
+  PROOF_OF_DEMAND_THRESHOLD,
+  DASHBOARD_URL,
+  BADGE_RENEWAL_URL,
+  BADGE_UPGRADE_URL,
+  VERIFICATION_LEVELS,
   getVerifiedExpiryMillis,
   isTopVerifiedActive,
   isSuccessfulTopVerifiedPayment,
   isSuccessfulServicePayment,
-  parseMetadata
+  parseMetadata,
+  isValidCacNumber,
+  isHttpsUrl,
+  hasLiveShopProof,
+  isTierOneVerificationEligible,
+  verificationLevelFor,
+  readEngagementCount,
+  isBadgeReminderDue,
+  isBadgeExpiryDue,
+  isProofOfDemandUpsellDue
 };

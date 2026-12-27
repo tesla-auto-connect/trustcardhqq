@@ -42,7 +42,36 @@ Paid service prices are server-controlled: Physical Shop Verification is
 ₦20,000, Custom .com.ng Website is ₦35,000, and Google Maps & WhatsApp Catalog
 Setup is ₦15,000. Cloud Functions deployment requires the Firebase project to
 have billing and the Functions, Build, and Scheduler services enabled. The
-hourly badge expiration job also requires Cloud Scheduler.
+daily badge lifecycle job also requires Cloud Scheduler.
+
+## Buyer engagement tracking
+
+`trackBusinessEngagement` is an unauthenticated callable that records
+`profile_view`, `whatsapp_click`, and `call_click` events. It maintains
+`profile_views`, `whatsapp_clicks`, `call_clicks`, `buyer_inquiries`,
+`buyer_inquiries_month`, `last_profile_view_at`, and `last_inquiry_at` on the
+business document. Profile views are counted once per browser session; every
+WhatsApp or Call Direct tap increments the matching click counter and the
+combined `buyer_inquiries`. Raw events are stored in
+`business_engagement_events` and review-gating sessions in
+`buyer_inquiry_events`; both are server-only collections.
+
+## Badge lifecycle and upsells
+
+`expireTopVerifiedBadges` runs daily (Africa/Lagos). It:
+
+- queues a WhatsApp renewal reminder in `vendor_notifications` three days before
+  `badge_expires_at`, including the month's buyer inquiries and the Paystack
+  renewal link (`/dashboard?renew=top_verified`);
+- downgrades expired badges with no active recurring Paystack subscription,
+  removes the Top Verified status (and therefore the pinned gold border), and
+  queues an expiry notice;
+- queues a one-time proof-of-demand upsell for free listings that reach five
+  profile views or buyer inquiries.
+
+Queued messages appear in the Admin Control Center with a one-tap WhatsApp
+link. Badge activation now requires a CAC RC/BN number and a live shop photo or
+shop-front video URL for Tier 1 · Digital Verified.
 
 Run the domain tests with:
 
@@ -51,4 +80,7 @@ cd functions
 npm test
 ```
 
-The dynamic sitemap is served at `https://swiftfindhq.com.ng/api/sitemap.xml`.
+The dynamic sitemap is served at `https://swiftfindhq.com.ng/sitemap.xml` and
+`https://swiftfindhq.com.ng/api/sitemap.xml`. The deployment workflow also
+regenerates the static `sitemap.xml` from Firestore with
+`npm --prefix functions run build:sitemap`.

@@ -6,7 +6,14 @@ const {
   isSuccessfulTopVerifiedPayment,
   isSuccessfulServicePayment,
   SERVICE_PRICES_KOBO,
-  parseMetadata
+  parseMetadata,
+  isValidCacNumber,
+  hasLiveShopProof,
+  isTierOneVerificationEligible,
+  verificationLevelFor,
+  isBadgeReminderDue,
+  isBadgeExpiryDue,
+  isProofOfDemandUpsellDue
 } = require("../domain");
 
 test("Top Verified listings are active only until their expiry", () => {
@@ -77,4 +84,59 @@ test("paid service verification uses fixed service prices and purpose metadata",
 test("Paystack metadata strings are parsed without throwing on malformed input", () => {
   assert.deepEqual(parseMetadata('{"ownerUid":"owner-1"}'), { ownerUid: "owner-1" });
   assert.deepEqual(parseMetadata("{bad"), {});
+});
+
+test("Tier 1 verification needs a valid CAC number and live shop proof", () => {
+  const base = { cac: "BN 3490123", photo: "data:image/jpeg;base64,abc" };
+  assert.equal(isValidCacNumber("RC-1234567"), true);
+  assert.equal(isValidCacNumber("BN 3490123"), true);
+  assert.equal(isValidCacNumber("12345"), false);
+  assert.equal(hasLiveShopProof({ shopVideoUrl: "https://example.com/shop.mp4" }), true);
+  assert.equal(hasLiveShopProof({ shopVideoUrl: "http://example.com/shop.mp4" }), false);
+  assert.equal(isTierOneVerificationEligible(base), true);
+  assert.equal(isTierOneVerificationEligible({ ...base, cac: "invalid" }), false);
+  assert.equal(isTierOneVerificationEligible({ cac: "RC 1234567", photo: "" }), false);
+});
+
+test("verification level reports standard, tier 1 and tier 2 correctly", () => {
+  const now = 2_000_000;
+  const eligible = { cac: "RC 1234567", photo: "https://example.com/shop.jpg" };
+  assert.equal(verificationLevelFor(eligible, now), "standard");
+  assert.equal(verificationLevelFor({
+    ...eligible,
+    isTopVerified: true,
+    verifiedUntil: now + 1000
+  }, now), "tier_1");
+  assert.equal(verificationLevelFor({ ...eligible, tier2Verified: true }, now), "tier_2");
+  assert.equal(verificationLevelFor({
+    cac: "bad",
+    photo: "https://example.com/shop.jpg",
+    isTopVerified: true,
+    verifiedUntil: now + 1000
+  }, now), "standard");
+});
+
+test("badge reminder is due only inside the 3-day window and once per expiry", () => {
+  const now = 10_000_000;
+  const expiry = now + 2 * 24 * 60 * 60 * 1000;
+  const business = { isTopVerified: true, verifiedUntil: expiry };
+  assert.equal(isBadgeReminderDue(business, now), true);
+  assert.equal(isBadgeReminderDue({ ...business, renewalReminderExpiryAt: expiry }, now), false);
+  assert.equal(isBadgeReminderDue({ ...business, verifiedUntil: now + 5 * 24 * 60 * 60 * 1000 }, now), false);
+});
+
+test("badge expiry is due only without an active recurring renewal", () => {
+  const now = 10_000_000;
+  const business = { isTopVerified: true, verifiedUntil: now - 1 };
+  assert.equal(isBadgeExpiryDue(business, now), true);
+  assert.equal(isBadgeExpiryDue({ ...business, paystackSubscriptionStatus: "active" }, now), false);
+  assert.equal(isBadgeExpiryDue({ isTopVerified: false, verifiedUntil: now - 1 }, now), false);
+});
+
+test("proof-of-demand upsell fires once at five views or inquiries", () => {
+  assert.equal(isProofOfDemandUpsellDue({ profile_views: 4 }), false);
+  assert.equal(isProofOfDemandUpsellDue({ profile_views: 5 }), true);
+  assert.equal(isProofOfDemandUpsellDue({ buyerInquiries: 5 }), true);
+  assert.equal(isProofOfDemandUpsellDue({ profile_views: 9, isTopVerified: true }), false);
+  assert.equal(isProofOfDemandUpsellDue({ profile_views: 9, proofOfDemandUpsellQueuedAt: "yes" }), false);
 });
