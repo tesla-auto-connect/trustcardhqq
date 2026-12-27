@@ -73,6 +73,34 @@ Queued messages appear in the Admin Control Center with a one-tap WhatsApp
 link. Badge activation now requires a CAC RC/BN number and a live shop photo or
 shop-front video URL for Tier 1 · Digital Verified.
 
+## Buyer request lead router
+
+`submitBuyerRequest` is an unauthenticated callable used by the "Broadcast to
+Top Verified Shops" form on city and category pages. It validates the three
+buyer fields (need, city, WhatsApp number), saves the request under
+`buyer_requests`, and selects up to five active Top Verified businesses in the
+matching city and category. Each selected vendor gets a `buyer_lead` entry in
+`vendor_notifications` containing the buyer's request and a direct
+`https://wa.me/<buyer-phone>` link.
+
+The callable also increments `platform_metrics/overview`
+(`total_buyer_requests`, `total_buyer_leads_routed`) for the Admin revenue bar.
+Requests are deduplicated for ten minutes and rate-limited per buyer phone.
+
+Automatic WhatsApp delivery uses the Meta WhatsApp Cloud API when these
+Functions environment variables are set:
+
+```dotenv
+WHATSAPP_ACCESS_TOKEN=...
+WHATSAPP_PHONE_NUMBER_ID=...
+```
+
+Use a dedicated system-user token limited to `whatsapp_business_messaging`.
+When the variables are absent, leads stay `queued` in the Admin Control Center
+for one-tap manual sending; the buyer request is still saved and counted.
+Meta may require an approved message template for business-initiated messages
+outside a 24-hour customer service window.
+
 Run the domain tests with:
 
 ```sh
@@ -80,7 +108,7 @@ cd functions
 npm test
 ```
 
-The dynamic sitemap is served at `https://swiftfindhq.com.ng/sitemap.xml` and
-`https://swiftfindhq.com.ng/api/sitemap.xml`. The deployment workflow also
-regenerates the static `sitemap.xml` from Firestore with
-`npm --prefix functions run build:sitemap`.
+The dynamic sitemap is served at `https://swiftfindhq.com.ng/api/sitemap.xml`.
+The deployment workflow does not run the sitemap generator; run
+`npm --prefix functions run build:sitemap` with Firestore credentials before a
+manual hosting deploy when you want to refresh the static `sitemap.xml`.

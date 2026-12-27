@@ -8,6 +8,13 @@
   <meta name="keywords" content="verified business directory, global local services, trusted shops, wholesale suppliers, handwork, artisans, WhatsApp business directory" />
   <link rel="canonical" href="https://swiftfindhq.com.ng/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <meta name="theme-color" content="#0B132B" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
     <link rel="modulepreload" href="/owner.js">
   
@@ -87,6 +94,20 @@
         <option value="">All Categories / Handwork</option>
       </select>
     </div>
+
+    <!-- BROADCAST BUYER REQUEST BANNER -->
+    <section id="buyer-request-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg" aria-labelledby="buyer-request-banner-title">
+      <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">Need something urgent?</p>
+          <h2 id="buyer-request-banner-title" class="mt-1 text-lg font-extrabold">Broadcast to Top Verified Shops</h2>
+          <p id="buyer-request-banner-copy" class="mt-1 max-w-xl text-xs text-slate-300">Tell us what you need. We will route your request to up to 5 active ★ Top Verified shops nearby.</p>
+        </div>
+        <button type="button" onclick="openBuyerRequestModal()" class="shrink-0 rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 shadow transition hover:bg-amber-300">
+          Broadcast to Top Verified Shops →
+        </button>
+      </div>
+    </section>
 
     <!-- Live Directory Section -->
     <div>
@@ -348,6 +369,40 @@
     <button id="download-status-card" type="button" onclick="downloadVerifiedStatusCard()" class="mt-3 w-full rounded-xl border border-amber-300 bg-amber-50 py-3 text-sm font-bold text-amber-900">Download Verified Status Card</button>
 
     <section id="admin-control-center" class="hidden mt-6 space-y-4" aria-labelledby="admin-control-center-title">
+      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Revenue and conversion overview">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <h2 class="text-sm font-extrabold text-slate-900">Revenue &amp; Conversion Overview</h2>
+          <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live Firestore totals</p>
+        </div>
+        <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total Listings</p>
+            <p id="admin-stat-total-listings" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+            <p class="text-[10px] text-slate-500">published profiles</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Claimed Shops</p>
+            <p id="admin-stat-claimed-shops" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+            <p class="text-[10px] text-slate-500">owner-linked</p>
+          </div>
+          <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Active ★ Top Verified</p>
+            <p id="admin-stat-active-verified" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
+            <p class="text-[10px] font-semibold text-amber-700">MRR <span id="admin-stat-mrr">₦0</span></p>
+          </div>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Pending Outreach</p>
+            <p id="admin-stat-pending-outreach" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+            <p class="text-[10px] text-slate-500">not contacted yet</p>
+          </div>
+          <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Buyer Leads Routed</p>
+            <p id="admin-stat-buyer-leads" class="mt-1 text-xl font-extrabold text-emerald-900">0</p>
+            <p class="text-[10px] text-emerald-700"><span id="admin-stat-buyer-requests">0</span> requests</p>
+          </div>
+        </div>
+      </section>
+
       <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
         <h2 id="admin-control-center-title" class="text-lg font-extrabold text-slate-900">Admin Control Center</h2>
         <p class="mt-1 text-xs text-slate-600">Manage service requests and Top Verified business badges.</p>
@@ -389,7 +444,7 @@
         <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h3 class="text-sm font-extrabold text-slate-900">Vendor WhatsApp Reminder Queue</h3>
-            <p class="mt-1 text-xs text-slate-500">Badge renewal, expiry and proof-of-demand upsell messages queued by the daily engine.</p>
+            <p class="mt-1 text-xs text-slate-500">Badge renewal, expiry, proof-of-demand upsell, and verified buyer lead messages queued by the engine.</p>
           </div>
         </div>
         <div id="admin-notification-queue" class="mt-3 space-y-2" aria-live="polite">
@@ -444,6 +499,40 @@
         <button id="service-request-pay" type="button" onclick="startServiceCheckout()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl">Pay and continue</button>
         <button id="service-payment-retry" type="button" onclick="verifyPendingServicePayment()" class="hidden w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl">Retry payment verification</button>
         <button id="service-request-submit" type="submit" class="hidden w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 rounded-xl">Submit paid service intake</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- BROADCAST BUYER REQUEST MODAL -->
+  <div id="buyer-request-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-labelledby="buyer-request-title">
+    <div class="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
+      <div class="mb-3 flex items-center justify-between">
+        <span class="rounded-full bg-amber-400 px-3 py-1 text-[10px] font-extrabold uppercase tracking-wide text-slate-950">Verified shop router</span>
+        <button type="button" onclick="closeBuyerRequestModal()" aria-label="Close" class="text-slate-400">✕</button>
+      </div>
+      <h2 id="buyer-request-title" class="text-lg font-extrabold text-slate-900">Need something urgent?</h2>
+      <p class="mt-1 text-xs text-slate-600">Send one request to up to 5 active ★ Top Verified shops in <span id="buyer-request-city-label" class="font-semibold text-slate-900">your city</span>. They will message you directly on WhatsApp.</p>
+      <form id="buyer-request-form" onsubmit="submitBuyerRequest(event)" class="mt-4 space-y-3">
+        <div>
+          <label for="buyer-request-need" class="mb-1 block text-xs font-bold text-slate-700">What you need</label>
+          <textarea id="buyer-request-need" required maxlength="300" rows="3" placeholder="e.g. Urgent iPhone 13 screen replacement today" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"></textarea>
+        </div>
+        <div>
+          <label for="buyer-request-city" class="mb-1 block text-xs font-bold text-slate-700">City</label>
+          <select id="buyer-request-city" required class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm">
+            <option value="">Select your city</option>
+          </select>
+        </div>
+        <div>
+          <label for="buyer-request-phone" class="mb-1 block text-xs font-bold text-slate-700">Buyer WhatsApp Number</label>
+          <input id="buyer-request-phone" type="tel" required maxlength="20" placeholder="e.g. 0803 123 4567" class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm" />
+        </div>
+        <p id="buyer-request-context" class="hidden text-[11px] font-semibold text-slate-500"></p>
+        <p id="buyer-request-feedback" role="status" aria-live="polite" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+        <button id="buyer-request-submit" type="submit" class="w-full rounded-xl bg-amber-400 py-3 text-sm font-extrabold text-slate-950 shadow transition hover:bg-amber-300 disabled:opacity-60">
+          Send to Top Verified Shops
+        </button>
+        <p class="text-center text-[10px] text-slate-500">By sending, your WhatsApp number is shared only with the matched verified shops. No middleman fees.</p>
       </form>
     </div>
   </div>
@@ -831,7 +920,8 @@
   
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
-<script type="module" src="/owner.js?v=18"></script>
+<script src="/vendor/qrcode.js"></script>
+<script type="module" src="/owner.js?v=21"></script>
   
   
 </body>

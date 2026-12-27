@@ -151,6 +151,54 @@ function isProofOfDemandUpsellDue(business) {
   return views >= PROOF_OF_DEMAND_THRESHOLD || inquiries >= PROOF_OF_DEMAND_THRESHOLD;
 }
 
+function normalizeLeadKey(value) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function isLeadEligibleVendor(business, now = Date.now()) {
+  if (!business || business.published === false) return false;
+  const flagged = business.top_verified === true || business.isTopVerified === true;
+  if (!flagged) return false;
+  const expiry = getVerifiedExpiryMillis(business);
+  if (Number.isFinite(expiry)) {
+    if (expiry <= now) return false;
+  } else if (business.top_verified !== true && business.paystackSubscriptionStatus !== "active") {
+    return false;
+  }
+  return String(business.whatsapp || business.phone || "").replace(/\D/g, "").length >= 10;
+}
+
+function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit = 5 } = {}, now = Date.now()) {
+  const cityKey = normalizeLeadKey(city);
+  const categoryKey = normalizeLeadKey(category);
+  if (!cityKey) return [];
+  const max = Math.max(0, Math.min(5, Number(limit) || 5));
+  return (Array.isArray(businesses) ? businesses : [])
+    .filter((business) => isLeadEligibleVendor(business, now))
+    .filter((business) => normalizeLeadKey(business.hub || business.city) === cityKey)
+    .filter((business) => !categoryKey || normalizeLeadKey(business.category) === categoryKey)
+    .map((business) => ({
+      business,
+      score: Number(business.ratingAverage ?? business.rating ?? 0) * 100 +
+        Number(business.reviewCount ?? business.reviews ?? 0) +
+        Math.min(100, readEngagementCount(business, "buyer_inquiries", "buyerInquiries"))
+    }))
+    .sort((a, b) => b.score - a.score || String(a.business.name || "").localeCompare(String(b.business.name || "")))
+    .slice(0, max)
+    .map((entry) => entry.business);
+}
+
+function buildBuyerLeadMessage({ city, requestDetails, buyerPhone }) {
+  const cleanCity = String(city || "").trim();
+  const details = String(requestDetails || "").trim();
+  const phone = String(buyerPhone || "").replace(/\D/g, "");
+  return `New Verified Buyer Lead in ${cleanCity}: '${details}' — Message buyer directly on WhatsApp: https://wa.me/${phone}`;
+}
+
 module.exports = {
   TOP_VERIFIED_AMOUNT_KOBO,
   SERVICE_PRICES_KOBO,
@@ -174,5 +222,9 @@ module.exports = {
   readEngagementCount,
   isBadgeReminderDue,
   isBadgeExpiryDue,
-  isProofOfDemandUpsellDue
+  isProofOfDemandUpsellDue,
+  normalizeLeadKey,
+  isLeadEligibleVendor,
+  selectTopVerifiedLeadVendors,
+  buildBuyerLeadMessage
 };

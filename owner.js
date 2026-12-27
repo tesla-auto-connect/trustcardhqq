@@ -149,12 +149,16 @@ let adminListingReportsUnsubscribe = null;
 let adminVendorNotificationsUnsubscribe = null;
 let adminListingReports = [];
 let adminVendorNotifications = [];
+let adminPlatformOverview = {};
 let adminControlCenterListenersAttached = false;
 let adminExpiryCountdownTimer = null;
 let topVerifiedExpiryTimer = null;
 let ownerListingUnsubscribe = null;
+let adminPlatformOverviewUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
+const TOP_VERIFIED_MONTHLY_NGN = 5000;
 let currentDirectoryRoute = { city: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
+let buyerRequestCategory = "";
 let pendingServiceOrderId = "";
 let pendingServicePaymentReference = "";
 let pendingServicePaymentService = "";
@@ -402,6 +406,7 @@ function applyDirectoryRoute(route) {
   }
   if (categorySelect) categorySelect.value = route.category;
   highlightedShopId = route.businessId || "";
+  updateBuyerRequestBanner();
 }
 
 function routePathFromFilters() {
@@ -414,6 +419,151 @@ function routePathFromFilters() {
   if (categorySlug) return `/category/${categorySlug}`;
   return "/";
 }
+
+function buyerRequestContext() {
+  return {
+    city: currentDirectoryRoute.city || document.getElementById("filter-hub")?.value || "",
+    category: currentDirectoryRoute.category || document.getElementById("filter-category")?.value || ""
+  };
+}
+
+function updateBuyerRequestBanner() {
+  const banner = document.getElementById("buyer-request-banner");
+  if (!banner) return;
+  const { city, category } = buyerRequestContext();
+  const isShopRoute = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug);
+  const isAccountRoute = ["/dashboard", "/admin"].includes(window.location.pathname);
+  const visible = Boolean(city || category) && !isShopRoute && !isAccountRoute;
+  banner.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  const title = document.getElementById("buyer-request-banner-title");
+  const copy = document.getElementById("buyer-request-banner-copy");
+  if (title) {
+    title.textContent = city && category
+      ? `Broadcast to Top Verified ${category} shops in ${city}`
+      : city
+        ? `Broadcast to Top Verified shops in ${city}`
+        : `Broadcast to Top Verified ${category} shops`;
+  }
+  if (copy) {
+    copy.textContent = city && category
+      ? `Send one quick request to up to 5 active ★ Top Verified ${category} shops in ${city}. They reply directly on WhatsApp.`
+      : city
+        ? `Send one quick request to up to 5 active ★ Top Verified shops in ${city}. They reply directly on WhatsApp.`
+        : `Select your city and send one quick request to up to 5 active ★ Top Verified shops in that category.`;
+  }
+}
+
+function ensureBuyerRequestCities() {
+  const select = document.getElementById("buyer-request-city");
+  if (!select || select.dataset.populated === "true") return;
+  DIRECTORY_CITIES.forEach((city) => {
+    const option = document.createElement("option");
+    option.value = city;
+    option.textContent = city;
+    select.appendChild(option);
+  });
+  select.dataset.populated = "true";
+}
+
+function updateBuyerRequestCityLabel() {
+  const city = document.getElementById("buyer-request-city")?.value || "";
+  const label = document.getElementById("buyer-request-city-label");
+  if (label) label.textContent = city || "your city";
+}
+
+window.openBuyerRequestModal = () => {
+  const modal = document.getElementById("buyer-request-modal");
+  if (!modal) return;
+  ensureBuyerRequestCities();
+  const { city, category } = buyerRequestContext();
+  buyerRequestCategory = category;
+  const citySelect = document.getElementById("buyer-request-city");
+  if (citySelect) citySelect.value = city || "";
+  updateBuyerRequestCityLabel();
+  const context = document.getElementById("buyer-request-context");
+  if (context) {
+    context.textContent = category ? `Category: ${category}` : "No category selected — we will match any Top Verified shop in your city.";
+    context.classList.toggle("hidden", false);
+  }
+  const phone = document.getElementById("buyer-request-phone");
+  if (phone && !phone.value) phone.value = localStorage.getItem("swiftfind_buyer_phone") || "";
+  const feedback = document.getElementById("buyer-request-feedback");
+  if (feedback) feedback.classList.add("hidden");
+  modal.classList.remove("hidden");
+  document.getElementById("buyer-request-need")?.focus();
+};
+
+window.closeBuyerRequestModal = () => {
+  document.getElementById("buyer-request-modal")?.classList.add("hidden");
+};
+
+window.submitBuyerRequest = async (event) => {
+  event.preventDefault();
+  const need = document.getElementById("buyer-request-need");
+  const citySelect = document.getElementById("buyer-request-city");
+  const phoneInput = document.getElementById("buyer-request-phone");
+  const button = document.getElementById("buyer-request-submit");
+  const feedback = document.getElementById("buyer-request-feedback");
+  const requestDetails = need?.value.trim() || "";
+  const city = citySelect?.value || "";
+  const buyerPhone = phoneInput?.value.trim() || "";
+  const setFeedback = (message, tone) => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.className = `rounded-lg px-3 py-2 text-center text-xs font-semibold ${
+      tone === "success"
+        ? "bg-emerald-50 border border-emerald-200 text-emerald-800"
+        : tone === "warning"
+          ? "bg-amber-50 border border-amber-200 text-amber-800"
+          : "bg-red-50 border border-red-200 text-red-700"
+    }`;
+    feedback.classList.remove("hidden");
+  };
+  if (requestDetails.length < 5) {
+    setFeedback("Describe what you need in a few words.", "error");
+    need?.focus();
+    return;
+  }
+  if (!city) {
+    setFeedback("Select your city so we can match the right verified shops.", "error");
+    citySelect?.focus();
+    return;
+  }
+  if (buyerPhone.replace(/\D/g, "").length < 10) {
+    setFeedback("Enter a valid WhatsApp number with your country code.", "error");
+    phoneInput?.focus();
+    return;
+  }
+  if (button) button.disabled = true;
+  setFeedback("Routing your request to verified shops...", "warning");
+  try {
+    const submit = httpsCallable(functions, "submitBuyerRequest");
+    const result = await submit({
+      requestDetails,
+      city,
+      buyerPhone,
+      category: buyerRequestCategory || "",
+      sourcePath: window.location.pathname
+    });
+    const data = result.data || {};
+    const matched = Number(data.matchedVendors || 0);
+    localStorage.setItem("swiftfind_buyer_phone", buyerPhone);
+    if (data.duplicate) {
+      setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
+    } else if (matched > 0) {
+      setFeedback(`Request sent to ${matched} active ★ Top Verified shop${matched === 1 ? "" : "s"} in ${city}. They will message you directly on WhatsApp.`, "success");
+      if (need) need.value = "";
+    } else {
+      setFeedback(`Request saved. No active ★ Top Verified shop matched ${city}${buyerRequestCategory ? ` · ${buyerRequestCategory}` : ""} yet. Our team will follow up.`, "warning");
+    }
+    window.setTimeout(window.closeBuyerRequestModal, 4200);
+  } catch (error) {
+    setFeedback(error.message || "Could not send your request. Please try again.", "error");
+  } finally {
+    if (button) button.disabled = false;
+  }
+};
 
 function updateDirectoryMetadata(listedBusinesses = []) {
   const { city, category, businessSlug, businessId, reviewSlug } = currentDirectoryRoute;
@@ -569,6 +719,10 @@ function initializeDirectoryRouting() {
   document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
   updateDirectoryMetadata();
+  if (new URLSearchParams(window.location.search).get("request") === "1" &&
+    (currentDirectoryRoute.city || currentDirectoryRoute.category)) {
+    window.setTimeout(() => window.openBuyerRequestModal(), 350);
+  }
 }
 
 window.handleDirectoryFilterChange = () => {
@@ -1110,6 +1264,65 @@ window.copyVerificationLink = async () => {
   }
 };
 
+function roundedRectPath(context, x, y, width, height, radius) {
+  const r = Math.min(radius, width / 2, height / 2);
+  context.beginPath();
+  context.moveTo(x + r, y);
+  context.lineTo(x + width - r, y);
+  context.quadraticCurveTo(x + width, y, x + width, y + r);
+  context.lineTo(x + width, y + height - r);
+  context.quadraticCurveTo(x + width, y + height, x + width - r, y + height);
+  context.lineTo(x + r, y + height);
+  context.quadraticCurveTo(x, y + height, x, y + height - r);
+  context.lineTo(x, y + r);
+  context.quadraticCurveTo(x, y, x + r, y);
+  context.closePath();
+}
+
+function wrapCanvasLines(context, text, maxWidth, maxLines = 3) {
+  const lines = [];
+  let line = "";
+  String(text || "").split(/\s+/).filter(Boolean).forEach((word) => {
+    const next = line ? `${line} ${word}` : word;
+    if (context.measureText(next).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  });
+  if (line) lines.push(line);
+  if (lines.length > maxLines) {
+    lines.length = maxLines;
+    lines[maxLines - 1] = `${lines[maxLines - 1]}…`;
+  }
+  return lines;
+}
+
+function drawQrToCanvas(context, text, x, y, size) {
+  if (typeof window.qrcode !== "function") {
+    throw new Error("The QR generator did not load. Check your connection and try again.");
+  }
+  const qr = window.qrcode(0, "M");
+  qr.addData(text);
+  qr.make();
+  const count = qr.getModuleCount();
+  const quietZone = 4;
+  const cell = Math.max(1, Math.floor(size / (count + quietZone * 2)));
+  const qrSize = cell * count;
+  const offsetX = x + Math.floor((size - qrSize) / 2);
+  const offsetY = y + Math.floor((size - qrSize) / 2);
+  context.fillStyle = "#ffffff";
+  context.fillRect(x, y, size, size);
+  context.fillStyle = "#0B132B";
+  for (let row = 0; row < count; row += 1) {
+    for (let column = 0; column < count; column += 1) {
+      if (!qr.isDark(row, column)) continue;
+      context.fillRect(offsetX + column * cell, offsetY + row * cell, cell, cell);
+    }
+  }
+}
+
 window.downloadVerifiedStatusCard = async () => {
   if (!currentUser || !dashboardListingId) {
     showToast("Publish Your Listing First", "The status card is available after your business profile is live.", "error");
@@ -1117,59 +1330,112 @@ window.downloadVerifiedStatusCard = async () => {
   }
   try {
     const snapshot = await getDoc(doc(db, "businesses", currentUser.uid));
-    if (!snapshot.exists() || !isTopVerifiedActive(snapshot.data())) {
-      showToast("Badge Not Active", "Activate your Gold ★ Top Verified badge before downloading its status card.", "error");
-      return;
-    }
+    if (!snapshot.exists()) throw new Error("Your published business profile could not be found.");
     const business = snapshot.data();
+    const name = String(business.name || "Verified Business");
+    const active = isTopVerifiedActive(business);
+    const level = businessVerificationLevel({ ...business, verified: active || business.verified === true });
+    const vendorId = encodeURIComponent(currentUser.uid);
+    const profileUrl = `https://swiftfindhq.com.ng/business/${directorySlug(name) || "profile"}?id=${vendorId}&ref=${vendorId}`;
     const canvas = document.createElement("canvas");
     canvas.width = 1080;
-    canvas.height = 1080;
+    canvas.height = 1920;
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Your browser could not create the status card.");
-    const background = context.createLinearGradient(0, 0, 1080, 1080);
-    background.addColorStop(0, "#0b132b");
+
+    const background = context.createLinearGradient(0, 0, 1080, 1920);
+    background.addColorStop(0, "#070d1c");
+    background.addColorStop(0.55, "#0b132b");
     background.addColorStop(1, "#14213d");
     context.fillStyle = background;
-    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.fillRect(0, 0, 1080, 1920);
     context.strokeStyle = "#f4b400";
-    context.lineWidth = 18;
-    context.strokeRect(38, 38, 1004, 1004);
+    context.lineWidth = 22;
+    roundedRectPath(context, 34, 34, 1012, 1852, 34);
+    context.stroke();
+
     context.textAlign = "center";
     context.fillStyle = "#fbbf24";
-    context.font = "800 40px Arial";
-    context.fillText("SWIFTFIND HQ", 540, 142);
+    context.font = "800 38px Arial";
+    context.fillText("SWIFTFIND HQ", 540, 130);
+    context.fillStyle = "#94a3b8";
+    context.font = "600 22px Arial";
+    context.fillText("VERIFIED BUSINESS DIRECTORY", 540, 172);
+    context.strokeStyle = "rgba(251, 191, 36, 0.45)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(260, 208);
+    context.lineTo(820, 208);
+    context.stroke();
+
     context.fillStyle = "#ffffff";
-    context.font = "800 68px Arial";
-    const name = String(business.name || "Verified Business");
-    const nameLines = [];
-    let line = "";
-    for (const word of name.split(/\s+/)) {
-      const next = line ? `${line} ${word}` : word;
-      if (context.measureText(next).width > 850 && line) {
-        nameLines.push(line);
-        line = word;
-      } else {
-        line = next;
-      }
-    }
-    if (line) nameLines.push(line);
-    nameLines.slice(0, 3).forEach((text, index) => context.fillText(text, 540, 365 + index * 82, 850));
+    context.font = "800 82px Arial";
+    const nameLines = wrapCanvasLines(context, name, 860, 3);
+    nameLines.forEach((line, index) => context.fillText(line, 540, 330 + index * 94, 860));
+
     context.fillStyle = "#e2e8f0";
-    context.font = "500 40px Arial";
-    context.fillText(`${business.category || "Local Business"} · ${business.hub || business.city || ""}`, 540, 650, 860);
-    context.fillStyle = "#fbbf24";
-    context.font = "800 48px Arial";
-    context.fillText("★ GOLD TOP VERIFIED ★", 540, 770, 900);
-    context.fillStyle = "#ffffff";
-    context.font = "600 30px Arial";
-    const profileUrl = `${window.location.origin}/business/${directorySlug(name)}?id=${encodeURIComponent(dashboardListingId)}`;
-    context.fillText(profileUrl, 540, 920, 900);
+    context.font = "500 38px Arial";
+    const location = `${business.hub || business.city || "Worldwide"} · ${business.category || "Local Business"}`;
+    const locationLines = wrapCanvasLines(context, location, 900, 2);
+    locationLines.forEach((line, index) => context.fillText(line, 540, 640 + index * 46, 900));
+
+    const pillY = 730;
+    if (active) {
+      const gold = context.createLinearGradient(160, pillY, 920, pillY + 120);
+      gold.addColorStop(0, "#fbbf24");
+      gold.addColorStop(1, "#d97706");
+      context.fillStyle = gold;
+      roundedRectPath(context, 150, pillY, 780, 118, 59);
+      context.fill();
+      context.fillStyle = "#0B132B";
+      context.font = "900 52px Arial";
+      context.fillText("★ GOLD TOP VERIFIED", 540, pillY + 76, 720);
+    } else {
+      context.fillStyle = "#111c33";
+      roundedRectPath(context, 150, pillY, 780, 118, 59);
+      context.fill();
+      context.strokeStyle = "#f4b400";
+      context.lineWidth = 4;
+      roundedRectPath(context, 150, pillY, 780, 118, 59);
+      context.stroke();
+      context.fillStyle = "#fbbf24";
+      const tierText = verificationLevelLabel(level).toUpperCase();
+      context.font = tierText.length > 24 ? "800 32px Arial" : "800 44px Arial";
+      context.fillText(tierText, 540, pillY + 74, 700);
+    }
+
     context.fillStyle = "#cbd5e1";
-    context.font = "400 24px Arial";
-    context.fillText("Trusted local businesses · SwiftFind HQ", 540, 980);
+    context.font = "600 28px Arial";
+    context.fillText(`Verification Level: ${verificationLevelLabel(level)}`, 540, 905, 840);
+
+    context.fillStyle = "#ffffff";
+    roundedRectPath(context, 220, 960, 640, 640, 44);
+    context.fill();
+    drawQrToCanvas(context, profileUrl, 280, 1020, 520);
+
+    context.fillStyle = "#ffffff";
+    context.font = "800 40px Arial";
+    context.fillText("Scan to view shop & chat", 540, 1675, 860);
+    context.fillStyle = "#cbd5e1";
+    context.font = "500 24px Arial";
+    context.fillText(profileUrl, 540, 1720, 930);
+
+    context.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(220, 1765);
+    context.lineTo(860, 1765);
+    context.stroke();
+
+    context.fillStyle = "#fbbf24";
+    context.font = "800 28px Arial";
+    context.fillText("15 verified referrals = 1 free 30-day badge", 540, 1820, 860);
+    context.fillStyle = "#94a3b8";
+    context.font = "600 24px Arial";
+    context.fillText("swiftfindhq.com.ng", 540, 1860, 700);
+
     const download = document.createElement("a");
-    download.download = `${directorySlug(name) || "business"}-swiftfind-verified.png`;
+    download.download = `${directorySlug(name) || "business"}-swiftfind-status.png`;
     download.href = canvas.toDataURL("image/png");
     download.click();
   } catch (error) {
@@ -1369,7 +1635,7 @@ function formatWhatsApp(num) {
 }
 
 function isTopVerifiedActive(business, now = Date.now()) {
-  if (business.isTopVerified !== true) return false;
+  if (business.isTopVerified !== true && business.top_verified !== true) return false;
   const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
   if (expiry === undefined || expiry === null) return false;
   const expiryTime = expiry && typeof expiry.toMillis === "function"
@@ -1423,7 +1689,8 @@ function notificationTypeLabel(type) {
   return {
     renewal_reminder: "Renewal reminder · 3 days",
     badge_expired: "Badge expired notice",
-    proof_of_demand_upsell: "Proof-of-demand upsell"
+    proof_of_demand_upsell: "Proof-of-demand upsell",
+    buyer_lead: "Verified buyer lead"
   }[type] || "Vendor notification";
 }
 
@@ -1502,7 +1769,30 @@ function renderAdminNotificationQueue() {
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
 
+function renderAdminRevenueOverview() {
+  const setText = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = String(value);
+  };
+  const totalListings = adminBusinesses.length;
+  const claimedShops = adminBusinesses.filter(business => Boolean(
+    business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
+  )).length;
+  const activeTopVerified = adminBusinesses.filter(business => isTopVerifiedActive(business)).length;
+  const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
+  const buyerRequests = Number(adminPlatformOverview.total_buyer_requests || 0);
+  const buyerLeads = Number(adminPlatformOverview.total_buyer_leads_routed || 0);
+  setText("admin-stat-total-listings", totalListings.toLocaleString("en-NG"));
+  setText("admin-stat-claimed-shops", claimedShops.toLocaleString("en-NG"));
+  setText("admin-stat-active-verified", activeTopVerified.toLocaleString("en-NG"));
+  setText("admin-stat-mrr", `₦${(activeTopVerified * TOP_VERIFIED_MONTHLY_NGN).toLocaleString("en-NG")}/mo`);
+  setText("admin-stat-pending-outreach", pendingOutreach.toLocaleString("en-NG"));
+  setText("admin-stat-buyer-leads", buyerLeads.toLocaleString("en-NG"));
+  setText("admin-stat-buyer-requests", buyerRequests.toLocaleString("en-NG"));
+}
+
 function renderAdminControlCenter() {
+  renderAdminRevenueOverview();
   renderAdminListingReports();
   renderAdminNotificationQueue();
   const requestsContainer = document.getElementById("admin-service-requests");
@@ -1752,6 +2042,16 @@ function startAdminControlCenter() {
       err => showAdminListenerError("Could Not Load Vendor Reminders", err)
     );
   }
+  if (!adminPlatformOverviewUnsubscribe) {
+    adminPlatformOverviewUnsubscribe = onSnapshot(
+      doc(db, "platform_metrics", "overview"),
+      snapshot => {
+        adminPlatformOverview = snapshot.exists() ? snapshot.data() : {};
+        renderAdminRevenueOverview();
+      },
+      err => showAdminListenerError("Could Not Load Revenue Metrics", err)
+    );
+  }
   if (!adminExpiryCountdownTimer) {
     adminExpiryCountdownTimer = setInterval(renderAdminControlCenter, 60 * 1000);
   }
@@ -1762,14 +2062,17 @@ function stopAdminControlCenter() {
   adminBusinessesUnsubscribe?.();
   adminListingReportsUnsubscribe?.();
   adminVendorNotificationsUnsubscribe?.();
+  adminPlatformOverviewUnsubscribe?.();
   adminServiceRequestsUnsubscribe = null;
   adminBusinessesUnsubscribe = null;
   adminListingReportsUnsubscribe = null;
   adminVendorNotificationsUnsubscribe = null;
+  adminPlatformOverviewUnsubscribe = null;
   adminServiceRequests = [];
   adminBusinesses = [];
   adminListingReports = [];
   adminVendorNotifications = [];
+  adminPlatformOverview = {};
   if (adminExpiryCountdownTimer) clearInterval(adminExpiryCountdownTimer);
   adminExpiryCountdownTimer = null;
   document.getElementById("admin-control-center")?.classList.add("hidden");
@@ -2766,6 +3069,22 @@ window.renderAdminFollowUpPanel = function () {
     </div>
   `;
 };
+
+document.getElementById("buyer-request-city")?.addEventListener("change", updateBuyerRequestCityLabel);
+document.getElementById("buyer-request-modal")?.addEventListener("click", (event) => {
+  if (event.target.id === "buyer-request-modal") window.closeBuyerRequestModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") window.closeBuyerRequestModal();
+});
+
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" })
+      .catch((error) => console.warn("SwiftFind service worker registration failed:", error));
+  });
+}
+
 document.addEventListener("DOMContentLoaded", function () {
   // 1. Automatically lazy-load all images and iframes below the fold
   const mediaElements = document.querySelectorAll("img, iframe");

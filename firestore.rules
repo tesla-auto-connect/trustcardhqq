@@ -109,5 +109,19 @@ service cloud.firestore {
     match /business_engagement_events/{eventId} {
       allow read, write: if false;
     }
+
+    match /buyer_requests/{requestId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /buyer_request_rate_limits/{limitId} {
+      allow read, write: if false;
+    }
+
+    match /platform_metrics/{metricId} {
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
   }
 }

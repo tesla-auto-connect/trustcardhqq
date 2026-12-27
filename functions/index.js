@@ -23,7 +23,9 @@ const {
   readEngagementCount,
   isBadgeReminderDue,
   isBadgeExpiryDue,
-  isProofOfDemandUpsellDue
+  isProofOfDemandUpsellDue,
+  selectTopVerifiedLeadVendors,
+  buildBuyerLeadMessage
 } = require("./domain");
 const { buildSitemapXml } = require("./sitemap");
 
@@ -120,6 +122,43 @@ function queueVendorNotification({ business, type, message, cycleKey, extra = {}
     ...extra
   }, { merge: true });
 }
+
+const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
+const BUYER_REQUEST_MAX_VENDORS = 5;
+
+function whatsappCloudConfig() {
+  const token = String(process.env.WHATSAPP_ACCESS_TOKEN || "");
+  const phoneNumberId = String(process.env.WHATSAPP_PHONE_NUMBER_ID || "");
+  return token && phoneNumberId ? { token, phoneNumberId } : null;
+}
+
+async function sendWhatsAppText(to, message) {
+  const config = whatsappCloudConfig();
+  if (!config) return { sent: false, reason: "not_configured" };
+  const response = await fetch(`https://graph.facebook.com/v20.0/${encodeURIComponent(config.phoneNumberId)}/messages`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${config.token}`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      messaging_product: "whatsapp",
+      to,
+      type: "text",
+      text: { preview_url: true, body: message }
+    })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    logger.error("WhatsApp Cloud API rejected a buyer lead", {
+      status: response.status,
+      message: result?.error?.message || "Unknown error"
+    });
+    throw new Error(result?.error?.message || `WhatsApp API returned ${response.status}.`);
+  }
+  return { sent: true, messageId: result?.messages?.[0]?.id || "" };
+}
+
 
 
 async function applyVerifiedPayment(transactionData) {
@@ -931,6 +970,172 @@ exports.trackBusinessEngagement = onCall(async (request) => {
       call_clicks: updates.call_clicks ?? readEngagementCount(business, "call_clicks", "callClicks")
     };
   });
+});
+
+exports.submitBuyerRequest = onCall(async (request) => {
+  const data = request.data || {};
+  const requestDetails = getString(data.requestDetails ?? data.need ?? data.message, "What you need", 300);
+  if (requestDetails.length < 5) {
+    throw new HttpsError("invalid-argument", "Describe what you need in a few words.");
+  }
+  const city = getString(data.city, "City", 80);
+  const buyerPhone = normalizePhone(getString(data.buyerPhone ?? data.buyerWhatsapp, "Buyer WhatsApp number", 30));
+  if (!/^\d{10,15}$/.test(buyerPhone)) {
+    throw new HttpsError("invalid-argument", "Enter a valid buyer WhatsApp number with a country code.");
+  }
+  const category = typeof data.category === "string" ? data.category.trim().slice(0, 120) : "";
+  const sourcePath = typeof data.sourcePath === "string" && data.sourcePath.startsWith("/")
+    ? data.sourcePath.slice(0, 200)
+    : "";
+  const bucket = Math.floor(Date.now() / BUYER_REQUEST_DEDUPE_WINDOW_MS);
+  const requestId = safeDocumentId([
+    "buyer_request",
+    buyerPhone,
+    city.toLowerCase(),
+    category.toLowerCase(),
+    requestDetails.toLowerCase(),
+    bucket
+  ].join(":"));
+  const requestRef = db.collection("buyer_requests").doc(requestId);
+  const rateRef = db.collection("buyer_request_rate_limits").doc(safeDocumentId(`buyer_rate:${buyerPhone}`));
+  const existing = await requestRef.get();
+  if (existing.exists) {
+    const existingData = existing.data();
+    return {
+      duplicate: true,
+      requestId,
+      matchedVendors: Number(existingData.matchedVendors || 0),
+      alertsSent: Number(existingData.alertsSent || 0),
+      alertsQueued: Number(existingData.alertsQueued || 0)
+    };
+  }
+
+  const snapshot = await db.collection("businesses").get();
+  const businesses = snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() }));
+  const vendors = selectTopVerifiedLeadVendors(businesses, {
+    city,
+    category,
+    limit: BUYER_REQUEST_MAX_VENDORS
+  }).filter((vendor) => vendor.id || vendor.ownerUid);
+  const message = buildBuyerLeadMessage({ city, requestDetails, buyerPhone });
+  const leads = vendors.map((vendor) => {
+    const businessId = vendor.id || vendor.ownerUid;
+    return {
+      businessId,
+      vendor,
+      phone: normalizePhone(String(vendor.whatsapp || vendor.phone || "")),
+      notificationRef: db.collection("vendor_notifications")
+        .doc(safeDocumentId(`buyer_lead:${requestId}:${businessId}`))
+    };
+  });
+
+  let duplicate = false;
+  await db.runTransaction(async (transaction) => {
+    const [currentSnap, rateSnap] = await transaction.getAll(requestRef, rateRef);
+    if (currentSnap.exists) {
+      duplicate = true;
+      return;
+    }
+    if (rateSnap.exists) {
+      const lastRequestAt = rateSnap.data()?.lastRequestAt;
+      const lastMillis = typeof lastRequestAt?.toMillis === "function"
+        ? lastRequestAt.toMillis()
+        : Number(lastRequestAt) || 0;
+      if (lastMillis > Date.now() - BUYER_REQUEST_DEDUPE_WINDOW_MS) {
+        throw new HttpsError("resource-exhausted", "Please wait a few minutes before broadcasting another request.");
+      }
+    }
+    transaction.set(requestRef, {
+      requestDetails,
+      city,
+      category,
+      buyerWhatsapp: buyerPhone,
+      sourcePath,
+      status: leads.length ? "routed" : "awaiting_vendors",
+      matchedVendors: leads.length,
+      vendorIds: leads.map((lead) => lead.businessId),
+      alertsSent: 0,
+      alertsQueued: leads.length,
+      createdAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    });
+    leads.forEach((lead) => {
+      transaction.set(lead.notificationRef, {
+        businessId: lead.businessId,
+        businessName: lead.vendor.name || "",
+        phone: lead.phone,
+        type: "buyer_lead",
+        channel: "whatsapp",
+        status: "queued",
+        message,
+        requestId,
+        buyerCity: city,
+        buyerCategory: category,
+        buyerWhatsapp: buyerPhone,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+      });
+    });
+    transaction.set(rateRef, {
+      buyerPhone,
+      lastRequestAt: FieldValue.serverTimestamp(),
+      expiresAt: Timestamp.fromMillis(Date.now() + BUYER_REQUEST_DEDUPE_WINDOW_MS * 2)
+    }, { merge: true });
+    transaction.set(db.collection("platform_metrics").doc("overview"), {
+      total_buyer_requests: FieldValue.increment(1),
+      total_buyer_leads_routed: FieldValue.increment(leads.length),
+      last_buyer_request_at: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+  });
+
+  if (duplicate) {
+    const existingData = (await requestRef.get()).data() || {};
+    return {
+      duplicate: true,
+      requestId,
+      matchedVendors: Number(existingData.matchedVendors || 0),
+      alertsSent: Number(existingData.alertsSent || 0),
+      alertsQueued: Number(existingData.alertsQueued || 0)
+    };
+  }
+
+  let alertsSent = 0;
+  if (leads.length) {
+    const deliveries = await Promise.all(leads.map(async (lead) => {
+      try {
+        const result = await sendWhatsAppText(lead.phone, message);
+        return { ...lead, ...result };
+      } catch (error) {
+        return { ...lead, sent: false, error: error.message };
+      }
+    }));
+    const batch = db.batch();
+    deliveries.forEach((delivery) => {
+      if (delivery.sent) alertsSent += 1;
+      batch.set(delivery.notificationRef, {
+        status: delivery.sent ? "sent" : "queued",
+        sentAt: delivery.sent ? FieldValue.serverTimestamp() : null,
+        providerMessageId: delivery.messageId || "",
+        deliveryError: delivery.sent ? "" : (delivery.reason || delivery.error || ""),
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
+    batch.set(requestRef, {
+      alertsSent,
+      alertsQueued: leads.length - alertsSent,
+      deliveryMode: alertsSent ? "whatsapp_cloud" : "admin_queue",
+      updatedAt: FieldValue.serverTimestamp()
+    }, { merge: true });
+    await batch.commit();
+  }
+
+  return {
+    requestId,
+    matchedVendors: leads.length,
+    alertsSent,
+    alertsQueued: leads.length - alertsSent
+  };
 });
 
 exports.recordBuyerInquiry = onCall(async (request) => {
