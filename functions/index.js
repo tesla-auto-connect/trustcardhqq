@@ -9,11 +9,23 @@ const { logger } = require("firebase-functions");
 const {
   TOP_VERIFIED_AMOUNT_KOBO,
   SERVICE_PRICES_KOBO,
+  BADGE_EXPIRY_REMINDER_WINDOW_MS,
+  PROOF_OF_DEMAND_THRESHOLD,
+  BADGE_RENEWAL_URL,
+  BADGE_UPGRADE_URL,
+  VERIFICATION_LEVELS,
   getVerifiedExpiryMillis,
   isSuccessfulTopVerifiedPayment,
   isSuccessfulServicePayment,
-  parseMetadata
+  parseMetadata,
+  isTierOneVerificationEligible,
+  verificationLevelFor,
+  readEngagementCount,
+  isBadgeReminderDue,
+  isBadgeExpiryDue,
+  isProofOfDemandUpsellDue
 } = require("./domain");
+const { buildSitemapXml } = require("./sitemap");
 
 initializeApp();
 
@@ -71,6 +83,44 @@ function configuredOneTimeAmountKobo() {
   const amount = Number(paystackTopVerifiedOneTimeAmount.value());
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
+
+const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
+const CLICK_COUNTER_FIELDS = Object.freeze({
+  whatsapp_click: ["whatsapp_clicks", "whatsappClicks"],
+  call_click: ["call_clicks", "callClicks"]
+});
+
+function engagementMonthKey(date = new Date()) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function verificationFields(business, now = Date.now()) {
+  const eligible = isTierOneVerificationEligible(business);
+  const level = verificationLevelFor(business, now);
+  return {
+    tier1VerificationEligible: eligible,
+    verification_level: level,
+    verificationLevel: level
+  };
+}
+
+function queueVendorNotification({ business, type, message, cycleKey, extra = {} }) {
+  const businessId = business.id || business.ownerUid || "";
+  const notificationRef = db.collection("vendor_notifications")
+    .doc(safeDocumentId(`${businessId}:${type}:${cycleKey || ""}`));
+  return notificationRef.set({
+    businessId,
+    businessName: business.name || "",
+    phone: normalizePhone(String(business.whatsapp || business.phone || "")),
+    type,
+    channel: "whatsapp",
+    status: "queued",
+    message,
+    createdAt: FieldValue.serverTimestamp(),
+    ...extra
+  }, { merge: true });
+}
+
 
 async function applyVerifiedPayment(transactionData) {
   const rawMetadata = parseMetadata(transactionData.metadata);
@@ -144,6 +194,11 @@ async function applyVerifiedPayment(transactionData) {
     const paidPlanCode = transactionData.plan_code || (typeof transactionData.plan === "string"
       ? transactionData.plan
       : transactionData.plan?.plan_code || metadata.planCode || "");
+    const currentBusiness = businessSnap.data();
+    const tierOneEligible = isTierOneVerificationEligible(currentBusiness);
+    const verificationLevel = currentBusiness.tier2Verified === true || currentBusiness.physicalVerified === true
+      ? VERIFICATION_LEVELS.TIER_2
+      : VERIFICATION_LEVELS.TIER_1;
     transaction.set(paymentRef, {
       ownerUid: uid,
       businessId: uid,
@@ -155,16 +210,33 @@ async function applyVerifiedPayment(transactionData) {
       status: "success",
       createdAt: verifiedAt
     });
-    transaction.set(businessRef, {
-      isTopVerified: true,
-      verified: true,
-      verifiedBadge: true,
-      verifiedAt,
-      verifiedUntil,
-      verifiedExpiresAt: verifiedUntil,
-      badgeExpiresAt: verifiedUntil,
-      topVerifiedPaymentReference: transactionData.reference
-    }, { merge: true });
+    transaction.set(businessRef, tierOneEligible
+      ? {
+          isTopVerified: true,
+          verified: true,
+          verifiedBadge: true,
+          verifiedAt,
+          verifiedUntil,
+          verifiedExpiresAt: verifiedUntil,
+          badgeExpiresAt: verifiedUntil,
+          badge_expires_at: verifiedUntil,
+          tier1Verified: true,
+          tier1VerificationEligible: true,
+          tier1VerifiedAt: verifiedAt,
+          tier1VerificationPending: false,
+          verification_level: verificationLevel,
+          verificationLevel,
+          topVerifiedPaymentReference: transactionData.reference
+        }
+      : {
+          tier1Verified: false,
+          tier1VerificationEligible: false,
+          tier1VerificationPending: true,
+          tier1RequirementsCheckedAt: verifiedAt,
+          verification_level: verificationLevelFor(currentBusiness),
+          verificationLevel: verificationLevelFor(currentBusiness),
+          topVerifiedPaymentReference: transactionData.reference
+        }, { merge: true });
     if (intentSnap.exists) {
       transaction.set(intentRef, {
         status: "completed",
@@ -176,7 +248,7 @@ async function applyVerifiedPayment(transactionData) {
         lastPaidAt: verifiedAt
       }, { merge: true });
     }
-    return { alreadyApplied: false };
+    return { alreadyApplied: false, activated: tierOneEligible };
   });
 }
 
@@ -201,14 +273,19 @@ exports.beginTopVerifiedCheckout = onCall({ secrets: [paystackSecret] }, async (
   if (typeof email !== "string" || !email.includes("@")) {
     throw new HttpsError("failed-precondition", "Add a valid email address to your account before checkout.");
   }
+  const tierOneEligible = isTierOneVerificationEligible(businessSnap.data());
   const oneTimeAmountKobo = configuredOneTimeAmountKobo();
   if (request.data?.optionsOnly === true) {
     return {
       publicKey,
       planCode,
       amount: TOP_VERIFIED_AMOUNT_KOBO,
-      oneTimeAmountKobo
+      oneTimeAmountKobo,
+      tierOneEligible
     };
+  }
+  if (!tierOneEligible) {
+    throw new HttpsError("failed-precondition", "Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
   }
   const paymentType = request.data?.paymentType === "one-time" ? "one-time" : "monthly";
   if (paymentType === "one-time" && !oneTimeAmountKobo) {
@@ -665,7 +742,8 @@ exports.publishBusinessProfile = onCall(async (request) => {
       phoneNormalized: phones[0],
       whatsappNormalized: phones[1] || phones[0],
       contactVerified: true,
-      contactVerifiedAt: FieldValue.serverTimestamp()
+      contactVerifiedAt: FieldValue.serverTimestamp(),
+      ...verificationFields(currentBusinessSnap.data())
     };
     let credited = false;
     const referrerIndex = 1 + claimRefs.length + oldClaimRefs.length;
@@ -747,8 +825,14 @@ exports.claimReferralReward = onCall(async (request) => {
     if (claimableReferrals < 15) {
       throw new HttpsError("failed-precondition", "You need 15 more verified referrals to claim this badge.");
     }
+    if (!isTierOneVerificationEligible(business)) {
+      throw new HttpsError("failed-precondition", "Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
+    }
     const verifiedAt = Timestamp.now();
     const verifiedUntil = Timestamp.fromMillis(verifiedAt.toMillis() + TOP_VERIFIED_DAYS_MS);
+    const verificationLevel = business.tier2Verified === true || business.physicalVerified === true
+      ? VERIFICATION_LEVELS.TIER_2
+      : VERIFICATION_LEVELS.TIER_1;
     transaction.update(businessRef, {
       referralRewardsClaimed: rewardsClaimed + 1,
       claimableReferrals: claimableReferrals - 15,
@@ -758,9 +842,94 @@ exports.claimReferralReward = onCall(async (request) => {
       verifiedAt,
       verifiedUntil,
       verifiedExpiresAt: verifiedUntil,
-      badgeExpiresAt: verifiedUntil
+      badgeExpiresAt: verifiedUntil,
+      badge_expires_at: verifiedUntil,
+      tier1Verified: true,
+      tier1VerificationEligible: true,
+      tier1VerifiedAt: verifiedAt,
+      tier1VerificationPending: false,
+      verification_level: verificationLevel,
+      verificationLevel
     });
     return { verifiedUntil: verifiedUntil.toMillis() };
+  });
+});
+
+exports.trackBusinessEngagement = onCall(async (request) => {
+  const businessId = getString(request.data?.businessId, "Business", 128);
+  const sessionKey = getString(request.data?.sessionKey, "Engagement session", 160);
+  const type = getString(request.data?.type, "Engagement type", 32);
+  if (!ENGAGEMENT_TYPES.includes(type)) {
+    throw new HttpsError("invalid-argument", "Choose a valid engagement type.");
+  }
+  const isProfileView = type === "profile_view";
+  const businessRef = db.collection("businesses").doc(businessId);
+  const engagementRef = db.collection("business_engagement_events")
+    .doc(safeDocumentId(`${businessId}:${type}:${sessionKey}`));
+  const inquiryEventRef = db.collection("buyer_inquiry_events")
+    .doc(safeDocumentId(`${businessId}:${sessionKey}`));
+  return db.runTransaction(async (transaction) => {
+    const refs = isProfileView
+      ? [businessRef, engagementRef]
+      : [businessRef, engagementRef, inquiryEventRef];
+    const snapshots = await transaction.getAll(...refs);
+    const businessSnap = snapshots[0];
+    const engagementSnap = snapshots[1];
+    const inquirySnap = isProfileView ? null : snapshots[2];
+    if (!businessSnap.exists) throw new HttpsError("not-found", "This business listing is no longer available.");
+    const business = businessSnap.data();
+    if (isProfileView && engagementSnap.exists) {
+      return {
+        counted: false,
+        type,
+        profile_views: readEngagementCount(business, "profile_views", "profileViews")
+      };
+    }
+    const now = FieldValue.serverTimestamp();
+    const updates = {};
+    if (isProfileView) {
+      updates.profile_views = readEngagementCount(business, "profile_views", "profileViews") + 1;
+      updates.profileViews = updates.profile_views;
+      updates.last_profile_view_at = now;
+    } else {
+      const [snakeField, camelField] = CLICK_COUNTER_FIELDS[type];
+      updates[snakeField] = readEngagementCount(business, snakeField, camelField) + 1;
+      updates[camelField] = updates[snakeField];
+      const inquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries") + 1;
+      updates.buyer_inquiries = inquiries;
+      updates.buyerInquiries = inquiries;
+      updates.last_inquiry_at = now;
+      updates.lastBuyerInquiryAt = now;
+      const monthKey = engagementMonthKey();
+      updates.buyer_inquiries_month = business.inquiry_month_key === monthKey
+        ? Number(business.buyer_inquiries_month || 0) + 1
+        : 1;
+      updates.inquiry_month_key = monthKey;
+      if (!inquirySnap?.exists) {
+        transaction.set(inquiryEventRef, {
+          businessId,
+          type,
+          createdAt: now
+        });
+      }
+    }
+    const previousEngagement = engagementSnap?.exists ? engagementSnap.data() : null;
+    transaction.set(engagementRef, {
+      businessId,
+      type,
+      count: Number(previousEngagement?.count || 0) + 1,
+      firstAt: previousEngagement?.firstAt || now,
+      updatedAt: now
+    }, { merge: true });
+    transaction.set(businessRef, updates, { merge: true });
+    return {
+      counted: true,
+      type,
+      profile_views: updates.profile_views ?? readEngagementCount(business, "profile_views", "profileViews"),
+      buyer_inquiries: updates.buyer_inquiries ?? readEngagementCount(business, "buyer_inquiries", "buyerInquiries"),
+      whatsapp_clicks: updates.whatsapp_clicks ?? readEngagementCount(business, "whatsapp_clicks", "whatsappClicks"),
+      call_clicks: updates.call_clicks ?? readEngagementCount(business, "call_clicks", "callClicks")
+    };
   });
 });
 
@@ -777,13 +946,15 @@ exports.recordBuyerInquiry = onCall(async (request) => {
     if (!businessSnap.exists) throw new HttpsError("not-found", "This business listing is no longer available.");
     if (eventSnap.exists) return { counted: false };
     const business = businessSnap.data();
-    const inquiryCount = Number(business.buyerInquiries ?? business.inquiriesCount ?? 0) + 1;
+    const inquiryCount = readEngagementCount(business, "buyer_inquiries", "buyerInquiries") + 1;
     transaction.set(eventRef, {
       businessId,
       createdAt: FieldValue.serverTimestamp()
     });
     transaction.set(businessRef, {
+      buyer_inquiries: inquiryCount,
       buyerInquiries: inquiryCount,
+      last_inquiry_at: FieldValue.serverTimestamp(),
       lastBuyerInquiryAt: FieldValue.serverTimestamp()
     }, { merge: true });
     return { counted: true, buyerInquiries: inquiryCount };
@@ -801,10 +972,9 @@ exports.expireMyTopVerifiedBadge = onCall(async (request) => {
     if (business.isTopVerified !== true || !Number.isFinite(expiry) || expiry > Date.now()) {
       return { expired: false };
     }
+    if (business.paystackSubscriptionStatus === "active") return { expired: false };
     transaction.update(businessRef, {
-      isTopVerified: false,
-      verified: false,
-      verifiedBadge: false,
+      ...downgradeBadgeFields(business, expiry),
       topVerifiedExpiredAt: FieldValue.serverTimestamp()
     });
     return { expired: true };
@@ -884,40 +1054,108 @@ exports.reportBusinessListing = onCall(async (request) => {
   });
 });
 
-exports.expireTopVerifiedBadges = onSchedule("every 60 minutes", async () => {
-  const now = Date.now();
-  let lastDocument = null;
-  let expiredCount = 0;
-  while (true) {
-    let activeBadgesQuery = db.collection("businesses")
-      .where("isTopVerified", "==", true)
-      .limit(500);
-    if (lastDocument) activeBadgesQuery = activeBadgesQuery.startAfter(lastDocument);
-    const snapshot = await activeBadgesQuery.get();
-    if (snapshot.empty) break;
+function downgradeBadgeFields(business, expiry) {
+  const verificationLevel = business.tier2Verified === true || business.physicalVerified === true
+    ? VERIFICATION_LEVELS.TIER_2
+    : VERIFICATION_LEVELS.STANDARD;
+  return {
+    isTopVerified: false,
+    verified: false,
+    verifiedBadge: false,
+    tier1Verified: false,
+    verification_level: verificationLevel,
+    verificationLevel,
+    badge_expires_at: Number.isFinite(expiry) ? Timestamp.fromMillis(expiry) : null,
+    topVerifiedExpiredAt: FieldValue.serverTimestamp()
+  };
+}
 
-    const batch = db.batch();
-    let batchCount = 0;
-    for (const businessDoc of snapshot.docs) {
-      const business = businessDoc.data();
-      const expiryTime = getVerifiedExpiryMillis(business);
-      if (Number.isFinite(expiryTime) && expiryTime > now) continue;
-      batch.update(businessDoc.ref, {
-        isTopVerified: false,
-        verified: false,
-        verifiedBadge: false,
-        topVerifiedExpiredAt: FieldValue.serverTimestamp()
-      });
-      batchCount += 1;
+async function runBadgeLifecycle(now = Date.now()) {
+  const snapshot = await db.collection("businesses").get();
+  let expiredCount = 0;
+  let renewalReminders = 0;
+  let upsellsQueued = 0;
+  for (const businessDoc of snapshot.docs) {
+    const business = { id: businessDoc.id, ...businessDoc.data() };
+    if (!business.name) continue;
+    try {
+      const expiry = getVerifiedExpiryMillis(business);
+      const city = business.hub || business.city || "your city";
+      const monthlyInquiries = Number(business.buyer_inquiries_month ?? 0);
+      const totalInquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries");
+      const profileViews = readEngagementCount(business, "profile_views", "profileViews");
+
+      if (isBadgeReminderDue(business, now)) {
+        const inquiries = monthlyInquiries || totalInquiries;
+        await queueVendorNotification({
+          business,
+          type: "renewal_reminder",
+          message: `Hello ${business.name}, your Gold ★ Top Verified badge in ${city} expires in 3 days. You received ${inquiries} buyer inquiries this month. Renew with Paystack here: ${BADGE_RENEWAL_URL}`,
+          cycleKey: String(expiry),
+          extra: {
+            renewalUrl: BADGE_RENEWAL_URL,
+            buyer_inquiries_month: inquiries,
+            badge_expires_at: new Date(expiry).toISOString()
+          }
+        });
+        await businessDoc.ref.set({
+          renewalReminderQueuedAt: FieldValue.serverTimestamp(),
+          renewalReminderExpiryAt: expiry
+        }, { merge: true });
+        renewalReminders += 1;
+      }
+
+      if (isBadgeExpiryDue(business, now)) {
+        await queueVendorNotification({
+          business,
+          type: "badge_expired",
+          message: `Hello ${business.name}, your Gold ★ Top Verified badge has expired and ${business.name} has lost its pinned #1 priority spot in ${city}. Reactivate with Paystack here: ${BADGE_RENEWAL_URL}`,
+          cycleKey: String(expiry),
+          extra: {
+            renewalUrl: BADGE_RENEWAL_URL,
+            badge_expires_at: new Date(expiry).toISOString()
+          }
+        });
+        await businessDoc.ref.set({
+          ...downgradeBadgeFields(business, expiry),
+          badgeExpiryNoticeQueuedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        expiredCount += 1;
+      }
+
+      if (isProofOfDemandUpsellDue(business)) {
+        await queueVendorNotification({
+          business,
+          type: "proof_of_demand_upsell",
+          message: `Hello ${business.name}, buyers on SwiftFind HQ viewed your shop ${profileViews} times recently—while Top Verified shops in ${city} capture 5x more direct WhatsApp leads. Lock in your Gold ★ Top Verified badge for ₦5,000/month here: ${BADGE_UPGRADE_URL}`,
+          cycleKey: "once",
+          extra: {
+            profile_views: profileViews,
+            buyer_inquiries: totalInquiries,
+            upgradeUrl: BADGE_UPGRADE_URL
+          }
+        });
+        await businessDoc.ref.set({
+          proofOfDemandUpsellQueuedAt: FieldValue.serverTimestamp()
+        }, { merge: true });
+        upsellsQueued += 1;
+      }
+    } catch (error) {
+      logger.error("Badge lifecycle failed for business", { businessId: businessDoc.id, error });
     }
-    if (batchCount) {
-      await batch.commit();
-      expiredCount += batchCount;
-    }
-    lastDocument = snapshot.docs[snapshot.docs.length - 1];
-    if (snapshot.size < 500) break;
   }
-  if (expiredCount) logger.info("Expired Top Verified badges", { count: expiredCount });
+  logger.info("Badge lifecycle run finished", {
+    expiredCount,
+    renewalReminders,
+    upsellsQueued,
+    threshold: PROOF_OF_DEMAND_THRESHOLD,
+    reminderWindowMs: BADGE_EXPIRY_REMINDER_WINDOW_MS
+  });
+  return { expiredCount, renewalReminders, upsellsQueued };
+}
+
+exports.expireTopVerifiedBadges = onSchedule({ schedule: "every 24 hours", timeZone: "Africa/Lagos" }, async () => {
+  await runBadgeLifecycle();
 });
 
 exports.sitemap = onRequest(async (request, response) => {
@@ -927,46 +1165,10 @@ exports.sitemap = onRequest(async (request, response) => {
   }
   try {
     const snapshot = await db.collection("businesses").get();
-    const businesses = snapshot.docs
-      .map((item) => ({ id: item.id, ...item.data() }))
-      .filter((business) => business.published !== false && typeof business.name === "string" && business.name.trim());
-    const cities = new Set();
-    const categories = new Set();
-    const pairs = new Set();
-    const urls = new Set(["https://swiftfindhq.com.ng/"]);
-    const slug = (value) => String(value || "")
-      .toLowerCase()
-      .replace(/&/g, " ")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    for (const business of businesses) {
-      const city = String(business.hub || business.city || "").trim();
-      const category = String(business.category || "").trim();
-      const citySlug = slug(city);
-      const categorySlug = slug(category);
-      if (citySlug) cities.add(citySlug);
-      if (categorySlug) categories.add(categorySlug);
-      if (citySlug && categorySlug) pairs.add(`/${citySlug}/${categorySlug}`);
-      const businessPath = `/business/${slug(business.name) || "profile"}?id=${encodeURIComponent(business.id)}`;
-      urls.add(`https://swiftfindhq.com.ng${businessPath}`);
-    }
-    for (const city of cities) urls.add(`https://swiftfindhq.com.ng/${city}`);
-    for (const category of categories) urls.add(`https://swiftfindhq.com.ng/category/${category}`);
-    for (const pair of pairs) urls.add(`https://swiftfindhq.com.ng${pair}`);
-    const escapeXml = (value) => String(value).replace(/[<>&'"]/g, (character) => ({
-      "<": "&lt;",
-      ">": "&gt;",
-      "&": "&amp;",
-      "'": "&apos;",
-      '"': "&quot;"
-    })[character]);
-    const body = `<?xml version="1.0" encoding="UTF-8"?>\n` +
-      `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
-      [...urls].map((url) => `  <url><loc>${escapeXml(url)}</loc></url>`).join("\n") +
-      `\n</urlset>`;
+    const businesses = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
     response.set("Content-Type", "application/xml; charset=utf-8");
     response.set("Cache-Control", "public, max-age=300");
-    response.status(200).send(body);
+    response.status(200).send(buildSitemapXml(businesses));
   } catch (error) {
     logger.error("Could not generate the business sitemap", error);
     response.status(500).send("Could not generate sitemap.");

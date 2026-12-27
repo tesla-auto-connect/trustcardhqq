@@ -18,6 +18,10 @@
   <meta property="og:url" content="https://swiftfindhq.com.ng" />
   <meta property="og:image" content="https://swiftfindhq.com.ng/share.jpg" />
   <meta property="og:locale" content="en_NG" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SwiftFind HQ | Global Verified Business Directory" />
+  <meta name="twitter:description" content="Find trusted shops, verified vendors, and skilled handwork worldwide. Chat directly on WhatsApp with zero middleman fees." />
+  <meta name="twitter:image" content="https://swiftfindhq.com.ng/share.jpg" />
   
   <script type="application/ld+json">
   {
@@ -227,14 +231,31 @@
       <button id="upgrade-btn" onclick="openVerifyModal()" class="gold-badge font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">Upgrade to ★ Top Verified</button>
     </div>
 
-    <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
-      <div>
-        <p class="text-xs font-semibold text-slate-500">Buyer inquiries</p>
-        <p class="text-2xl font-extrabold text-slate-900"><span id="owner-inquiries-count">0</span></p>
+    <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div class="grid grid-cols-2 gap-4 flex-1 sm:grid-cols-4">
+          <div>
+            <p class="text-xs font-semibold text-slate-500">Profile views</p>
+            <p class="text-2xl font-extrabold text-slate-900"><span id="owner-profile-views-count">0</span></p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-slate-500">Buyer inquiries</p>
+            <p class="text-2xl font-extrabold text-slate-900"><span id="owner-inquiries-count">0</span></p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-slate-500">WhatsApp clicks</p>
+            <p class="text-2xl font-extrabold text-emerald-700"><span id="owner-whatsapp-clicks-count">0</span></p>
+          </div>
+          <div>
+            <p class="text-xs font-semibold text-slate-500">Call clicks</p>
+            <p class="text-2xl font-extrabold text-slate-700"><span id="owner-call-clicks-count">0</span></p>
+          </div>
+        </div>
+        <button id="copy-verification-link" type="button" onclick="copyVerificationLink()" class="hidden bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">
+          Copy Verification Link
+        </button>
       </div>
-      <button id="copy-verification-link" type="button" onclick="copyVerificationLink()" class="hidden bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">
-        Copy Verification Link
-      </button>
+      <p class="mt-3 text-[11px] text-slate-500">Buyer inquiries combine WhatsApp and Call Direct taps and update in real time.</p>
     </div>
 
     <div id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -245,16 +266,32 @@
       <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Claim Free 30-Day ★ Top Verified Badge</button>
     </div>
 
-    <section class="mb-5 grid gap-3 md:grid-cols-2" aria-label="Verification options">
-      <article class="rounded-2xl border border-slate-200 bg-white p-4">
-        <h2 class="text-sm font-extrabold text-slate-900">Tier 1 · Digital Verified (included with badge)</h2>
-        <p class="mt-1 text-xs text-slate-600">Instant CAC RC/BN format checks and a live shop photo or video link on your public profile.</p>
-      </article>
-      <article class="rounded-2xl border border-amber-300 bg-amber-50 p-4">
-        <h2 class="text-sm font-extrabold text-slate-900">Tier 2 · Physical Shop Inspection</h2>
-        <p class="mt-1 text-xs text-slate-600">One-time ₦20,000 Paystack checkout, followed by a shop address and preferred inspection window intake.</p>
-        <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">Book inspection</button>
-      </article>
+    <section class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">Verification Level</h2>
+        <span id="owner-verification-reason" class="text-[11px] text-slate-500">Add your CAC number and live shop proof to unlock Tier 1.</span>
+      </div>
+      <div class="mt-3 space-y-2">
+        <div class="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+          <span class="text-xs font-bold text-slate-900">Standard Free</span>
+          <span id="owner-tier-standard-status" class="ml-auto rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Active</span>
+        </div>
+        <div class="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+          <div>
+            <span class="text-xs font-bold text-slate-900">Tier 1 · Digital Verified</span>
+            <p class="text-[10px] text-slate-500">CAC RC/BN number plus a live shop photo or shop-front video.</p>
+          </div>
+          <span id="owner-tier-1-status" class="ml-auto rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Locked</span>
+        </div>
+        <div class="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
+          <div>
+            <span class="text-xs font-bold text-slate-900">Tier 2 · Physical Shop Inspected</span>
+            <p class="text-[10px] text-slate-600">One-time ₦20,000 Paystack checkout, then a shop address and preferred inspection window intake.</p>
+          </div>
+          <span id="owner-tier-2-status" class="ml-auto rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Not inspected</span>
+        </div>
+      </div>
+      <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">Book physical inspection</button>
     </section>
 
     <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
@@ -288,15 +325,16 @@
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Optional Shop Photo</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Live shop photo (required for Tier 1)</label>
           <input id="biz-photo" type="file" accept="image/*" onchange="handlePhotoPreview(event)" class="w-full text-xs" />
           <img id="photo-preview" class="hidden mt-2 h-20 w-32 object-cover rounded-lg border" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Optional CAC Number</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">CAC RC/BN number (required for Tier 1)</label>
           <input id="biz-cac" type="text" pattern="(RC|BN)\s*-?\s*[0-9]{4,12}" title="Enter a CAC number in RC or BN format, e.g. BN 3490123" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
-          <label for="biz-shop-video-url" class="mt-3 block text-xs font-bold text-slate-700 mb-1">Live shop photo/video link (optional)</label>
+          <label for="biz-shop-video-url" class="mt-3 block text-xs font-bold text-slate-700 mb-1">Live shop-front video link (required for Tier 1)</label>
           <input id="biz-shop-video-url" type="url" placeholder="https://..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+          <p class="mt-2 text-[10px] text-slate-500">Tier 1 · Digital Verified activates only when a CAC RC/BN number and a live shop photo or video are on file.</p>
         </div>
       </div>
 
@@ -332,6 +370,30 @@
         </div>
         <div id="admin-businesses" class="mt-3 space-y-2" aria-live="polite">
           <p class="text-xs text-slate-500">Loading registered businesses...</p>
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-red-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Trust Flags · Reported Listings</h3>
+            <p class="mt-1 text-xs text-slate-500">Buyers can flag suspicious vendors directly from a business profile.</p>
+          </div>
+        </div>
+        <div id="admin-listing-reports" class="mt-3 space-y-2" aria-live="polite">
+          <p class="text-xs text-slate-500">Loading listing reports...</p>
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Vendor WhatsApp Reminder Queue</h3>
+            <p class="mt-1 text-xs text-slate-500">Badge renewal, expiry and proof-of-demand upsell messages queued by the daily engine.</p>
+          </div>
+        </div>
+        <div id="admin-notification-queue" class="mt-3 space-y-2" aria-live="polite">
+          <p class="text-xs text-slate-500">Loading vendor reminders...</p>
         </div>
       </section>
     </section>
@@ -769,7 +831,7 @@
   
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
-<script type="module" src="/owner.js?v=17"></script>
+<script type="module" src="/owner.js?v=18"></script>
   
   
 </body>
