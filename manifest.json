@@ -1,0 +1,53 @@
+{
+  "id": "/",
+  "name": "SwiftFind HQ — Verified Business Directory",
+  "short_name": "SwiftFind HQ",
+  "description": "Find verified local shops, trusted vendors, skilled artisans, and wholesale suppliers. Connect directly on WhatsApp with zero middleman fees.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "background_color": "#0B132B",
+  "theme_color": "#0B132B",
+  "orientation": "portrait-primary",
+  "lang": "en-NG",
+  "dir": "ltr",
+  "categories": ["business", "shopping", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Browse Lagos",
+      "short_name": "Lagos",
+      "url": "/lagos"
+    },
+    {
+      "name": "Broadcast a buyer request",
+      "short_name": "Get quotes",
+      "url": "/lagos?request=1"
+    },
+    {
+      "name": "My dashboard",
+      "short_name": "Dashboard",
+      "url": "/dashboard"
+    }
+  ]
+}

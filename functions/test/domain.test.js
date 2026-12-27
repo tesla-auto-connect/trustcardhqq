@@ -13,7 +13,10 @@ const {
   verificationLevelFor,
   isBadgeReminderDue,
   isBadgeExpiryDue,
-  isProofOfDemandUpsellDue
+  isProofOfDemandUpsellDue,
+  isLeadEligibleVendor,
+  selectTopVerifiedLeadVendors,
+  buildBuyerLeadMessage
 } = require("../domain");
 
 test("Top Verified listings are active only until their expiry", () => {
@@ -139,4 +142,54 @@ test("proof-of-demand upsell fires once at five views or inquiries", () => {
   assert.equal(isProofOfDemandUpsellDue({ buyerInquiries: 5 }), true);
   assert.equal(isProofOfDemandUpsellDue({ profile_views: 9, isTopVerified: true }), false);
   assert.equal(isProofOfDemandUpsellDue({ profile_views: 9, proofOfDemandUpsellQueuedAt: "yes" }), false);
+});
+
+test("buyer lead routing selects only active Top Verified shops in the matching city and category", () => {
+  const now = 10_000_000;
+  const base = {
+    category: "Phone & Laptop Repairs",
+    hub: "Lagos",
+    whatsapp: "2348031234567",
+    isTopVerified: true,
+    verifiedUntil: now + 86_400_000
+  };
+  const businesses = [
+    { ...base, name: "Alpha Phones", ratingAverage: 4.9, reviewCount: 20 },
+    { ...base, name: "Beta Repairs", ratingAverage: 4.5, reviewCount: 10 },
+    { ...base, name: "Expired Shop", verifiedUntil: now - 1 },
+    { ...base, name: "Other City", hub: "Abuja" },
+    { ...base, name: "Other Category", category: "Hair Salon & Barbing" },
+    { ...base, name: "No Contact", whatsapp: "", phone: "" },
+    { ...base, name: "Legacy Flag", isTopVerified: false, top_verified: true }
+  ];
+  const selected = selectTopVerifiedLeadVendors(businesses, {
+    city: "lagos",
+    category: "phone and laptop repairs"
+  }, now);
+  assert.deepEqual(selected.map((business) => business.name), ["Alpha Phones", "Beta Repairs", "Legacy Flag"]);
+  assert.equal(selected.length <= 5, true);
+  assert.equal(isLeadEligibleVendor(businesses[2], now), false);
+  assert.equal(isLeadEligibleVendor(businesses[5], now), false);
+  assert.equal(isLeadEligibleVendor({ top_verified: true, hub: "Lagos", whatsapp: "2348031234567" }, now), true);
+});
+
+test("buyer lead selection caps at five vendors and builds the WhatsApp alert", () => {
+  const now = 10_000_000;
+  const businesses = Array.from({ length: 8 }, (_, index) => ({
+    name: `Shop ${index + 1}`,
+    category: "Auto Mechanic & Rewire",
+    hub: "Enugu",
+    whatsapp: "2348031234567",
+    isTopVerified: true,
+    verifiedUntil: now + 86_400_000,
+    ratingAverage: 5 - index / 10
+  }));
+  const selected = selectTopVerifiedLeadVendors(businesses, { city: "Enugu", category: "Auto Mechanic & Rewire" }, now);
+  assert.equal(selected.length, 5);
+  assert.equal(selected[0].name, "Shop 1");
+  assert.equal(selected[4].name, "Shop 5");
+  assert.equal(
+    buildBuyerLeadMessage({ city: "Enugu", requestDetails: "Fix alternator today", buyerPhone: "2348031234567" }),
+    "New Verified Buyer Lead in Enugu: 'Fix alternator today' — Message buyer directly on WhatsApp: https://wa.me/2348031234567"
+  );
 });
