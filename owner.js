@@ -2483,6 +2483,7 @@ window.openVerifyModal = () => {
       feedback.classList.remove("hidden");
     }
   }).catch((error) => {
+    console.error("[SwiftFind] Could not load Top Verified checkout options", error);
     const feedback = document.getElementById("payment-feedback");
     if (feedback) {
       feedback.textContent = error.message || "Could not load checkout options.";
@@ -2551,6 +2552,7 @@ window.startTopVerifiedCheckout = async () => {
       key: checkout.publicKey,
       email,
       amount: oneTime ? checkout.oneTimeAmountKobo : checkout.amount,
+      currency: checkout.currency || "NGN",
       ref: checkout.reference,
       ...(oneTime ? {} : { plan: checkout.planCode }),
       metadata,
@@ -2588,6 +2590,7 @@ window.startTopVerifiedCheckout = async () => {
       }
     });
   } catch (error) {
+    console.error("[SwiftFind] Top Verified checkout initialization failed", error);
     if (feedback) {
       feedback.textContent = error.message || "Could not start Paystack checkout.";
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
@@ -2764,6 +2767,7 @@ window.startServiceCheckout = async () => {
       key: checkout.publicKey,
       email: checkout.email,
       amount: checkout.amount,
+      currency: checkout.currency || "NGN",
       ref: checkout.reference,
       metadata: checkout.metadata,
       onSuccess: async (transaction) => {

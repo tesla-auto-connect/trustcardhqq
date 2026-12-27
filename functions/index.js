@@ -4,7 +4,7 @@ const { getAuth } = require("firebase-admin/auth");
 const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { onCall, onRequest, HttpsError } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
-const { defineSecret, defineString } = require("firebase-functions/params");
+const { defineString } = require("firebase-functions/params");
 const { logger } = require("firebase-functions");
 const {
   TOP_VERIFIED_AMOUNT_KOBO,
@@ -32,11 +32,26 @@ const { buildSitemapXml } = require("./sitemap");
 initializeApp();
 
 const db = getFirestore();
-const paystackSecret = defineSecret("PAYSTACK_SECRET_KEY");
 const paystackPublicKey = defineString("PAYSTACK_PUBLIC_KEY", { default: "" });
 const paystackTopVerifiedPlanCode = defineString("PAYSTACK_TOP_VERIFIED_PLAN_CODE", { default: "" });
 const paystackTopVerifiedOneTimeAmount = defineString("PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO", { default: "" });
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isValidEmail(value) {
+  return typeof value === "string" && EMAIL_REGEX.test(value.trim());
+}
+
+function paystackSecretValue() {
+  const secret = typeof process.env.PAYSTACK_SECRET_KEY === "string"
+    ? process.env.PAYSTACK_SECRET_KEY.trim()
+    : "";
+  if (!secret) {
+    console.error("[Paystack] PAYSTACK_SECRET_KEY is missing. Add it to functions/.env and redeploy functions.");
+    throw new HttpsError("failed-precondition", "PAYSTACK_SECRET_KEY is not configured. Add it to functions/.env and redeploy functions.");
+  }
+  return secret;
+}
 
 function requireUser(request) {
   const uid = request.auth?.uid;
@@ -61,10 +76,7 @@ function normalizePhone(value) {
 }
 
 async function paystackRequest(path, options = {}) {
-  const secret = paystackSecret.value();
-  if (!secret) {
-    throw new HttpsError("failed-precondition", "Paystack is not configured for this environment. Please contact support.");
-  }
+  const secret = paystackSecretValue();
   let response;
   try {
     response = await fetch(`https://api.paystack.co${path}`, {
@@ -76,45 +88,71 @@ async function paystackRequest(path, options = {}) {
       }
     });
   } catch (error) {
-    logger.error("Paystack network request failed", { path, message: error?.message, stack: error?.stack });
-    throw new HttpsError("unavailable", "The payment provider is unreachable right now. Please try again.");
+    console.error("[Paystack] Network request failed", {
+      path,
+      message: error?.message || String(error),
+      stack: error?.stack || ""
+    });
+    throw new HttpsError("unavailable", `Paystack network request failed: ${error?.message || "unknown network error"}`);
   }
-  let result;
+  let rawBody = "";
   try {
-    result = await response.json();
+    rawBody = await response.text();
   } catch (error) {
-    logger.error("Paystack returned an unreadable response", { path, status: response.status, message: error?.message });
-    throw new HttpsError("unavailable", "The payment provider returned an invalid response. Please try again.");
+    console.error("[Paystack] Could not read response body", {
+      path,
+      status: response.status,
+      message: error?.message || String(error)
+    });
+    throw new HttpsError("unavailable", `Paystack response could not be read (HTTP ${response.status}).`);
+  }
+  let result = null;
+  try {
+    result = rawBody ? JSON.parse(rawBody) : null;
+  } catch (error) {
+    console.error("[Paystack] Non-JSON response", {
+      path,
+      status: response.status,
+      statusText: response.statusText,
+      body: rawBody.slice(0, 2000),
+      message: error?.message || String(error)
+    });
+    throw new HttpsError("unavailable", `Paystack returned an invalid response (HTTP ${response.status}): ${rawBody.slice(0, 300) || "empty body"}`);
   }
   if (!response.ok || !result || result.status !== true) {
-    logger.error("Paystack API request failed", { path, status: response.status, message: result?.message });
-    if ([400, 401, 403, 404].includes(response.status)) {
-      throw new HttpsError("failed-precondition", "Paystack rejected the payment configuration. Please contact support.");
+    const paystackMessage = result?.message || "Unknown Paystack error";
+    console.error("[Paystack] API request failed", {
+      path,
+      status: response.status,
+      statusText: response.statusText,
+      message: paystackMessage,
+      response: result
+    });
+    if (response.status === 401 || response.status === 403) {
+      throw new HttpsError("failed-precondition", `Paystack authentication failed (HTTP ${response.status}): ${paystackMessage}. Check PAYSTACK_SECRET_KEY in functions/.env.`);
     }
-    throw new HttpsError("unavailable", "The payment provider could not process this request. Please try again.");
+    if ([400, 404, 422].includes(response.status)) {
+      throw new HttpsError("failed-precondition", `Paystack rejected the request (HTTP ${response.status}): ${paystackMessage}`);
+    }
+    throw new HttpsError("unavailable", `Paystack request failed (HTTP ${response.status}): ${paystackMessage}`);
   }
   return result.data;
 }
 
 function rethrowUnhandledServiceError(operation, error, message, details = {}) {
-  if (error instanceof HttpsError) {
-    if (error.code === "internal") {
-      logger.error(operation, {
-        ...details,
-        code: error.code,
-        message: error.message,
-        stack: error.stack || ""
-      });
-    }
-    throw error;
-  }
-  logger.error(operation, {
+  console.error(`[${operation}]`, {
     ...details,
-    code: error?.code || "",
+    code: error instanceof HttpsError ? error.code : error?.code || "",
     message: error?.message || String(error),
     stack: error?.stack || ""
   });
-  throw new HttpsError("unavailable", message);
+  if (error instanceof HttpsError) {
+    if (error.code === "internal") {
+      throw new HttpsError("unavailable", `${message} (${error.message})`);
+    }
+    throw error;
+  }
+  throw new HttpsError("unavailable", `${message} ${error?.message || "Unknown error."}`);
 }
 
 function safeDocumentId(value) {
@@ -331,91 +369,112 @@ async function applyVerifiedPayment(transactionData) {
   });
 }
 
-exports.beginTopVerifiedCheckout = onCall({ secrets: [paystackSecret] }, async (request) => {
-  const uid = requireUser(request);
-  const publicKey = paystackPublicKey.value();
-  const planCode = paystackTopVerifiedPlanCode.value();
-  if (!publicKey || !planCode) {
-    throw new HttpsError("failed-precondition", "Paystack public key and monthly plan code must be configured before checkout.");
-  }
-  const plan = await paystackRequest(`/plan/${encodeURIComponent(planCode)}`);
-  if (Number(plan.amount) !== TOP_VERIFIED_AMOUNT_KOBO ||
-    plan.interval !== "monthly" ||
-    (plan.currency && plan.currency !== "NGN")) {
-    throw new HttpsError("failed-precondition", "The configured Paystack plan must be ₦5,000 NGN billed monthly.");
-  }
-  const businessSnap = await db.collection("businesses").doc(uid).get();
-  if (!businessSnap.exists || businessSnap.data().ownerUid !== uid) {
-    throw new HttpsError("failed-precondition", "Publish your business profile before starting checkout.");
-  }
-  const email = request.auth.token.email || businessSnap.data().ownerEmail;
-  if (typeof email !== "string" || !email.includes("@")) {
-    throw new HttpsError("failed-precondition", "Add a valid email address to your account before checkout.");
-  }
-  const tierOneEligible = isTierOneVerificationEligible(businessSnap.data());
-  const oneTimeAmountKobo = configuredOneTimeAmountKobo();
-  if (request.data?.optionsOnly === true) {
+exports.beginTopVerifiedCheckout = onCall(async (request) => {
+  try {
+    const uid = requireUser(request);
+    const publicKey = paystackPublicKey.value();
+    const planCode = paystackTopVerifiedPlanCode.value();
+    if (!publicKey || !planCode) {
+      throw new HttpsError("failed-precondition", "Paystack public key and monthly plan code must be configured before checkout.");
+    }
+    const businessSnap = await db.collection("businesses").doc(uid).get();
+    if (!businessSnap.exists || businessSnap.data().ownerUid !== uid) {
+      throw new HttpsError("failed-precondition", "Publish your business profile before starting checkout.");
+    }
+    const email = request.auth.token.email || businessSnap.data().ownerEmail;
+    if (!isValidEmail(email)) {
+      throw new HttpsError("failed-precondition", "Add a valid email address to your account before checkout.");
+    }
+    const tierOneEligible = isTierOneVerificationEligible(businessSnap.data());
+    const oneTimeAmountKobo = configuredOneTimeAmountKobo();
+    if (request.data?.optionsOnly === true) {
+      return {
+        publicKey,
+        planCode,
+        currency: "NGN",
+        amount: TOP_VERIFIED_AMOUNT_KOBO,
+        oneTimeAmountKobo,
+        tierOneEligible
+      };
+    }
+    const plan = await paystackRequest(`/plan/${encodeURIComponent(planCode)}`);
+    if (Number(plan.amount) !== TOP_VERIFIED_AMOUNT_KOBO ||
+      plan.interval !== "monthly" ||
+      (plan.currency && plan.currency !== "NGN")) {
+      throw new HttpsError("failed-precondition", "The configured Paystack plan must be ₦5,000 NGN billed monthly.");
+    }
+    if (!tierOneEligible) {
+      throw new HttpsError("failed-precondition", "Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
+    }
+    const paymentType = request.data?.paymentType === "one-time" ? "one-time" : "monthly";
+    if (paymentType === "one-time" && !oneTimeAmountKobo) {
+      throw new HttpsError("failed-precondition", "The one-time badge option is not configured.");
+    }
+    const reference = randomBytes(18).toString("hex");
+    const amount = paymentType === "one-time" ? oneTimeAmountKobo : TOP_VERIFIED_AMOUNT_KOBO;
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      throw new HttpsError("failed-precondition", "The Top Verified amount must be a positive integer in kobo.");
+    }
+    const purpose = paymentType === "one-time" ? "top_verified_30_day" : "top_verified_monthly";
+    await db.collection("payment_intents").doc(safeDocumentId(reference)).create({
+      kind: "top_verified",
+      ownerUid: uid,
+      amount,
+      currency: "NGN",
+      purpose,
+      planCode: paymentType === "one-time" ? "" : planCode,
+      status: "pending",
+      createdAt: FieldValue.serverTimestamp()
+    });
     return {
       publicKey,
       planCode,
-      amount: TOP_VERIFIED_AMOUNT_KOBO,
-      oneTimeAmountKobo,
-      tierOneEligible
+      currency: "NGN",
+      amount,
+      paymentType,
+      purpose,
+      reference,
+      oneTimeAmountKobo
     };
+  } catch (error) {
+    rethrowUnhandledServiceError("beginTopVerifiedCheckout failed", error, "Could not initialize Top Verified checkout.", {
+      uid: request.auth?.uid || "",
+      paymentType: request.data?.paymentType || ""
+    });
   }
-  if (!tierOneEligible) {
-    throw new HttpsError("failed-precondition", "Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
-  }
-  const paymentType = request.data?.paymentType === "one-time" ? "one-time" : "monthly";
-  if (paymentType === "one-time" && !oneTimeAmountKobo) {
-    throw new HttpsError("failed-precondition", "The one-time badge option is not configured.");
-  }
-  const reference = randomBytes(18).toString("hex");
-  const amount = paymentType === "one-time" ? oneTimeAmountKobo : TOP_VERIFIED_AMOUNT_KOBO;
-  const purpose = paymentType === "one-time" ? "top_verified_30_day" : "top_verified_monthly";
-  await db.collection("payment_intents").doc(safeDocumentId(reference)).create({
-    kind: "top_verified",
-    ownerUid: uid,
-    amount,
-    purpose,
-    planCode: paymentType === "one-time" ? "" : planCode,
-    status: "pending",
-    createdAt: FieldValue.serverTimestamp()
-  });
-  return {
-    publicKey,
-    planCode,
-    amount,
-    paymentType,
-    purpose,
-    reference,
-    oneTimeAmountKobo
-  };
 });
 
-exports.verifyTopVerifiedPayment = onCall({ secrets: [paystackSecret] }, async (request) => {
-  const uid = requireUser(request);
-  const reference = getString(request.data?.reference, "Payment reference", 128);
-  const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
-  const metadata = parseMetadata(transactionData.metadata);
-  if (metadata.ownerUid !== uid) {
-    throw new HttpsError("permission-denied", "This payment belongs to a different account.");
+exports.verifyTopVerifiedPayment = onCall(async (request) => {
+  try {
+    const uid = requireUser(request);
+    const reference = getString(request.data?.reference, "Payment reference", 128);
+    const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
+    const metadata = parseMetadata(transactionData.metadata);
+    if (metadata.ownerUid !== uid) {
+      throw new HttpsError("permission-denied", "This payment belongs to a different account.");
+    }
+    return await applyVerifiedPayment(transactionData);
+  } catch (error) {
+    rethrowUnhandledServiceError("verifyTopVerifiedPayment failed", error, "Payment was received, but the Top Verified badge could not be saved yet. Please retry verification; do not pay again.", {
+      uid: request.auth?.uid || ""
+    });
   }
-  return applyVerifiedPayment(transactionData);
 });
 
-// This callable only needs the public key, so it must not bind PAYSTACK_SECRET_KEY.
-// A missing secret made the whole function fail before the handler could return a useful error.
+// This callable only needs the public key, so it must not require PAYSTACK_SECRET_KEY.
+// A missing secret must never stop a service checkout before the handler can explain why.
 exports.beginServiceCheckout = onCall(async (request) => {
   const service = request.data?.service;
   try {
     const serviceName = getString(service, "Service", 100);
     const amount = SERVICE_PRICES_KOBO[serviceName];
-    if (!amount) throw new HttpsError("invalid-argument", "Choose a supported service.");
+    if (!amount || !Number.isSafeInteger(amount) || amount <= 0) {
+      throw new HttpsError("invalid-argument", "Choose a supported service.");
+    }
     const publicKey = paystackPublicKey.value();
     if (!publicKey) throw new HttpsError("failed-precondition", "Paystack public key must be configured before checkout.");
     const email = getString(request.data?.email, "Email address", 254);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!isValidEmail(email)) {
       throw new HttpsError("invalid-argument", "Enter a valid email address.");
     }
     const businessName = getString(request.data?.businessName, "Business name", 120);
@@ -430,6 +489,7 @@ exports.beginServiceCheckout = onCall(async (request) => {
       kind: "paid_service",
       service: serviceName,
       amount,
+      currency: "NGN",
       email,
       businessName,
       city,
@@ -441,6 +501,7 @@ exports.beginServiceCheckout = onCall(async (request) => {
     await db.collection("payment_intents").doc(safeDocumentId(reference)).create(intent);
     return {
       publicKey,
+      currency: "NGN",
       amount,
       reference,
       service: serviceName,
@@ -529,7 +590,7 @@ async function applyPaidServicePayment(transactionData) {
   });
 }
 
-exports.verifyPaidServicePayment = onCall({ secrets: [paystackSecret] }, async (request) => {
+exports.verifyPaidServicePayment = onCall(async (request) => {
   try {
     const reference = getString(request.data?.reference, "Payment reference", 128);
     const transactionData = await paystackRequest(`/transaction/verify/${encodeURIComponent(reference)}`);
@@ -663,13 +724,23 @@ async function applySubscriptionEvent(event) {
   });
 }
 
-exports.paystackWebhook = onRequest({ secrets: [paystackSecret] }, async (request, response) => {
+exports.paystackWebhook = onRequest(async (request, response) => {
   const signature = request.get("x-paystack-signature");
   if (!signature || !/^[a-f0-9]{128}$/i.test(signature) || !request.rawBody) {
     response.status(400).send("Missing Paystack signature or body.");
     return;
   }
-  const expected = createHmac("sha512", paystackSecret.value()).update(request.rawBody).digest();
+  let secret;
+  try {
+    secret = paystackSecretValue();
+  } catch (error) {
+    console.error("[paystackWebhook] Paystack secret is missing", {
+      message: error?.message || String(error)
+    });
+    response.status(500).send("Paystack webhook secret is not configured.");
+    return;
+  }
+  const expected = createHmac("sha512", secret).update(request.rawBody).digest();
   const actual = Buffer.from(signature, "hex");
   if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
     response.status(401).send("Invalid signature.");
@@ -702,8 +773,14 @@ exports.paystackWebhook = onRequest({ secrets: [paystackSecret] }, async (reques
     }
     response.status(200).send("Processed.");
   } catch (error) {
-    logger.error("Could not apply Paystack webhook payment", error);
-    response.status(error instanceof HttpsError ? 400 : 500).send("Could not verify payment.");
+    console.error("[paystackWebhook] Could not apply Paystack webhook payment", {
+      event: event?.event || "",
+      reference: event?.data?.reference || "",
+      code: error instanceof HttpsError ? error.code : error?.code || "",
+      message: error?.message || String(error),
+      stack: error?.stack || ""
+    });
+    response.status(error instanceof HttpsError ? 400 : 500).send(error?.message || "Could not verify payment.");
   }
 });
 

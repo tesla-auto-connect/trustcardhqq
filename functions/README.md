@@ -8,26 +8,36 @@ collections; protected business fields are written only with the Admin SDK.
 ## Paystack setup
 
 Create a monthly ₦5,000 NGN plan in Paystack and note its plan code. The
-automatic GitHub deployment reads `PAYSTACK_PUBLIC_KEY` and
-`PAYSTACK_TOP_VERIFIED_PLAN_CODE` from repository Actions variables and writes
-them to an ignored `.env.swiftfind-cacc3` file during deployment. Set those
-variables before merging. For a local/manual deployment, use an untracked
-`.env.swiftfind-cacc3` file in this directory:
+Functions code reads `PAYSTACK_SECRET_KEY` from `process.env`, so local/manual
+deployments use `functions/.env`:
 
 ```dotenv
+PAYSTACK_SECRET_KEY=sk_live_...
 PAYSTACK_PUBLIC_KEY=pk_live_...
 PAYSTACK_TOP_VERIFIED_PLAN_CODE=PLN_...
+PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO=500000
 ```
 
-For an optional one-time 30-day badge checkout, also set the
-`PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO` repository Actions variable (or
-local parameter) to its NGN amount in kobo. If it is unset, only the monthly
-subscription is offered. Never put the Paystack secret key in an environment
-file or client source. Store it as a Firebase secret:
+`functions/.env` is gitignored. Keep its permissions at `600`, never commit it,
+and never paste the secret into client-side code. For CI, add
+`PAYSTACK_SECRET_KEY` as a GitHub Actions secret; the deploy workflow writes it
+to the ignored `.env.swiftfind-cacc3` file at deploy time.
+
+For an optional one-time 30-day badge checkout, set
+`PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO` to its NGN amount in kobo. If it is
+unset, only the monthly subscription is offered.
+
+Deploy only the functions after changing `.env`:
 
 ```sh
-firebase functions:secrets:set PAYSTACK_SECRET_KEY --project swiftfind-cacc3
-firebase deploy --only functions,firestore:rules,hosting --project swiftfind-cacc3
+firebase deploy --only functions --project swiftfind-cacc3
+```
+
+The CLI prints `Loaded environment variables from .env` when the file is read.
+For a full app deploy, use:
+
+```sh
+firebase deploy --only functions,hosting,firestore:rules --project swiftfind-cacc3
 ```
 
 Configure the Paystack webhook to call
@@ -43,6 +53,27 @@ Paid service prices are server-controlled: Physical Shop Verification is
 Setup is ₦15,000. Cloud Functions deployment requires the Firebase project to
 have billing and the Functions, Build, and Scheduler services enabled. The
 daily badge lifecycle job also requires Cloud Scheduler.
+
+## Paystack initialization troubleshooting
+
+All Paystack callables now read the secret from `process.env.PAYSTACK_SECRET_KEY`
+instead of binding `defineSecret`, so a missing Secret Manager value cannot fail
+the function before its handler runs. Missing configuration returns
+`failed-precondition` with a direct instruction to add the key to
+`functions/.env`.
+
+`paystackRequest` logs the exact failure under `[Paystack]`:
+
+- network failure: request path, error message, and stack;
+- non-JSON response: HTTP status, status text, and a body snippet;
+- API rejection: HTTP status, Paystack `message`, and the full response object.
+
+Paystack amounts are always sent in kobo. Top Verified uses
+`TOP_VERIFIED_AMOUNT_KOBO` (500000 = ₦5,000), and paid services use
+`SERVICE_PRICES_KOBO`. The client sends `currency: "NGN"` to Paystack Inline,
+and the server verifies `transactionData.currency === "NGN"` before activating a
+badge or service order. Both checkout paths validate the customer email before
+creating a payment intent.
 
 ## Service checkout troubleshooting
 
