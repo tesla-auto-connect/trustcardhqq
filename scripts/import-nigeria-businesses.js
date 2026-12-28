@@ -327,6 +327,33 @@ function findExisting(candidate, index) {
   return byName.length === 1 ? byName[0] : null;
 }
 
+async function normalizeExistingPhones(db, index, options) {
+  let normalized = 0;
+  for (const { id, data } of index.byId.values()) {
+    if (data.claimed === true || data.ownerUid) continue;
+    const rawPhone = String(data.phone || "").trim();
+    const rawWhatsapp = String(data.whatsapp || "").trim();
+    const cleanPhone = rawPhone ? sanitizeNigerianPhone(rawPhone) : "";
+    const cleanWhatsapp = rawWhatsapp ? sanitizeNigerianPhone(rawWhatsapp) : "";
+    const nextPhone = cleanPhone || cleanWhatsapp;
+    const nextWhatsapp = cleanWhatsapp || cleanPhone;
+    if (!nextPhone && !nextWhatsapp) continue;
+    const updates = {};
+    if (nextPhone && nextPhone !== rawPhone) updates.phone = nextPhone;
+    if (nextWhatsapp && nextWhatsapp !== rawWhatsapp) updates.whatsapp = nextWhatsapp;
+    if (!Object.keys(updates).length) continue;
+    if (!options.dryRun) {
+      updates.phone_normalized_at = FieldValue.serverTimestamp();
+      updates.updatedAt = FieldValue.serverTimestamp();
+      await db.collection("businesses").doc(id).update(updates);
+      data.phone = nextPhone || data.phone;
+      data.whatsapp = nextWhatsapp || data.whatsapp;
+    }
+    normalized += 1;
+  }
+  return normalized;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas, max ${options.maxPerArea} per area${options.dryRun ? " (dry run)" : ""}`);
@@ -356,6 +383,9 @@ async function main() {
     index = buildIndex(snapshot);
     console.log(`Loaded ${index.byId.size} existing businesses for enrichment and deduplication.`);
   }
+
+  const normalizedExisting = await normalizeExistingPhones(db, index, options);
+  if (normalizedExisting) console.log(`Normalized ${normalizedExisting} legacy phone fields to 234… mobile format.`);
 
   const seenOsm = new Set();
   const summary = [];
@@ -497,12 +527,12 @@ async function main() {
     if (i < AREAS.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
   }
 
-  console.log(`\nDone. Fetched ${totalFetched} OSM elements; ${totalCandidates} had valid mobile numbers; created ${totalCreated}, enriched ${totalEnriched}, skipped ${totalSkipped + totalDuplicates}.`);
+  console.log(`\nDone. Fetched ${totalFetched} OSM elements; ${totalCandidates} had valid mobile numbers; created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = summary.map(row => `| ${row.area} | ${row.fetched} | ${row.candidates} | ${row.created} | ${row.enriched} | ${row.failed ? "failed" : "ok"} |`).join("\n");
     require("node:fs").appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `### SwiftFind OSM import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched}**\n`
+      `### SwiftFind OSM import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting}**\n`
     );
   }
   if (db) await db.terminate();
