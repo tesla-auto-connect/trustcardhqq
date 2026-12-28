@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (74 tests)
+npm test                 # node:test suite (75 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -43,12 +43,12 @@ Firebase web SDK config already embedded in `owner.js`.
 
 ## Invariants
 
-- Escrow fee is 3% capped at ₦5,000: `ESCROW_FEE_RATE = 0.03` in
+- Escrow fee is 3% with a ₦400 minimum and ₦5,000 cap: `ESCROW_FEE_RATE = 0.03` in
   `owner.js`, the capped fee function in `firestore.rules`, and
   `ESCROW_PLATFORM_FEE_PERCENT=3`. Change all together.
 - Escrow range is NGN 500–5,000,000; buyer pays item + fee, seller receives item.
-- The 3% fee is rounded to the nearest naira and capped at ₦5,000 in client,
-  Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
+- The 3% fee is rounded to the nearest naira, with a ₦400 minimum and ₦5,000
+  cap, in client, Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
 - The Spark plan is the deployment target: browser code talks straight to
   Firestore and Paystack; there is no `/api/**` rewrite and no functions deploy.
 - Clients write `products`, `seller_kyc`, `kyc_submissions`, `claim_requests`,

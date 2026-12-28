@@ -166,6 +166,7 @@ const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
 const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
 const ESCROW_FEE_RATE = 0.03;
 const ESCROW_PLATFORM_FEE_PERCENT = 3;
+const ESCROW_FEE_MIN_NGN = 400;
 const ESCROW_FEE_CAP_NGN = 5000;
 const ESCROW_MIN_ITEM_NGN = 500;
 const ESCROW_MAX_ITEM_NGN = 5000000;
@@ -5330,7 +5331,7 @@ window.switchMarketplaceView = (view) => {
 };
 
 // ---------------------------------------------------------------------------
-// SwiftFind Escrow checkout (Paystack inline, 3% platform fee capped at ₦5,000, release PIN)
+// SwiftFind Escrow checkout (Paystack inline, 3% platform fee, min ₦400, max ₦5,000, release PIN)
 // ---------------------------------------------------------------------------
 
 const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
@@ -5350,7 +5351,7 @@ function generateEscrowPin() {
 
 function escrowFeeFor(itemPriceNgn) {
   const price = Math.max(0, Math.round(Number(itemPriceNgn) || 0));
-  return Math.min(Math.round(price * ESCROW_FEE_RATE), ESCROW_FEE_CAP_NGN);
+  return Math.min(ESCROW_FEE_CAP_NGN, Math.max(ESCROW_FEE_MIN_NGN, Math.round(price * ESCROW_FEE_RATE)));
 }
 
 function rememberPendingEscrow(order) {
@@ -5460,7 +5461,7 @@ function setEscrowFeedback(message, tone = "error") {
 
 function updateEscrowSummary() {
   const feeLabel = document.getElementById("escrow-fee-label");
-  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}% · max ₦${ESCROW_FEE_CAP_NGN.toLocaleString("en-NG")})`;
+  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}% · min ₦${ESCROW_FEE_MIN_NGN.toLocaleString("en-NG")} · max ₦${ESCROW_FEE_CAP_NGN.toLocaleString("en-NG")})`;
   const input = document.getElementById("escrow-item-price");
   const itemEl = document.getElementById("escrow-summary-item");
   const feeEl = document.getElementById("escrow-summary-fee");

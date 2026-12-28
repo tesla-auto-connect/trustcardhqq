@@ -24,10 +24,17 @@ test("escrow split keeps the buyer fee in the admin account", () => {
   assert.equal(split.platformFeePercent, 3);
 });
 
-test("escrow split rounds fractional naira fees", () => {
+test("escrow split rounds fractional naira fees and enforces the minimum", () => {
   const split = computeEscrowSplit(12345, 3);
-  assert.equal(split.platformFeeNgn, 370);
-  assert.equal(split.buyerTotalNgn, 12715);
+  assert.equal(split.platformFeeNgn, 400);
+  assert.equal(split.buyerTotalNgn, 12745);
+});
+
+test("escrow fee has a four hundred naira minimum", () => {
+  const split = computeEscrowSplit(500, 3);
+  assert.equal(split.platformFeeNgn, 400);
+  assert.equal(split.sellerNetNgn, 500);
+  assert.equal(split.buyerTotalNgn, 900);
 });
 
 test("escrow fee is capped at five thousand naira", () => {

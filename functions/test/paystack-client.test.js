@@ -143,18 +143,18 @@ test("a test-mode key is rejected before Paystack opens", () => {
 test("escrow fee and limits stay in lockstep with firestore.rules", () => {
   assert.match(ownerSource, /^const ESCROW_FEE_RATE = 0\.03;$/m);
   assert.match(ownerSource, /^const ESCROW_PLATFORM_FEE_PERCENT = 3;$/m);
+  assert.match(ownerSource, /^const ESCROW_FEE_MIN_NGN = 400;$/m);
   assert.match(ownerSource, /^const ESCROW_FEE_CAP_NGN = 5000;$/m);
   assert.match(ownerSource, /^const ESCROW_MIN_ITEM_NGN = 500;$/m);
   assert.match(ownerSource, /^const ESCROW_MAX_ITEM_NGN = 5000000;$/m);
   assert.match(rulesSource, /function escrowPlatformFee\(amount\)/);
   assert.match(rulesSource, /feeNgn == escrowPlatformFee\(request\.resource\.data\.itemPriceNgn\)/);
-  assert.match(rulesSource, /math\.min\(5000,/);
-  assert.match(rulesSource, /math\.floor\(\(amount \* 30 \+ 500\) \/ 1000\)/);
+  assert.match(rulesSource, /math\.min\(5000, math\.max\(400, math\.floor\(\(amount \* 30 \+ 500\) \/ 1000\)\)\)/);
   assert.match(rulesSource, /feePercent == 3/);
   assert.match(rulesSource, /itemPriceNgn >= 500/);
   assert.match(rulesSource, /itemPriceNgn <= 5000000/);
   assert.match(readRepoFile("functions/.env.example"), /^ESCROW_PLATFORM_FEE_PERCENT=3$/m);
-  assert.match(readRepoFile("index.html"), /SwiftFind escrow fee \(3% · max ₦5,000\)/);
+  assert.match(readRepoFile("index.html"), /SwiftFind escrow fee \(3% · min ₦400 · max ₦5,000\)/);
 });
 
 test("documented Paystack public key matches the client key", () => {

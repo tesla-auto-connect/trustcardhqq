@@ -79,7 +79,7 @@ the Admin SDK.
 
 `payoutEscrowOnRelease` watches `escrow_orders`. When a buyer confirms receipt
 (status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 3,
-capped at ₦5,000), re-checks the seller's KYC and bank-name lock, transfers the
+minimum ₦400, capped at ₦5,000), re-checks the seller's KYC and bank-name lock, transfers the
 net item price to the seller, and records the platform fee in the admin Paystack
 balance (or sends it to `ADMIN_PAYOUT_*` when configured). Three completed escrow
 sales move a seller from `probation` to `verified`; three unique reports in seven
@@ -89,8 +89,8 @@ The Blaze-only callable `verifyNinAndReleasePayout` is the strict release gate.
 It requires the seller's 11-digit NIN, live selfie, NIN-slip image and bank
 details; verifies NIMC and the 80% face match; rejects underage sellers and
 duplicate NINs; resolves the NUBAN through Paystack; requires the bank account
-name to match the NIN name; then transfers the net item price and the capped
-3% platform fee. On the Spark plan the client writes `payout_requests` for
+name to match the NIN name; then transfers the net item price and the
+3% platform fee (minimum ₦400, capped at ₦5,000). On the Spark plan the client writes `payout_requests` for
 one-click admin release instead, so the platform stays on free Firebase while
 the fund-movement function remains ready for Blaze.
 
