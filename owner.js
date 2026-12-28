@@ -375,6 +375,14 @@ function ledgerMillis(value) {
   if (typeof value.toMillis === "function") return value.toMillis();
   if (typeof value.toDate === "function") return value.toDate().getTime();
   if (value instanceof Date) return value.getTime();
+  if (typeof value === "object") {
+    // The directory cache stores listings as JSON, where a Timestamp arrives as
+    // { seconds, nanoseconds } instead of a Timestamp instance.
+    const seconds = Number(value.seconds ?? value._seconds);
+    if (!Number.isFinite(seconds)) return NaN;
+    const nanos = Number(value.nanoseconds ?? value._nanoseconds ?? 0);
+    return seconds * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
+  }
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : NaN;
 }
@@ -2920,14 +2928,7 @@ function isTopVerifiedActive(business, now = Date.now()) {
   if (business.isTopVerified !== true && business.top_verified !== true) return false;
   const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
   if (expiry === undefined || expiry === null) return false;
-  const expiryTime = expiry && typeof expiry.toMillis === "function"
-    ? expiry.toMillis()
-    : expiry && typeof expiry.toDate === "function"
-      ? expiry.toDate().getTime()
-      : expiry instanceof Date
-        ? expiry.getTime()
-        : Number(expiry);
-  return Number.isFinite(expiryTime) && expiryTime > now;
+  return ledgerMillis(expiry) > now;
 }
 
 function badgeExpiryLabel(business) {
@@ -3032,7 +3033,8 @@ function downgradedBadgeFields(business, expiryMillis) {
     verificationLevel,
     badge_expires_at: Number.isFinite(expiryMillis) ? Timestamp.fromMillis(expiryMillis) : null,
     topVerifiedExpiredAt: serverTimestamp(),
-    paystackSubscriptionStatus: "expired"
+    paystackSubscriptionStatus: "expired",
+    trust_status: "unverified"
   };
 }
 
@@ -3045,6 +3047,7 @@ async function expireOwnTopVerifiedBadge() {
   const expiry = leadExpiryMillis(business);
   if (business.isTopVerified !== true || !Number.isFinite(expiry) || expiry > Date.now()) return;
   await updateDoc(businessRef, downgradedBadgeFields(business, expiry));
+  await reloadDirectoryListing(businessRef);
   window.renderLiveDirectory();
   updateClaimTrustPreview({ reveal: false });
 }
@@ -3054,12 +3057,7 @@ function scheduleTopVerifiedExpiryRefresh(businesses) {
   const now = Date.now();
   const nextExpiry = businesses
     .filter(b => b.isTopVerified === true && (b.verifiedUntil ?? b.verifiedExpiresAt ?? b.badgeExpiresAt ?? b.badge_expires_at) != null)
-    .map(b => {
-      const expiry = b.verifiedUntil ?? b.verifiedExpiresAt ?? b.badgeExpiresAt ?? b.badge_expires_at;
-      if (typeof expiry.toMillis === "function") return expiry.toMillis();
-      if (typeof expiry.toDate === "function") return expiry.toDate().getTime();
-      return expiry instanceof Date ? expiry.getTime() : Number(expiry);
-    })
+    .map(b => ledgerMillis(b.verifiedUntil ?? b.verifiedExpiresAt ?? b.badgeExpiresAt ?? b.badge_expires_at))
     .filter(expiry => Number.isFinite(expiry) && expiry > now)
     .sort((a, b) => a - b)[0];
   if (!nextExpiry) return;
@@ -3385,8 +3383,11 @@ function startAdminControlCenter() {
             tier1Verified: false,
             verification_level: tier2Active ? "tier_2" : "standard",
             verificationLevel: tier2Active ? "tier_2" : "standard",
-            topVerifiedPaymentStatus: "revoked"
+            topVerifiedPaymentStatus: "revoked",
+            trust_status: "unverified",
+            updatedAt: serverTimestamp()
           });
+          await reloadDirectoryListing(doc(db, "businesses", businessId));
         }
         showToast(action === "activate" ? "Verified Free (Admin · ₦0)" : "Badge Revoked", action === "activate"
           ? "The badge is active for 30 days with no Paystack charge."
@@ -3492,6 +3493,39 @@ function stopAdminControlCenter() {
   if (adminExpiryCountdownTimer) clearInterval(adminExpiryCountdownTimer);
   adminExpiryCountdownTimer = null;
   document.getElementById("admin-control-center")?.classList.add("hidden");
+}
+
+// A badge write must flip the public card straight away. The directory only
+// subscribes to the first page ordered by isTopVerified, so a listing outside
+// that page would otherwise keep its stale cached copy until a full reload.
+function syncDirectoryListing(businessId, data) {
+  if (!businessId || !data) return;
+  let touched = false;
+  const merge = list => list.map(item => {
+    if ((item?.id ?? item?.docId) !== businessId) return item;
+    touched = true;
+    return { ...item, ...data, id: businessId };
+  });
+  firebaseBusinesses = merge(firebaseBusinesses);
+  additionalBusinesses = merge(additionalBusinesses);
+  if (sharedBusiness?.id === businessId) {
+    sharedBusiness = { ...sharedBusiness, ...data, id: businessId };
+    touched = true;
+  }
+  // Never rewrite the cache for a listing that is not loaded yet: an empty write
+  // would wipe the listings the next page load renders from.
+  if (!touched) return;
+  window.saveSwiftFindCache?.(firebaseBusinesses);
+  window.renderLiveDirectory();
+}
+
+async function reloadDirectoryListing(businessRef) {
+  try {
+    const fresh = await getDoc(businessRef);
+    if (fresh.exists()) syncDirectoryListing(businessRef.id, { id: businessRef.id, ...fresh.data() });
+  } catch (error) {
+    console.warn("Could not refresh the directory listing after the badge change:", error);
+  }
 }
 
 window.renderLiveDirectory = () => {
@@ -3629,19 +3663,22 @@ window.renderLiveDirectory = () => {
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
     const escrowDisabled = trustState === TRUST_STATES.SUSPENDED;
+    // One verified flag for the whole card: the stored `verified` field can lag
+    // behind an admin grant, while the ledger state is what buyers trust.
+    const cardVerified = Boolean(b.verified) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
     return `
-    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
+    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
         <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
           <span class="flex items-center gap-1 shrink-0">
-            ${b.verified ? '<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified</span>' : ''}
+            ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200" title="Buyers can pay through SwiftFind Escrow">🛡️ Escrow</span>
           </span>
         </div>
         <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${escapeHtml(b.name)}</a></h3>
-        ${!b.verified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+        ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!b.ownerUid ? "Claim This Business" : "Own this shop? Claim &amp; Verify"}</button>`
           : ""}
         <p class="mt-1 text-xs">${rating}</p>
@@ -4071,8 +4108,10 @@ async function activateSelfServeBadge(paidReference) {
     topVerifiedPaymentStatus: "paid",
     topVerifiedPaymentAt: serverTimestamp(),
     paystackSubscriptionStatus: "active",
+    trust_status: "verified",
     updatedAt: serverTimestamp()
   });
+  await reloadDirectoryListing(businessRef);
 }
 
 // Admins verify a shop for ₦0 from the dashboard or the control center. This
@@ -4112,8 +4151,10 @@ async function adminGrantVerifiedBadge(target) {
     topVerifiedPaymentStatus: "admin_grant",
     topVerifiedPaymentAt: serverTimestamp(),
     topVerifiedGrantedBy: currentUser.email || currentUser.uid,
+    trust_status: "verified",
     updatedAt: serverTimestamp()
   });
+  await reloadDirectoryListing(businessRef);
   return { businessRef, business, type, expiresAt };
 }
 

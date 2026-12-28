@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (88 tests)
+npm test                 # node:test suite (95 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -127,6 +127,23 @@ Firebase web SDK config already embedded in `owner.js`.
 - The public directory hides every business without a valid 13-digit Nigerian
   mobile number, so each visible card has a direct WhatsApp action. The
   crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
+  and `activateSelfServeBadge()` both write the full set the cards read
+  (`isTopVerified`/`top_verified`, `verified`, `verifiedBadge`, `tier1Verified`,
+  the `verifiedSince`/`verifiedUntil` trio, `verification_level`,
+  `verification_type`, `cacVerified`, `trust_status: "verified"`), then call
+  `reloadDirectoryListing()` so the rendered card flips without a reload — the
+  directory only subscribes to the first page ordered by `isTopVerified`, so a
+  listing outside it would otherwise keep a stale cached copy. Revoke and expiry
+  write `trust_status: "unverified"`.
+- Directory listings are cached in `localStorage` as JSON, so a Firestore
+  Timestamp comes back as `{ seconds, nanoseconds }`. `ledgerMillis()` in
+  `owner.js` and `app.js` understands that shape; anything that compares
+  `verifiedUntil` directly will read a live badge as expired.
+- The gold badge, amber ring and claim button on a directory card share one
+  `cardVerified` flag, and `app.js` uses `appVerifiedLevel()`/`appTrustState()`
+  mirroring `businessVerificationLevel()`, so no verified shop can render
+  "Unverified · Proceed with Caution" or "Claim This Business".
 - Business counters (`lead_clicks`, `completed_escrow_count`, `trust_status`,
   `kyc_status`, `is_google_verified`) are otherwise trusted/admin-owned. The
   rules permit +1 lead increments and first-time phone fills only.

@@ -571,3 +571,113 @@ test("the pending verification stamp clears the status and verified-since rows",
   const oldFootprint = Math.ceil(2 * (480 * Math.sin(0.16) + 62 * Math.cos(0.16)));
   assert.ok(oldFootprint > firstRowTop - constants.TRUST_CARD_PILL_BOTTOM_Y, "the old banner could not fit, which is why it overlapped");
 });
+
+// The directory cache stores listings as JSON, so Timestamps arrive as
+// { seconds, nanoseconds }. A badge must still read as active from that shape.
+test("cached listings keep their badge active after a JSON round-trip", () => {
+  const owner = readRepoFile("owner.js");
+  const sandbox = { console };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    ["ledgerMillis", "isTopVerifiedActive"].map(name => extractDeclaration(owner, name)).join("\n\n"),
+    sandbox
+  );
+  const now = Date.now();
+  const futureSeconds = Math.floor((now + 5 * 86400000) / 1000);
+
+  assert.equal(sandbox.ledgerMillis({ seconds: futureSeconds, nanoseconds: 0 }), futureSeconds * 1000);
+  assert.equal(sandbox.ledgerMillis({ seconds: futureSeconds, nanoseconds: 500000000 }), futureSeconds * 1000 + 500);
+  assert.equal(sandbox.ledgerMillis({ toMillis: () => 1234 }), 1234);
+  assert.equal(sandbox.ledgerMillis("not-a-date"), NaN);
+
+  const cached = { isTopVerified: true, verifiedUntil: { seconds: futureSeconds, nanoseconds: 0 } };
+  assert.equal(sandbox.isTopVerifiedActive(cached, now), true, "a cached Timestamp object must still be an active badge");
+  assert.equal(sandbox.isTopVerifiedActive({ top_verified: true, badge_expires_at: { seconds: futureSeconds } }, now), true);
+  assert.equal(sandbox.isTopVerifiedActive({ isTopVerified: true, verifiedUntil: { seconds: 1000 } }, now), false);
+  assert.equal(sandbox.isTopVerifiedActive({ verified: true }, now), false, "the badge still needs a live expiry");
+
+  const app = readRepoFile("app.js");
+  assert.match(app, /value\.seconds \?\? value\._seconds/, "app.js must read cached Timestamps too");
+  assert.match(app, /item\.isTopVerified !== true && item\.top_verified !== true/);
+});
+
+test("badge activation writes every field the public cards read", () => {
+  const owner = readRepoFile("owner.js");
+  const required = [
+    "isTopVerified", "top_verified", "verified", "verifiedBadge", "tier1Verified",
+    "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
+    "badgeExpiresAt", "badge_expires_at", "verification_level", "verificationLevel",
+    "verification_type", "cacVerified", "trust_status"
+  ];
+  const adminGrant = owner.slice(owner.indexOf("async function adminGrantVerifiedBadge"), owner.indexOf("async function saveTopVerifiedSubscription"));
+  const selfServe = owner.slice(owner.indexOf("async function activateSelfServeBadge"), owner.indexOf("// Admins verify a shop for ₦0 from the dashboard"));
+  for (const [label, body] of [["adminGrantVerifiedBadge", adminGrant], ["activateSelfServeBadge", selfServe]]) {
+    for (const field of required) {
+      assert.match(body, new RegExp(`\\b${field}:`), `${label} must write ${field}`);
+    }
+    assert.match(body, /await reloadDirectoryListing\(businessRef\);/, `${label} must refresh the public listing`);
+    assert.match(body, /trust_status: "verified"/, `${label} must publish the verified marker`);
+  }
+
+  // Revoking and expiring clear the marker so the card cannot stay verified.
+  assert.match(owner, /trust_status: "unverified"/);
+  const downgrade = owner.slice(owner.indexOf("function downgradedBadgeFields"), owner.indexOf("async function expireOwnTopVerifiedBadge"));
+  assert.match(downgrade, /trust_status: "unverified"/);
+});
+
+test("a badge write refreshes the rendered listing instead of waiting for a reload", () => {
+  const owner = readRepoFile("owner.js");
+  const sync = owner.slice(owner.indexOf("function syncDirectoryListing"), owner.indexOf("async function reloadDirectoryListing"));
+  assert.match(sync, /firebaseBusinesses = merge\(firebaseBusinesses\)/);
+  assert.match(sync, /additionalBusinesses = merge\(additionalBusinesses\)/);
+  assert.match(sync, /sharedBusiness = \{ \.\.\.sharedBusiness, \.\.\.data, id: businessId \}/);
+  assert.match(sync, /if \(!touched\) return;/, "an unloaded listing must not wipe the cache");
+  assert.match(sync, /window\.saveSwiftFindCache\?\.\(firebaseBusinesses\)/);
+  assert.match(sync, /window\.renderLiveDirectory\(\)/);
+
+  const reload = owner.slice(owner.indexOf("async function reloadDirectoryListing"), owner.indexOf("window.renderLiveDirectory = () => {"));
+  assert.match(reload, /await getDoc\(businessRef\)/, "the refresh must read what Firestore actually stored");
+  assert.match(reload, /syncDirectoryListing\(businessRef\.id, \{ id: businessRef\.id, \.\.\.fresh\.data\(\) \}\)/);
+
+  // The card's gold badge, amber ring and claim button share one verified flag.
+  const cardStart = owner.indexOf("grid.innerHTML = filtered.map(b => {");
+  const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
+  assert.match(card, /const cardVerified = Boolean\(b\.verified\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
+  assert.match(card, /\$\{cardVerified \? `<span class="gold-badge/);
+  assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/, "a verified shop must not offer a claim button");
+});
+
+test("app.js agrees with the dashboard about verified shops", () => {
+  const app = readRepoFile("app.js");
+  const state = app.slice(app.indexOf("function appVerifiedLevel"), app.indexOf("function appTrustLedger"));
+  for (const marker of ["verification_level", "tier1Verified", "verified === true", "verifiedBadge === true", "trust_status === \"verified\""]) {
+    assert.ok(state.includes(marker), `app.js verification state must honour ${marker}`);
+  }
+
+  const listings = app.slice(app.indexOf("function renderListings"), app.indexOf("function filterListings"));
+  assert.match(
+    listings,
+    /appTrustState\(item\) === "active_verified" \|\| item\.ownerUid \? "" : appClaimCta\(item, businessId\)/,
+    "app.js must not print Claim This Business on a verified or claimed shop"
+  );
+  assert.match(listings, /appTrustStrip\(item\)/);
+});
+
+test("the rules let a badge write publish the trust marker", () => {
+  const rules = readRepoFile("firestore.rules");
+  const admin = rules.slice(rules.indexOf("function adminFreeBadgeActivation"), rules.indexOf("function referralCounterAdjustment"));
+  assert.match(admin, /get\('trust_status', 'verified'\) in \["verified", "unverified"\]/);
+  assert.match(admin, /"cacVerified", "trust_status", "topVerifiedPaymentStatus"/);
+
+  const renewal = rules.slice(rules.indexOf("function ownerSelfServeBadgeRenewal"), rules.indexOf("function adminFreeBadgeActivation"));
+  assert.match(renewal, /get\('trust_status', 'verified'\) == "verified"/);
+  assert.match(renewal, /"verification_type", "cacVerified", "trust_status"/);
+
+  const downgrade = rules.slice(rules.indexOf("function ownerBadgeExpiryDowngrade"), rules.indexOf("allow update", rules.indexOf("function ownerBadgeExpiryDowngrade")));
+  assert.match(downgrade, /get\('trust_status', 'unverified'\) == "unverified"/);
+  assert.match(downgrade, /"trust_status", "paystackSubscriptionStatus"/);
+
+  // Owners still cannot self-assign the marker through a plain profile edit.
+  const profile = rules.slice(rules.indexOf("function ownerProfileUpdate"), rules.indexOf("function ownerBadgeClaim"));
+  assert.doesNotMatch(profile.split("hasOnly([")[1] || "", /trust_status/, "profile edits must not set trust_status");
+});

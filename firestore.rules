@@ -171,8 +171,9 @@ service cloud.firestore {
           "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
           "verification_level", "verificationLevel", "badge_expires_at",
           "topVerifiedExpiredAt", "top_verified", "verifiedTier",
-          "paystackSubscriptionStatus"
+          "trust_status", "paystackSubscriptionStatus"
         ]) &&
+        request.resource.data.get('trust_status', 'unverified') == "unverified" &&
         request.resource.data.get('paystackSubscriptionStatus', 'expired') in ["expired", "active"] &&
         request.resource.data.get('top_verified', false) == false &&
         request.resource.data.get('verifiedTier', 'listed') == "listed";
@@ -193,6 +194,7 @@ service cloud.firestore {
         request.resource.data.verifiedUntil > request.time &&
         request.resource.data.verifiedUntil <= request.time + duration.value(31, 'd') &&
         request.resource.data.verification_level in ["tier_1", "tier_2"] &&
+        request.resource.data.get('trust_status', 'verified') == "verified" &&
         badgeVerificationProof() &&
         request.resource.data.topVerifiedPaymentReference is string &&
         request.resource.data.topVerifiedPaymentReference.size() >= 8 &&
@@ -206,7 +208,7 @@ service cloud.firestore {
           "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
           "badgeExpiresAt", "badge_expires_at", "verification_level",
           "verificationLevel", "top_verified", "verifiedTier",
-          "verification_type", "cacVerified",
+          "verification_type", "cacVerified", "trust_status",
           "topVerifiedPaymentReference", "topVerifiedPaymentStatus",
           "topVerifiedPaymentAt", "paystackSubscriptionStatus", "updatedAt"
         ]);
@@ -218,13 +220,14 @@ service cloud.firestore {
     function adminFreeBadgeActivation() {
       return isAdmin() &&
         request.resource.data.get('topVerifiedPaymentStatus', '') in ["admin_grant", "active", "revoked"] &&
+        request.resource.data.get('trust_status', 'verified') in ["verified", "unverified"] &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "isTopVerified", "top_verified", "verified", "verifiedBadge", "verifiedTier",
           "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
           "badgeExpiresAt", "badge_expires_at", "tier1Verified",
           "tier1VerificationEligible", "tier1VerificationPending",
           "verification_level", "verificationLevel", "verification_type",
-          "cacVerified", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
+          "cacVerified", "trust_status", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
           "topVerifiedGrantedBy", "topVerifiedExpiredAt",
           "paystackSubscriptionStatus", "updatedAt"
         ]);

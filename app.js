@@ -104,17 +104,10 @@ let businesses = [
 let currentlyDisplayed = [...businesses];
 
 function isTopVerifiedActive(item, now = Date.now()) {
-  if (item.isTopVerified !== true) return false;
-  const expiry = item.verifiedUntil ?? item.verifiedExpiresAt ?? item.badgeExpiresAt;
+  if (item.isTopVerified !== true && item.top_verified !== true) return false;
+  const expiry = item.verifiedUntil ?? item.verifiedExpiresAt ?? item.badgeExpiresAt ?? item.badge_expires_at;
   if (expiry == null) return false;
-  const expiresAt = expiry && typeof expiry.toMillis === "function"
-    ? expiry.toMillis()
-    : expiry && typeof expiry.toDate === "function"
-      ? expiry.toDate().getTime()
-      : expiry instanceof Date
-        ? expiry.getTime()
-        : Number(expiry);
-  return Number.isFinite(expiresAt) && expiresAt > now;
+  return ledgerMillis(expiry) > now;
 }
 
 // Buyers need to know which proof backs the badge: a CAC number or an
@@ -238,6 +231,14 @@ function ledgerMillis(value) {
   if (typeof value.toMillis === "function") return value.toMillis();
   if (typeof value.toDate === "function") return value.toDate().getTime();
   if (value instanceof Date) return value.getTime();
+  if (typeof value === "object") {
+    // Cached listings are JSON, so a Firestore Timestamp arrives as
+    // { seconds, nanoseconds } and must still count as an expiry date.
+    const seconds = Number(value.seconds ?? value._seconds);
+    if (!Number.isFinite(seconds)) return NaN;
+    const nanos = Number(value.nanoseconds ?? value._nanoseconds ?? 0);
+    return seconds * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
+  }
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : NaN;
 }
@@ -250,12 +251,23 @@ function firstLedgerMillis(source, keys) {
   return NaN;
 }
 
+// Mirrors businessVerificationLevel() in owner.js: the badge, a stored tier, or
+// an explicit verified marker all mean the shop cleared verification.
+function appVerifiedLevel(item) {
+  if (!item) return false;
+  const level = String(item.verification_level || item.verificationLevel || "");
+  return level === "tier_1" || level === "tier_2" ||
+    item.tier1Verified === true || item.tier2Verified === true ||
+    item.verified === true || item.verifiedBadge === true ||
+    item.trust_status === "verified";
+}
+
 function appTrustState(item, now = Date.now()) {
   if (!item) return "unverified";
   const markers = [item.trust_status, item.listing_status, item.flag_status].map(value => String(value || "").toLowerCase());
   if (item.account_locked === true || item.suspended === true) return "suspended";
   if (markers.some(marker => ["suspended", "flagged", "locked"].includes(marker))) return "suspended";
-  return isTopVerifiedActive(item, now) || item.trust_status === "verified" ? "active_verified" : "unverified";
+  return isTopVerifiedActive(item, now) || appVerifiedLevel(item) ? "active_verified" : "unverified";
 }
 
 function appTrustLedger(item, now = Date.now()) {
@@ -411,7 +423,7 @@ function renderListings(list) {
             <p class="desc">${item.desc}</p>
           </div>
           ${appEscrowCta(item, businessId)}
-          ${appClaimCta(item, businessId)}
+          ${appTrustState(item) === "active_verified" || item.ownerUid ? "" : appClaimCta(item, businessId)}
           <div class="actions">
             <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>
             <a href="tel:+${item.phone}" class="btn btn-call">Call Now</a>
