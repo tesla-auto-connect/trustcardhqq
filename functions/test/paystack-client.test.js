@@ -105,7 +105,7 @@ test("PaystackPop.setup receives the live key with an NGN escrow payload", () =>
   let paidWith = null;
   let cancelled = 0;
   openCheckout({
-    email: "buyer@example.com",
+    email: "support@swiftfindhq.com.ng",
     amountKobo: 103000,
     reference: "ESCROW-1700000000000-abc123",
     metadata: { type: "escrow_order", businessId: "shop-1", itemPriceNgn: 100000, feeNgn: 3000 },
@@ -117,7 +117,7 @@ test("PaystackPop.setup receives the live key with an NGN escrow payload", () =>
   assert.equal(calls.opened, 1);
   const options = calls.setup[0];
   assert.equal(options.key, liveKey);
-  assert.equal(options.email, "buyer@example.com");
+  assert.equal(options.email, "support@swiftfindhq.com.ng");
   assert.equal(options.amount, 103000);
   assert.equal(options.currency, "NGN");
   assert.equal(options.ref, "ESCROW-1700000000000-abc123");
@@ -133,7 +133,7 @@ test("PaystackPop.setup receives the live key with an NGN escrow payload", () =>
 test("a test-mode key is rejected before Paystack opens", () => {
   const { openCheckout, calls } = loadCheckout("pk_test_0000000000000000000000000000000000000000");
   assert.throws(
-    () => openCheckout({ email: "buyer@example.com", amountKobo: 50000, reference: "ESCROW-1", onSuccess() {} }),
+    () => openCheckout({ email: "support@swiftfindhq.com.ng", amountKobo: 50000, reference: "ESCROW-1", onSuccess() {} }),
     /live NGN checkout/
   );
   assert.equal(calls.setup.length, 0);
