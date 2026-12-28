@@ -464,6 +464,22 @@ function matchDirectoryCategory(slug) {
   return CATEGORIES.find(category => directorySlug(category) === String(slug || "").toLowerCase()) || "";
 }
 
+// GitHub Pages serves 404.html for deep links, which bounces here as ?route=/deep/path.
+function restoreSpaFallbackPath() {
+  const params = new URLSearchParams(window.location.search);
+  const requested = params.get("route");
+  if (!requested) return;
+  const target = requested.startsWith("/") && !requested.startsWith("//") ? requested : "/";
+  params.delete("route");
+  const remaining = params.toString();
+  const restored = `${target}${remaining ? `${target.includes("?") ? "&" : "?"}${remaining}` : ""}`;
+  try {
+    window.history.replaceState(null, "", restored);
+  } catch (error) {
+    console.warn("Could not restore the deep link:", error);
+  }
+}
+
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
@@ -998,6 +1014,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
 }
 
 function initializeDirectoryRouting() {
+  restoreSpaFallbackPath();
   populateHubOptions();
   applyDirectoryRoute(parseDirectoryRoute());
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
