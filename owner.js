@@ -164,6 +164,7 @@ const ESCROW_FEE_RATE = 0.03;
 const ESCROW_MIN_ITEM_NGN = 500;
 const ESCROW_MAX_ITEM_NGN = 5000000;
 const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
+const PAYSTACK_LIVE_KEY_PATTERN = /^pk_live_[0-9a-f]{40}$/i;
 const PAYSTACK_TOP_VERIFIED_PLAN_CODE = "PLN_29oahp08lwqfnue";
 const PENDING_SERVICE_ORDER_KEY = "swiftfind_pending_service_order";
 const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
@@ -3053,6 +3054,11 @@ function createPaystackReference(prefix) {
 }
 
 function openPaystackCheckout({ email, amountKobo, reference, planCode = "", metadata = {}, onSuccess, onCancel }) {
+  // A test/misconfigured key would only fail inside Paystack's iframe, after the
+  // buyer has already committed to paying, so refuse it before setup runs.
+  if (!PAYSTACK_LIVE_KEY_PATTERN.test(PAYSTACK_PUBLIC_KEY)) {
+    throw new Error("Card payments are not configured for live NGN checkout. Contact support before paying.");
+  }
   if (!window.PaystackPop || typeof window.PaystackPop.setup !== "function") {
     throw new Error("Paystack checkout could not load. Refresh and try again.");
   }
