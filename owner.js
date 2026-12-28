@@ -200,8 +200,69 @@ const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const REFERRALS_PER_REWARD = 15;
 const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click", "escrow_click"];
 
+const VERIFICATION_TYPES = Object.freeze({ CAC: "cac", INFORMAL: "informal" });
+
 function isValidCacNumber(value) {
-  return typeof value === "string" && /^(RC|BN)\s*-?\s*\d{4,12}$/i.test(value.trim());
+  return typeof value === "string" && /^(RC|BN|IT)\s*-?\s*\d{4,12}$/i.test(value.trim());
+}
+
+function normalizeCacNumber(value) {
+  const match = String(value || "").trim().match(/^(RC|BN|IT)\s*-?\s*(\d{4,12})$/i);
+  return match ? `${match[1].toUpperCase()} ${match[2]}` : "";
+}
+
+function verificationTypeOf(business) {
+  const stored = String(business?.verification_type || business?.verificationType || "").toLowerCase();
+  if (stored === VERIFICATION_TYPES.INFORMAL || stored === "no_cac" || stored === "unregistered") return VERIFICATION_TYPES.INFORMAL;
+  if (stored === VERIFICATION_TYPES.CAC || stored === "registered") return VERIFICATION_TYPES.CAC;
+  return isValidCacNumber(business?.cac) ? VERIFICATION_TYPES.CAC : VERIFICATION_TYPES.INFORMAL;
+}
+
+function verificationTypeOptionLabel(type) {
+  return type === VERIFICATION_TYPES.INFORMAL ? "Option B · Shop Verified" : "Option A · CAC Verified";
+}
+
+function verificationTypeBadgeLabel(business) {
+  return verificationTypeOf(business) === VERIFICATION_TYPES.CAC ? "CAC Verified" : "Shop Verified";
+}
+
+function hasValidWhatsApp(business) {
+  return isValidNigerianMobile(String(business?.whatsapp || "").replace(/\D/g, ""));
+}
+
+function hasPhysicalAddress(business) {
+  const address = String(business?.address || "").trim();
+  return address.length >= 10 && Boolean(businessCityLabel(business));
+}
+
+function hasActiveSocialHandle(business) {
+  return [business?.instagramUrl, business?.facebookUrl, business?.websiteUrl].some(isValidHttpsUrl);
+}
+
+// The two verification paths. Option A (CAC) proves the business is registered;
+// Option B (informal) proves the shop exists and is reachable instead.
+function verificationRequirements(business, type = verificationTypeOf(business)) {
+  const requirements = [
+    { ok: hasValidWhatsApp(business), label: "Valid +234 WhatsApp number", field: "biz-whatsapp" },
+    { ok: hasLiveShopProof(business), label: "Live shop photo or shop-front video", field: "biz-shop-video-url" }
+  ];
+  if (type === VERIFICATION_TYPES.CAC) {
+    requirements.push({ ok: isValidCacNumber(business?.cac), label: "CAC RC / BN / IT number", field: "biz-cac" });
+  } else {
+    requirements.push(
+      { ok: hasPhysicalAddress(business), label: "Physical shop address or landmark", field: "biz-address" },
+      { ok: hasActiveSocialHandle(business), label: "Active Instagram, Facebook or website handle", field: "biz-instagram-url" }
+    );
+  }
+  return requirements;
+}
+
+function missingVerificationRequirements(business, type) {
+  return verificationRequirements(business, type).filter(requirement => !requirement.ok);
+}
+
+function isBadgeVerificationEligible(business, type) {
+  return Boolean(business) && missingVerificationRequirements(business, type).length === 0;
 }
 
 function isValidHttpsUrl(value) {
@@ -221,7 +282,7 @@ function hasLiveShopProof(business) {
 }
 
 function isTierOneVerificationEligible(business) {
-  return Boolean(business) && isValidCacNumber(business.cac) && hasLiveShopProof(business);
+  return isBadgeVerificationEligible(business);
 }
 
 function businessVerificationLevel(business) {
@@ -232,7 +293,11 @@ function businessVerificationLevel(business) {
   }
   const tierOneActive = business.tier1Verified === true || storedLevel === "tier_1" ||
     business.verified === true || isTopVerifiedActive(business);
-  return tierOneActive && isTierOneVerificationEligible(business) ? "tier_1" : "standard";
+  if (!tierOneActive) return "standard";
+  // An informal shop verified through Option B never has a CAC number, so the
+  // CAC-only eligibility check cannot decide its level.
+  if (verificationTypeOf(business) === VERIFICATION_TYPES.INFORMAL && isTopVerifiedActive(business)) return "tier_1";
+  return isTierOneVerificationEligible(business) ? "tier_1" : "standard";
 }
 
 function verificationLevelLabel(level) {
@@ -247,11 +312,13 @@ function renderVerificationBreakdown(business) {
   const level = businessVerificationLevel(business);
   const rows = [
     { key: "standard", title: "Standard Free", detail: "Published and contactable with basic shop details." },
-    { key: "tier_1", title: "Tier 1 · Digital Verified", detail: "CAC RC/BN number plus a live shop photo or shop-front video on file." },
+    { key: "tier_1", title: "Tier 1 · Digital Verified", detail: "CAC RC/BN/IT number or an informal-shop check (photo, address, social handle) plus a live shop photo or video on file." },
     { key: "tier_2", title: "Tier 2 · Physical Shop Inspected", detail: "A SwiftFind inspector visited this physical shop." }
   ];
   const reasons = [];
-  if (isValidCacNumber(business.cac)) reasons.push("CAC RC/BN checked");
+  if (verificationTypeOf(business) === VERIFICATION_TYPES.CAC && isValidCacNumber(business.cac)) reasons.push("CAC checked");
+  if (verificationTypeOf(business) === VERIFICATION_TYPES.INFORMAL && hasPhysicalAddress(business)) reasons.push("shop address on file");
+  if (verificationTypeOf(business) === VERIFICATION_TYPES.INFORMAL && hasActiveSocialHandle(business)) reasons.push("social handle verified");
   if (hasLiveShopProof(business)) reasons.push("live shop proof on file");
   if (level === "tier_2") reasons.push("physical inspection complete");
   if (Number(business.reviewCount) > 0) {
@@ -375,6 +442,7 @@ function renderTrustLedger(business, { compact = false } = {}) {
       <span class="rounded-full border px-2 py-0.5 ${meta.tone}">${meta.icon} ${escapeHtml(meta.label)}</span>
       ${verifiedSince ? `<span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">Verified since ${escapeHtml(verifiedSince)}</span>` : ""}
       <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">${escapeHtml(escrowText)}</span>
+      ${ledger.badgeActive ? `<span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">${escapeHtml(verificationTypeBadgeLabel(business))}</span>` : ""}
       <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 ${badge.tone}">${escapeHtml(badge.text)}</span>
     </div>`;
   }
@@ -1686,6 +1754,18 @@ function setDashboardMetric(id, value) {
   if (element) element.textContent = String(Number(value) || 0);
 }
 
+function applyBadgeFieldLocks(business) {
+  const locked = Boolean(business) && isTopVerifiedActive(business) && !isAuthorizedAdmin(currentUser);
+  [document.getElementById("biz-name"), document.getElementById("biz-cac")].forEach((input) => {
+    if (!input) return;
+    input.readOnly = locked;
+    input.classList.toggle("bg-slate-100", locked);
+    input.classList.toggle("cursor-not-allowed", locked);
+    input.title = locked ? "Locked while your verified badge is active. Contact support to change it." : "";
+  });
+  document.getElementById("badge-lock-note")?.classList.toggle("hidden", !locked);
+}
+
 function renderOwnerVerificationLevel(listing) {
   const level = businessVerificationLevel({ ...listing, verified: isTopVerifiedActive(listing) });
   const eligible = isTierOneVerificationEligible(listing);
@@ -1705,16 +1785,16 @@ function renderOwnerVerificationLevel(listing) {
   });
   const reason = document.getElementById("owner-verification-reason");
   if (reason) {
-    const missing = [];
-    if (!isValidCacNumber(listing.cac)) missing.push("CAC RC/BN number");
-    if (!hasLiveShopProof(listing)) missing.push("live shop photo or shop-front video URL");
+    const missing = missingVerificationRequirements(listing).map(item => item.label);
     reason.textContent = level === "tier_2"
       ? "Your shop passed the in-person SwiftFind inspection."
       : level === "tier_1"
-        ? "Your CAC number and live shop proof are on file."
+        ? (verificationTypeOf(listing) === VERIFICATION_TYPES.CAC
+          ? "Your CAC number and live shop proof are on file — CAC Verified."
+          : "Your shop photo, address and social handle are on file — Shop Verified.")
         : missing.length
-          ? `Tier 1 needs: ${missing.join(" and ")}.`
-          : "Add your CAC number and live shop proof, then upgrade to activate Tier 1.";
+          ? `${verificationTypeOptionLabel(verificationTypeOf(listing))} needs: ${missing.join(" and ")}.`
+          : "Your proof is complete — activate the badge to go live.";
   }
 }
 
@@ -1746,6 +1826,7 @@ async function loadUserDashboard() {
     claimButton?.classList.toggle("hidden", !canClaimReward);
     const status = document.getElementById("verification-status-label");
     if (status) status.textContent = ownerBadgeStatusLabel(listing);
+    applyBadgeFieldLocks(listing);
     const upgradeButton = document.getElementById("upgrade-btn");
     if (upgradeButton) {
       upgradeButton.textContent = isTopVerifiedActive(listing)
@@ -1796,6 +1877,11 @@ async function loadUserDashboard() {
     document.getElementById("biz-hours").value = b.hours || "";
     document.getElementById("biz-desc").value = b.description || "";
     document.getElementById("biz-cac").value = b.cac || "";
+    const storedVerificationType = verificationTypeOf(b);
+    document.querySelectorAll('input[name="verification-type"]').forEach((input) => {
+      input.checked = input.value === storedVerificationType;
+    });
+    applyVerificationTypeUi();
     document.getElementById("biz-shop-video-url").value = b.shopVideoUrl || "";
     [["biz-website-url", "websiteUrl"], ["biz-instagram-url", "instagramUrl"], ["biz-facebook-url", "facebookUrl"]]
       .forEach(([elementId, field]) => {
@@ -1809,6 +1895,7 @@ async function loadUserDashboard() {
       img.classList.remove("hidden");
     }
     document.getElementById("verification-status-label").textContent = ownerBadgeStatusLabel(b);
+    applyBadgeFieldLocks(b);
   } else if (claimRequest) {
     document.getElementById("biz-name").value = claimRequest.name || "";
     document.getElementById("biz-category").value = claimRequest.category || "";
@@ -2006,8 +2093,10 @@ function paintTrustCard(business, profileUrl, options = {}) {
     roundedRectPath(context, 150, pillY, 780, 118, 59);
     context.fill();
     context.fillStyle = "#0B132B";
-    context.font = "900 48px Arial";
-    context.fillText("★ GOLD TOP VERIFIED", 540, pillY + 76, 720);
+    context.font = "900 44px Arial";
+    context.fillText("★ GOLD TOP VERIFIED", 540, pillY + 58, 720);
+    context.font = "900 27px Arial";
+    context.fillText(verificationTypeBadgeLabel(business).toUpperCase(), 540, pillY + 96, 700);
   } else {
     context.fillStyle = "#111c33";
     roundedRectPath(context, 150, pillY, 780, 118, 59);
@@ -2031,7 +2120,7 @@ function paintTrustCard(business, profileUrl, options = {}) {
     `Verified since: ${sinceLabel || "not verified yet"}`,
     `Completed escrow: ${ledger.completedEscrow} deal${ledger.completedEscrow === 1 ? "" : "s"}`,
     ledger.badgeActive ? `Badge expiry: ${ledger.badgeDaysLeft} day(s) left` : "Badge expiry: no active badge",
-    `Verification level: ${verificationLevelLabel(level)}`
+    `Verification: ${verificationLevelLabel(level)} · ${verificationTypeBadgeLabel(business)}`
   ];
   const ledgerStart = pending ? 1000 : 900;
   context.textAlign = "left";
@@ -2274,6 +2363,34 @@ async function releaseReferralCredit(business) {
   }).catch(error => console.warn("Could not release the referral credit:", error.message));
 }
 
+function readSelectedVerificationType() {
+  const checked = document.querySelector('input[name="verification-type"]:checked');
+  return checked?.value === VERIFICATION_TYPES.INFORMAL ? VERIFICATION_TYPES.INFORMAL : VERIFICATION_TYPES.CAC;
+}
+
+function applyVerificationTypeUi() {
+  const type = readSelectedVerificationType();
+  const cacBlock = document.getElementById("biz-cac-block");
+  cacBlock?.classList.toggle("hidden", type === VERIFICATION_TYPES.INFORMAL);
+  const summary = document.getElementById("verification-type-summary");
+  if (summary) {
+    summary.textContent = type === VERIFICATION_TYPES.INFORMAL
+      ? "Selected: Option B · Shop Verified — no CAC number needed."
+      : "Selected: Option A · CAC Verified — add your CAC RC / BN / IT number.";
+  }
+  syncVerificationTypeRadios();
+  updateClaimTrustPreview({ reveal: false });
+}
+
+function syncVerificationTypeRadios() {
+  const type = readSelectedVerificationType();
+  document.querySelectorAll('input[name="verification-type"]').forEach((input) => {
+    input.checked = input.value === type;
+  });
+}
+
+window.handleVerificationTypeChange = () => applyVerificationTypeUi();
+
 function readBusinessFormValues() {
   return {
     name: document.getElementById("biz-name").value.trim(),
@@ -2285,6 +2402,7 @@ function readBusinessFormValues() {
     hours: document.getElementById("biz-hours").value.trim(),
     description: document.getElementById("biz-desc").value.trim(),
     cac: document.getElementById("biz-cac").value.trim(),
+    verification_type: readSelectedVerificationType(),
     shopVideoUrl: document.getElementById("biz-shop-video-url").value.trim(),
     websiteUrl: document.getElementById("biz-website-url")?.value.trim() || "",
     instagramUrl: document.getElementById("biz-instagram-url")?.value.trim() || "",
@@ -2296,8 +2414,11 @@ function readBusinessFormValues() {
 function validateBusinessFormValues(values) {
   if (!values.name) throw new Error("Add your business name before saving.");
   if (values.cac && !isValidCacNumber(values.cac)) {
-    throw new Error("Enter a valid CAC RC or BN registration number.");
+    throw new Error("Enter a valid CAC RC, BN or IT registration number.");
   }
+  if (isValidCacNumber(values.cac)) values.cac = normalizeCacNumber(values.cac);
+  const normalizedWhatsapp = sanitizeNigerianPhone(values.whatsapp);
+  if (normalizedWhatsapp) values.whatsapp = normalizedWhatsapp;
   if (values.shopVideoUrl) {
     let parsedVideoUrl;
     try {
@@ -2314,6 +2435,36 @@ function validateBusinessFormValues(values) {
   }
 }
 
+async function findVerifiedBusinessUsingCac(cac, ownId) {
+  const normalized = normalizeCacNumber(cac);
+  if (!normalized) return null;
+  const digits = normalized.split(" ")[1];
+  const variants = [...new Set([normalized, normalized.replace(" ", "-"), normalized.replace(" ", ""), digits])];
+  for (const variant of variants) {
+    const snapshot = await getDocs(query(
+      collection(db, "businesses"),
+      where("cac", "==", variant),
+      limit(10)
+    ));
+    for (const docSnapshot of snapshot.docs) {
+      if (docSnapshot.id === ownId) continue;
+      const data = docSnapshot.data();
+      if (normalizeCacNumber(data.cac) === normalized && isTopVerifiedActive(data)) {
+        return { id: docSnapshot.id, ...data };
+      }
+    }
+  }
+  return null;
+}
+
+async function assertCacNumberAvailable(cac, ownId) {
+  if (!normalizeCacNumber(cac)) return;
+  const match = await findVerifiedBusinessUsingCac(cac, ownId);
+  if (match) {
+    throw new Error(`CAC ${normalizeCacNumber(cac)} is already verified for "${match.name || "another shop"}". Use your own registration, or choose Option B · Shop Verified.`);
+  }
+}
+
 // Publishing is free and deliberately separate from billing: the badge checkout
 // runs only from the completed Trust Card preview.
 async function saveOwnerBusinessProfile() {
@@ -2325,6 +2476,17 @@ async function saveOwnerBusinessProfile() {
     : await resolveOwnerBusinessRef();
   const existingSnap = await getDoc(docRef);
   const existingData = existingSnap.exists() ? existingSnap.data() : {};
+  if (normalizeCacNumber(values.cac)) values.cac = normalizeCacNumber(values.cac);
+  if (isTopVerifiedActive(existingData) && !isAuthorizedAdmin(currentUser)) {
+    // The badge locks identity fields for its whole lifetime; firestore.rules
+    // rejects these edits too, so keep the stored values rather than failing.
+    values.name = String(existingData.name || values.name);
+    values.cac = String(existingData.cac || "");
+    values.verification_type = verificationTypeOf(existingData);
+  }
+  if (values.verification_type === VERIFICATION_TYPES.CAC && values.cac) {
+    await assertCacNumberAvailable(values.cac, docRef.id);
+  }
   if (docRef.id === currentUser.uid) {
     const duplicateId = await findDuplicateBusinessContact(docRef.id, [values.whatsapp, values.phone]);
     if (duplicateId) {
@@ -2424,6 +2586,10 @@ function claimPreviewBusiness() {
     websiteUrl: values.websiteUrl || saved.websiteUrl || "",
     facebookUrl: values.facebookUrl || saved.facebookUrl || "",
     cac: values.cac || saved.cac || "",
+    address: values.address || saved.address || "",
+    verification_type: isTopVerifiedActive(saved) && !isAuthorizedAdmin(currentUser)
+      ? verificationTypeOf(saved)
+      : values.verification_type,
     shopVideoUrl: values.shopVideoUrl || saved.shopVideoUrl || "",
     photo: values.photo || saved.photo || ""
   };
@@ -2475,11 +2641,26 @@ function renderClaimBillingState(business) {
   const note = document.getElementById("claim-activate-note");
   const step = document.getElementById("claim-activate-step");
   const active = isTopVerifiedActive(business);
-  if (step) step.textContent = active ? "Step 3 · Badge active" : "Step 3 · Optional activation";
-  button.disabled = active;
-  button.classList.toggle("opacity-60", active);
-  button.classList.toggle("cursor-not-allowed", active);
-  if (active) {
+  const admin = isAuthorizedAdmin(currentUser);
+  const type = verificationTypeOf(business);
+  const requirements = verificationRequirements(business, type);
+  const missing = requirements.filter(requirement => !requirement.ok);
+
+  if (step) {
+    step.textContent = admin
+      ? "Admin · verify free"
+      : active ? "Step 3 · Badge active" : "Step 3 · Optional activation";
+  }
+  button.disabled = active && !admin;
+  button.classList.toggle("opacity-60", active && !admin);
+  button.classList.toggle("cursor-not-allowed", active && !admin);
+  if (admin) {
+    if (heading) heading.textContent = "Admin verification · ₦0";
+    button.textContent = active
+      ? "Extend verified badge free (Admin · ₦0)"
+      : "Verify this business free (Admin · ₦0)";
+    if (note) note.textContent = "Admin access bypasses Paystack entirely. The badge is granted for 30 days at ₦0.";
+  } else if (active) {
     if (heading) heading.textContent = "Your badge is live";
     button.textContent = `Badge active until ${badgeExpiryLabel(business)}`;
     if (note) note.textContent = "Paid, activated and stamped on your Trust Card automatically. Renew from here once the expiry date passes.";
@@ -2488,9 +2669,23 @@ function renderClaimBillingState(business) {
     button.textContent = "Activate Verified Badge (₦5,000)";
     if (note) note.textContent = "₦5,000 for 30 days · Paystack card checkout · the badge activates the moment payment succeeds";
   }
+
+  const list = document.getElementById("claim-verify-requirements");
+  if (list) {
+    list.innerHTML = requirements.map(requirement =>
+      `<li class="${requirement.ok ? "text-emerald-700" : "text-amber-800"}">${requirement.ok ? "✅" : "○"} ${escapeHtml(requirement.label)}</li>`
+    ).join("") +
+      `<li class="mt-1 border-t border-slate-100 pt-1 text-slate-600">Path: ${escapeHtml(verificationTypeOptionLabel(type))}${missing.length ? ` · ${missing.length} item(s) to add` : " · all requirements met"}</li>`;
+  }
+
+  const verificationRow = document.getElementById("claim-preview-verification");
+  if (verificationRow) {
+    verificationRow.textContent = `${verificationTypeOptionLabel(type)}${active ? " · active" : missing.length ? " · pending details" : " · ready"}`;
+  }
 }
 
 window.renderClaimTrustPreview = () => updateClaimTrustPreview({ reveal: true });
+
 
 let claimPreviewTimer = 0;
 function scheduleClaimTrustPreview() {
@@ -2583,13 +2778,25 @@ window.activateVerifiedBadgeFromPreview = async () => {
     say("Save your free profile first, then activate the badge.");
     return;
   }
-  const missing = [];
-  if (!isValidCacNumber(business.cac)) missing.push("CAC RC/BN number");
-  if (!hasLiveShopProof(business)) missing.push("live shop photo or shop-front video");
+  if (isAuthorizedAdmin(currentUser)) {
+    say("Verifying this business for free as admin — Paystack is skipped…", "success");
+    try {
+      await adminGrantVerifiedBadge(await resolveOwnerBusinessRef());
+      showToast("Verified Free (Admin · ₦0)", "The badge is active for 30 days with no Paystack charge.", "success");
+      await loadUserDashboard();
+      window.renderLiveDirectory();
+      updateClaimTrustPreview({ reveal: true });
+    } catch (error) {
+      say(error.message || "Could not activate the badge.");
+    }
+    return;
+  }
+  const type = verificationTypeOf(business);
+  const missing = missingVerificationRequirements(business, type);
   await window.openVerifyModal();
   if (missing.length) {
-    say(`Add your ${missing.join(" and ")} to activate the badge — your profile stays free in the meantime.`);
-    document.getElementById(!isValidCacNumber(business.cac) ? "biz-cac" : "biz-shop-video-url")?.focus();
+    say(`${verificationTypeOptionLabel(type)} still needs your ${missing.map(item => item.label.toLowerCase()).join(", ")} — your free profile stays live in the meantime.`);
+    document.getElementById(missing[0].field)?.focus();
     return;
   }
   say("Opening secure Paystack checkout…", "success");
@@ -3133,51 +3340,39 @@ function startAdminControlCenter() {
       const action = badgeButton.dataset.adminBadgeAction;
       if (!businessId || !["activate", "revoke"].includes(action)) return;
       const targetBusiness = adminBusinesses.find(business => business.id === businessId);
-      if (action === "activate" && !isTierOneVerificationEligible(targetBusiness)) {
+      if (action === "activate" && !isBadgeVerificationEligible(targetBusiness)) {
+        // Admins may verify anyway; the proof gap is recorded in the toast so it
+        // is visible, never a silent approval gate.
+        const missing = missingVerificationRequirements(targetBusiness);
         showToast(
-          "Tier 1 Proof Missing",
-          "Collect a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.",
-          "error"
+          "Verified Without Full Proof",
+          `${targetBusiness?.name || "This shop"} is missing ${missing.map(item => item.label.toLowerCase()).join(", ")} (${verificationTypeOptionLabel(verificationTypeOf(targetBusiness))}). Collect it before the next renewal.`
         );
-        return;
       }
       badgeButton.disabled = true;
       try {
         const now = Date.now();
-        const expiresAt = Timestamp.fromMillis(now + 30 * 24 * 60 * 60 * 1000);
         const tier2Active = targetBusiness?.tier2Verified === true || targetBusiness?.physicalVerified === true;
-        await updateDoc(doc(db, "businesses", businessId), action === "activate"
-          ? {
-              isTopVerified: true,
-              verified: true,
-              verifiedBadge: true,
-              verifiedAt: Timestamp.fromMillis(now),
-              verifiedUntil: expiresAt,
-              verifiedExpiresAt: expiresAt,
-              badgeExpiresAt: expiresAt,
-              badge_expires_at: expiresAt,
-              tier1Verified: true,
-              tier1VerificationEligible: true,
-              tier1VerificationPending: false,
-              verification_level: tier2Active ? "tier_2" : "tier_1",
-              verificationLevel: tier2Active ? "tier_2" : "tier_1",
-              topVerifiedPaymentStatus: "active"
-            }
-          : {
-              isTopVerified: false,
-              verified: false,
-              verifiedBadge: false,
-              verifiedUntil: Timestamp.fromMillis(now),
-              verifiedExpiresAt: Timestamp.fromMillis(now),
-              badgeExpiresAt: Timestamp.fromMillis(now),
-              badge_expires_at: Timestamp.fromMillis(now),
-              tier1Verified: false,
-              verification_level: tier2Active ? "tier_2" : "standard",
-              verificationLevel: tier2Active ? "tier_2" : "standard",
-              topVerifiedPaymentStatus: "revoked"
-            });
-        showToast(action === "activate" ? "Badge Activated" : "Badge Revoked", action === "activate"
-          ? "Top Verified is active for 30 days."
+        if (action === "activate") {
+          // Admins verify shops for ₦0; no Paystack checkout and no subscription.
+          await adminGrantVerifiedBadge(businessId);
+        } else {
+          await updateDoc(doc(db, "businesses", businessId), {
+            isTopVerified: false,
+            verified: false,
+            verifiedBadge: false,
+            verifiedUntil: Timestamp.fromMillis(now),
+            verifiedExpiresAt: Timestamp.fromMillis(now),
+            badgeExpiresAt: Timestamp.fromMillis(now),
+            badge_expires_at: Timestamp.fromMillis(now),
+            tier1Verified: false,
+            verification_level: tier2Active ? "tier_2" : "standard",
+            verificationLevel: tier2Active ? "tier_2" : "standard",
+            topVerifiedPaymentStatus: "revoked"
+          });
+        }
+        showToast(action === "activate" ? "Verified Free (Admin · ₦0)" : "Badge Revoked", action === "activate"
+          ? "The badge is active for 30 days with no Paystack charge."
           : "The business badge has been revoked.");
       } catch (err) {
         showToast("Could Not Update Business Badge", err.message, "error");
@@ -3685,22 +3880,37 @@ async function loadOwnListing() {
   }
 }
 
-async function ensureTierOneEligibility() {
-  const business = await loadOwnListing();
-  if (!business) {
-    showToast("Publish Your Business First", "Publish your shop profile before activating Tier 1 · Digital Verified.", "error");
-    return false;
-  }
-  const missing = [];
-  if (!isValidCacNumber(business.cac)) missing.push("CAC RC/BN number");
-  if (!hasLiveShopProof(business)) missing.push("live shop photo or shop-front video URL");
+async function ensureBadgeEligibility(business, type = verificationTypeOf(business)) {
+  const missing = missingVerificationRequirements(business, type);
   if (missing.length) {
-    showToast("Tier 1 Requirements Missing", `Add your ${missing.join(" and ")} before activating Tier 1 · Digital Verified.`, "error");
-    document.getElementById(!isValidCacNumber(business.cac) ? "biz-cac" : "biz-shop-video-url")?.focus();
+    showToast(
+      "Verification Requirements Missing",
+      `${verificationTypeOptionLabel(type)} needs your ${missing.map(item => item.label.toLowerCase()).join(", ")}. Your free profile stays live.`,
+      "error"
+    );
+    document.getElementById(missing[0].field)?.focus();
     window.showView("dashboard");
     return false;
   }
+  if (type === VERIFICATION_TYPES.CAC) {
+    try {
+      await assertCacNumberAvailable(business.cac, business.id || dashboardListingId);
+    } catch (error) {
+      showToast("CAC Number Already Verified", error.message, "error");
+      document.getElementById("biz-cac")?.focus();
+      return false;
+    }
+  }
   return true;
+}
+
+async function ensureTierOneEligibility() {
+  const business = await loadOwnListing();
+  if (!business) {
+    showToast("Publish Your Business First", "Publish your shop profile before activating the verified badge.", "error");
+    return false;
+  }
+  return ensureBadgeEligibility(business);
 }
 
 function createPaystackReference(prefix) {
@@ -3838,12 +4048,56 @@ async function activateSelfServeBadge(paidReference) {
     verificationLevel: tier2 ? "tier_2" : "tier_1",
     top_verified: true,
     verifiedTier: "top_verified",
+    verification_type: verificationTypeOf(business),
+    cacVerified: verificationTypeOf(business) === VERIFICATION_TYPES.CAC,
     topVerifiedPaymentReference: paidReference,
     topVerifiedPaymentStatus: "paid",
     topVerifiedPaymentAt: serverTimestamp(),
     paystackSubscriptionStatus: "active",
     updatedAt: serverTimestamp()
   });
+}
+
+// Admins verify a shop for ₦0 from the dashboard or the control center. This
+// never opens Paystack and never writes paystack_subscriptions; firestore.rules
+// lets the admin branch of the businesses update rule carry the badge fields.
+async function adminGrantVerifiedBadge(target) {
+  if (!isAuthorizedAdmin(currentUser)) throw new Error("Admin access only.");
+  const businessRef = typeof target === "string"
+    ? doc(db, "businesses", target)
+    : target && typeof target.get === "function"
+      ? target
+      : await resolveOwnerBusinessRef();
+  const snapshot = await getDoc(businessRef);
+  if (!snapshot.exists()) throw new Error("That business profile could not be found.");
+  const business = snapshot.data();
+  const now = Date.now();
+  const type = verificationTypeOf(business);
+  const expiresAt = Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS);
+  const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
+  await updateDoc(businessRef, {
+    isTopVerified: true,
+    top_verified: true,
+    verified: true,
+    verifiedBadge: true,
+    tier1Verified: true,
+    verifiedTier: "top_verified",
+    verifiedSince: business.verifiedSince || business.verifiedAt || Timestamp.fromMillis(now),
+    verifiedAt: Timestamp.fromMillis(now),
+    verifiedUntil: expiresAt,
+    verifiedExpiresAt: expiresAt,
+    badgeExpiresAt: expiresAt,
+    badge_expires_at: expiresAt,
+    verification_level: tier2 ? "tier_2" : "tier_1",
+    verificationLevel: tier2 ? "tier_2" : "tier_1",
+    verification_type: type,
+    cacVerified: type === VERIFICATION_TYPES.CAC,
+    topVerifiedPaymentStatus: "admin_grant",
+    topVerifiedPaymentAt: serverTimestamp(),
+    topVerifiedGrantedBy: currentUser.email || currentUser.uid,
+    updatedAt: serverTimestamp()
+  });
+  return { businessRef, business, type, expiresAt };
 }
 
 async function saveTopVerifiedSubscription(response, fallbackReference) {
@@ -3906,9 +4160,10 @@ window.openVerifyModal = async () => {
     }
     return;
   }
-  if (!isTierOneVerificationEligible(business)) {
+  if (!isBadgeVerificationEligible(business)) {
+    const missing = missingVerificationRequirements(business);
     if (feedback) {
-      feedback.textContent = "Tier 1 · Digital Verified needs your CAC RC/BN number and a live shop photo or shop-front video URL before checkout.";
+      feedback.textContent = `${verificationTypeOptionLabel(verificationTypeOf(business))} needs your ${missing.map(item => item.label.toLowerCase()).join(", ")} before checkout.`;
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
       feedback.classList.remove("hidden");
     }
@@ -3921,6 +4176,24 @@ window.startTopVerifiedCheckout = async () => {
   if (!currentUser) {
     window.closeVerifyModal();
     window.openAuth(false);
+    return;
+  }
+  if (isAuthorizedAdmin(currentUser)) {
+    // Free admin verification: Paystack is bypassed completely.
+    try {
+      await adminGrantVerifiedBadge(await resolveOwnerBusinessRef());
+      showToast("Verified Free (Admin · ₦0)", "The badge is active for 30 days with no Paystack charge.", "success");
+      window.closeVerifyModal();
+      await loadUserDashboard();
+      window.renderLiveDirectory();
+      updateClaimTrustPreview({ reveal: true });
+    } catch (error) {
+      if (feedback) {
+        feedback.textContent = error.message || "Could not activate the badge.";
+        feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
+        feedback.classList.remove("hidden");
+      }
+    }
     return;
   }
   if (!dashboardListingId) {

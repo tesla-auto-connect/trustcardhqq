@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (84 tests)
+npm test                 # node:test suite (88 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -105,6 +105,23 @@ Firebase web SDK config already embedded in `owner.js`.
   sellers can request payout in one click; otherwise the gate collects NIN,
   selfie, NIMC slip and a NIN-name-matched bank account. Spark records the
   request for admin release; Blaze uses `verifyNinAndReleasePayout`.
+- Two verification paths back the badge, chosen in the dashboard selector
+  (`name="verification-type"`): Option A `verification_type: "cac"` needs a CAC
+  RC/BN/IT number that no other verified shop uses, a live shop photo or video
+  and a +234 WhatsApp number; Option B `"informal"` needs the photo/video, a
+  physical address (10+ chars in a known hub) and an Instagram/Facebook/website
+  handle instead. `badgeVerificationProof()` in `firestore.rules` enforces both
+  paths, so the browser is never the only gate. Trust Cards and public cards
+  print **CAC Verified** or **Shop Verified** from `verification_type`.
+  `cacVerified` is true only on the CAC path.
+- While a badge is live the rules block changes to `name` and `cac`
+  (`badgeIdentityLock()`); the dashboard form mirrors that with readonly inputs
+  and `#badge-lock-note`. Admins are exempt.
+- Admins verify any shop for ₦0: `adminGrantVerifiedBadge()` (dashboard preview,
+  `startTopVerifiedCheckout` and the control center) writes the badge fields with
+  `topVerifiedPaymentStatus: "admin_grant"`, `topVerifiedGrantedBy` and a 30-day
+  expiry, and never opens Paystack or writes `paystack_subscriptions`.
+  `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
 - The public directory hides every business without a valid 13-digit Nigerian

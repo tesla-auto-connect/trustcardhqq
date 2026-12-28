@@ -32,12 +32,49 @@ service cloud.firestore {
               : 0;
     }
 
+    // A live badge freezes the shop identity so a verified name or CAC number
+    // cannot be swapped after buyers have trusted it.
+    function badgeIdentityLock() {
+      return resource.data.get('isTopVerified', false) == true &&
+        badgeExpiryMillis(resource.data) > request.time.toMillis() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasAny(["name", "cac"]);
+    }
+
+    function cacNumberShape(value) {
+      return value is string &&
+        value.size() >= 6 &&
+        value.size() <= 20 &&
+        value.matches('^(RC|BN|IT) ?-? ?[0-9]{4,12}$');
+    }
+
+    function shopProofOnFile(data) {
+      return data.get('photo', '').matches('^(data:image/|https://).+') ||
+        data.get('photoUrl', '').matches('^(data:image/|https://).+') ||
+        data.get('shopVideoUrl', '').matches('^https://.+');
+    }
+
+    // Option A (CAC) proves the business is registered. Option B (informal)
+    // proves the shop is real and reachable instead, so no CAC is required.
+    function badgeVerificationProof() {
+      return request.resource.data.get('verification_type', '') in ["cac", "informal"] &&
+        request.resource.data.get('whatsapp', '').matches('^234(70|80|81|90|91)[0-9]{8}$') &&
+        shopProofOnFile(request.resource.data) &&
+        (request.resource.data.get('verification_type') == "cac"
+          ? cacNumberShape(request.resource.data.get('cac', '')) &&
+            request.resource.data.get('cacVerified', false) == true
+          : request.resource.data.get('address', '').size() >= 10 &&
+            request.resource.data.get('cacVerified', true) == false &&
+            (request.resource.data.get('instagramUrl', '').matches('^https://.+') ||
+             request.resource.data.get('facebookUrl', '').matches('^https://.+') ||
+             request.resource.data.get('websiteUrl', '').matches('^https://.+')));
+    }
+
     function validOwnerProfileFields() {
       return [
         "ownerUid", "name", "category", "hub", "address", "whatsapp", "phone",
         "hours", "description", "cac", "photo", "photoUrl", "shopVideoUrl",
         "websiteUrl", "instagramUrl", "facebookUrl",
-        "ownerEmail", "createdAt", "updatedAt", "slug"
+        "ownerEmail", "createdAt", "updatedAt", "slug", "verification_type"
       ];
     }
 
@@ -69,8 +106,10 @@ service cloud.firestore {
           "shopVideoUrl", "websiteUrl", "instagramUrl", "facebookUrl",
           "ownerEmail", "updatedAt", "slug", "createdAt",
           "topVerifiedPaymentReference", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
-          "referredBy", "referralCreditGiven", "referralCreditedAt"
-        ]);
+          "referredBy", "referralCreditGiven", "referralCreditedAt",
+          "verification_type", "cacVerified"
+        ]) &&
+        !badgeIdentityLock();
     }
 
     // Owners convert 15 verified referrals into a free 30-day badge. Referral counters
@@ -154,6 +193,7 @@ service cloud.firestore {
         request.resource.data.verifiedUntil > request.time &&
         request.resource.data.verifiedUntil <= request.time + duration.value(31, 'd') &&
         request.resource.data.verification_level in ["tier_1", "tier_2"] &&
+        badgeVerificationProof() &&
         request.resource.data.topVerifiedPaymentReference is string &&
         request.resource.data.topVerifiedPaymentReference.size() >= 8 &&
         request.resource.data.topVerifiedPaymentReference.size() <= 128 &&
@@ -166,8 +206,27 @@ service cloud.firestore {
           "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
           "badgeExpiresAt", "badge_expires_at", "verification_level",
           "verificationLevel", "top_verified", "verifiedTier",
+          "verification_type", "cacVerified",
           "topVerifiedPaymentReference", "topVerifiedPaymentStatus",
           "topVerifiedPaymentAt", "paystackSubscriptionStatus", "updatedAt"
+        ]);
+    }
+
+    // Admins verify or revoke a shop for ₦0 straight from the control center. No
+    // paystack_subscriptions document is involved, and the write is limited to the
+    // badge fields so a grant can never quietly rewrite shop identity.
+    function adminFreeBadgeActivation() {
+      return isAdmin() &&
+        request.resource.data.get('topVerifiedPaymentStatus', '') in ["admin_grant", "active", "revoked"] &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "isTopVerified", "top_verified", "verified", "verifiedBadge", "verifiedTier",
+          "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
+          "badgeExpiresAt", "badge_expires_at", "tier1Verified",
+          "tier1VerificationEligible", "tier1VerificationPending",
+          "verification_level", "verificationLevel", "verification_type",
+          "cacVerified", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
+          "topVerifiedGrantedBy", "topVerifiedExpiredAt",
+          "paystackSubscriptionStatus", "updatedAt"
         ]);
     }
 
@@ -631,6 +690,7 @@ service cloud.firestore {
       allow read: if true;
       allow create: if isAdmin() || validOwnerBusiness(businessId);
       allow update: if isAdmin() ||
+        adminFreeBadgeActivation() ||
         ownerProfileUpdate() ||
         ownerBadgeClaim() ||
         ownerSelfServeBadgeRenewal() ||

@@ -117,6 +117,19 @@ function isTopVerifiedActive(item, now = Date.now()) {
   return Number.isFinite(expiresAt) && expiresAt > now;
 }
 
+// Buyers need to know which proof backs the badge: a CAC number or an
+// informal-shop check (photo, address, social handle).
+function verificationTypeLabel(item) {
+  const stored = String(item?.verification_type || item?.verificationType || "").toLowerCase();
+  if (stored === "cac" || stored === "registered") return "CAC Verified";
+  if (stored === "informal" || stored === "no_cac" || stored === "unregistered") return "Shop Verified";
+  return /^(RC|BN|IT)\s*-?\s*\d{4,12}$/i.test(String(item?.cac || "").trim()) ? "CAC Verified" : "Shop Verified";
+}
+
+function topVerifiedBadgeLabel(item) {
+  return `&#9733; Top Verified \u00B7 ${verificationTypeLabel(item)}`;
+}
+
 function isFeaturedListing(item) {
   return item.isTopVerified === true ? isTopVerifiedActive(item) : item.featured === true;
 }
@@ -385,7 +398,7 @@ function renderListings(list) {
       <div class="card ${featured ? "featured" : ""}">
         <div class="card-img-wrap">
           ${bannerContent}
-          ${featured ? '<span class="badge-top">&#9733; Top Verified</span>' : ""}
+          ${featured ? `<span class="badge-top">${topVerifiedBadgeLabel(item)}</span>` : ""}
         </div>
         <div class="card-body">
           <div>
@@ -446,7 +459,7 @@ function openProfileModal(index) {
   document.getElementById("modalTitle").textContent = item.name;
   document.getElementById("modalContent").innerHTML = `
     <span class="cat-tag">${item.category}</span>
-    ${featured ? '<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">&#9733; Top Verified</span>' : ""}
+    ${featured ? `<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">${topVerifiedBadgeLabel(item)}</span>` : ""}
     ${appTrustLedgerBlock(item)}
     <p style="margin:12px 0 16px; color:#334155; font-size:0.95rem;">${item.desc}</p>
     <div class="modal-detail-row"><strong>Location:</strong><span>${item.city}</span></div>

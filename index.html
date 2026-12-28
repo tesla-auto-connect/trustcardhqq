@@ -361,7 +361,7 @@
     <section class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">Verification Level</h2>
-        <span id="owner-verification-reason" class="text-[11px] text-slate-500">Add your CAC number and live shop proof to unlock Tier 1.</span>
+        <span id="owner-verification-reason" class="text-[11px] text-slate-500">Choose Option A (CAC) or Option B (informal shop) below, then add the proof it needs.</span>
       </div>
       <div class="mt-3 space-y-2">
         <div class="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
@@ -371,7 +371,7 @@
         <div class="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
           <div>
             <span class="text-xs font-bold text-slate-900">Tier 1 · Digital Verified</span>
-            <p class="text-[10px] text-slate-500">CAC RC/BN number plus a live shop photo or shop-front video.</p>
+            <p class="text-[10px] text-slate-500">CAC RC/BN/IT number (Option A), or a shop photo, address and social handle (Option B).</p>
           </div>
           <span id="owner-tier-1-status" class="ml-auto rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Locked</span>
         </div>
@@ -481,6 +481,8 @@
     </section>
 
     <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+      <p id="badge-lock-note" class="hidden rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">🔒 Your business name and CAC number are locked while your verified badge is active. Ask support to change them.</p>
+
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <input id="biz-name" type="text" required placeholder="Business Name (e.g., Chinedu Auto Parts & Electricals) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
         <select id="biz-category" required class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm bg-white">
@@ -509,18 +511,40 @@
       <input id="biz-hours" type="text" required placeholder="Operating Hours (e.g., Mon–Sat, 8:00 AM – 6:00 PM) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
       <textarea id="biz-desc" rows="3" required placeholder="Short Business Description *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"></textarea>
 
+      <fieldset class="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5">
+        <legend class="px-1 text-xs font-extrabold text-emerald-900">How should SwiftFind verify this business?</legend>
+        <p class="text-[10px] text-emerald-800">Pick one path. It changes what buyers see on your Trust Card, and what you must provide before the badge can be paid for.</p>
+        <label class="mt-2 flex cursor-pointer gap-2 rounded-xl border border-emerald-300 bg-white p-3">
+          <input type="radio" name="verification-type" value="cac" checked onchange="handleVerificationTypeChange()" class="mt-0.5" />
+          <span>
+            <span class="block text-xs font-extrabold text-slate-900">Option A · Registered business (with CAC)</span>
+            <span class="block text-[10px] text-slate-600">Needs a CAC RC / BN / IT number that no other verified shop uses, a live shop photo, and your +234 WhatsApp number. Your card shows <strong>CAC Verified</strong>.</span>
+          </span>
+        </label>
+        <label class="mt-2 flex cursor-pointer gap-2 rounded-xl border border-emerald-300 bg-white p-3">
+          <input type="radio" name="verification-type" value="informal" onchange="handleVerificationTypeChange()" class="mt-0.5" />
+          <span>
+            <span class="block text-xs font-extrabold text-slate-900">Option B · Informal / unregistered business (no CAC)</span>
+            <span class="block text-[10px] text-slate-600">No CAC needed. Needs a live shop photo, your physical address or landmark, an active Instagram / Facebook / website handle, and your +234 WhatsApp number. Your card shows <strong>Shop Verified</strong>.</span>
+          </span>
+        </label>
+        <p id="verification-type-summary" class="mt-2 rounded-lg bg-white px-2.5 py-1.5 text-[10px] font-semibold text-slate-700">Selected: Option A · CAC Verified</p>
+      </fieldset>
+
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200">
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">Live shop photo (required for Tier 1)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Live shop photo (required for the badge)</label>
           <input id="biz-photo" type="file" accept="image/*" onchange="handlePhotoPreview(event)" class="w-full text-xs" />
           <img id="photo-preview" class="hidden mt-2 h-20 w-32 object-cover rounded-lg border" />
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1">CAC RC/BN number (required for Tier 1)</label>
-          <input id="biz-cac" type="text" pattern="(RC|BN)\s*-?\s*[0-9]{4,12}" title="Enter a CAC number in RC or BN format, e.g. BN 3490123" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
-          <label for="biz-shop-video-url" class="mt-3 block text-xs font-bold text-slate-700 mb-1">Live shop-front video link (required for Tier 1)</label>
+          <div id="biz-cac-block">
+            <label class="block text-xs font-bold text-slate-700 mb-1">CAC RC/BN/IT number (Option A)</label>
+            <input id="biz-cac" type="text" pattern="(RC|BN|IT)\s*-?\s*[0-9]{4,12}" title="Enter a CAC number in RC, BN or IT format, e.g. BN 3490123" placeholder="e.g., BN 3490123" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
+          </div>
+          <label for="biz-shop-video-url" class="mt-3 block text-xs font-bold text-slate-700 mb-1">Live shop-front video link (alternative to the photo)</label>
           <input id="biz-shop-video-url" type="url" placeholder="https://..." class="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white" />
-          <p class="mt-2 text-[10px] text-slate-500">Tier 1 · Digital Verified activates only when a CAC RC/BN number and a live shop photo or video are on file.</p>
+          <p class="mt-2 text-[10px] text-slate-500">Option A needs a CAC number; Option B does not. Both need a live shop photo or shop-front video.</p>
         </div>
       </div>
 
@@ -558,6 +582,7 @@
             <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">Business name</dt><dd id="claim-preview-name" class="text-right font-semibold text-slate-900">—</dd></div>
             <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">WhatsApp</dt><dd id="claim-preview-whatsapp" class="text-right font-semibold text-slate-900">Not added yet</dd></div>
             <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">Instagram</dt><dd id="claim-preview-instagram" class="text-right font-semibold text-slate-900">Not added yet</dd></div>
+            <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">Verification</dt><dd id="claim-preview-verification" class="text-right font-semibold text-slate-900">Option A · CAC Verified</dd></div>
             <div class="flex justify-between gap-2"><dt class="font-bold">Live link</dt><dd id="claim-preview-link" class="break-all text-right font-semibold text-emerald-700">—</dd></div>
           </dl>
           <button type="button" onclick="downloadClaimTrustCard()" class="w-full rounded-xl border border-slate-300 bg-white py-2 text-[11px] font-extrabold text-slate-800 hover:bg-slate-50">Download Trust Card PNG (free)</button>
@@ -570,6 +595,7 @@
         <p id="claim-activate-step" class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
         <h3 id="claim-activate-heading" class="mt-0.5 text-sm font-extrabold text-slate-900">Unlock what you already built</h3>
         <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay to remove the pending stamp and switch on the Gold ★ Top Verified badge for 30 days.</p>
+        <ul id="claim-verify-requirements" class="mt-2 space-y-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700" aria-label="Badge requirements"></ul>
         <button id="claim-activate-btn" type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
           Activate Verified Badge (₦5,000)
         </button>
@@ -1511,7 +1537,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=38"></script>
+<script type="module" src="/owner.js?v=40"></script>
   
   
 </body>
