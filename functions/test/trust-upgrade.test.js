@@ -130,3 +130,64 @@ test("server payout path understands the delivery-confirmed status", () => {
   assert.equal(plan.split.platformFeeNgn, 3000);
   assert.equal(plan.split.sellerNetNgn, computeEscrowSplit(100000).sellerNetNgn);
 });
+
+test("claim flow is free ownership first and billing second", () => {
+  const index = readRepoFile("index.html");
+  const owner = readRepoFile("owner.js");
+  const app = readRepoFile("app.js");
+
+  // Step 1: claiming and customising is free and comes before any checkout UI.
+  assert.match(index, /Claim &amp; Verify — free to start/);
+  assert.match(index, /1 · Claim &amp; customize · ₦0/);
+  assert.match(index, /id="claim-verify-panel"/);
+  assert.match(index, /Save Profile Free &amp; Preview Trust Card \(₦0\)/);
+  assert.match(index, /onclick="saveFreeClaimAndPreview\(\)"/);
+  assert.match(index, /Saving and publishing is free/);
+
+  // Step 2: the completed Trust Card preview is stamped pending, not hidden behind pay.
+  assert.match(index, /id="claim-trust-preview"/);
+  assert.match(index, /id="claim-trust-preview-canvas"/);
+  assert.match(index, /width="1080" height="1920"/);
+  assert.match(index, /Pending Verification ⚠️/);
+  assert.match(index, /id="claim-preview-whatsapp"/);
+  assert.match(index, /id="claim-preview-instagram"/);
+  assert.match(index, /id="claim-preview-link"/);
+
+  // Step 3: billing sits directly under the preview canvas and links to Paystack.
+  const canvasAt = index.indexOf('id="claim-trust-preview-canvas"');
+  const billingAt = index.indexOf('id="claim-activate-billing"');
+  assert.ok(canvasAt > -1 && billingAt > canvasAt, "billing must render after the trust card preview");
+  assert.match(index, /Activate Verified Badge \(₦5,000\)/);
+  assert.match(index, /onclick="activateVerifiedBadgeFromPreview\(\)"/);
+
+  // The free save path must not touch Paystack at all.
+  const freeSave = owner.slice(
+    owner.indexOf("window.saveFreeClaimAndPreview = async () => {"),
+    owner.indexOf("window.activateVerifiedBadgeFromPreview = async () => {")
+  );
+  assert.ok(freeSave.length > 0, "saveFreeClaimAndPreview must exist");
+  assert.doesNotMatch(freeSave, /openPaystackCheckout|startTopVerifiedCheckout|TOP_VERIFIED_AMOUNT_KOBO/);
+  assert.match(freeSave, /saveOwnerBusinessProfile\(\)/);
+  assert.match(freeSave, /updateClaimTrustPreview\(\)/);
+
+  // The preview paints the pending stamp and the vendor's handles.
+  assert.match(owner, /function drawPendingVerificationStamp/);
+  assert.match(owner, /function paintTrustCard\(business, profileUrl, options = \{\}\)/);
+  assert.match(owner, /options\.pending === true/);
+  assert.match(owner, /function trustCardHandleLine/);
+  assert.match(owner, /Instagram \$\{instagram\}/);
+  assert.match(owner, /WhatsApp \+\$\{whatsapp\}/);
+
+  // Activation collects payment only after the profile exists.
+  const activate = owner.slice(
+    owner.indexOf("window.activateVerifiedBadgeFromPreview = async () => {"),
+    owner.indexOf("window.renderAdminClaimRequests")
+  );
+  assert.match(activate, /if \(!dashboardListingId\)/);
+  assert.match(activate, /startTopVerifiedCheckout\(\)/);
+
+  assert.match(app, /CLAIM_FLOW_COPY/);
+  assert.match(app, /Claim & Verify — free to start/);
+  assert.match(app, /Save Profile Free & Preview Trust Card/);
+  assert.match(app, /Activate Verified Badge/);
+});

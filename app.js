@@ -11,6 +11,19 @@ const BUYER_TRUST_COPY = Object.freeze({
   escrowSteps: ["Buyer locks funds", "Vendor delivers", "Funds released"]
 });
 
+// Ownership flow for vendors: claim and customise for free, preview the finished
+// Trust Card, and only then decide whether to pay for the verified badge.
+const CLAIM_FLOW_COPY = Object.freeze({
+  headline: "Claim & Verify — free to start",
+  stepOne: "1 · Claim & customize · ₦0",
+  stepTwo: "2 · Preview Trust Card",
+  stepThree: "3 · Activate badge (optional)",
+  pendingStamp: "Pending Verification ⚠️",
+  freeSaveCta: "Save Profile Free & Preview Trust Card (₦0)",
+  activateCta: "Activate Verified Badge (₦5,000)",
+  body: "Sign in, complete your business details, add your WhatsApp and Instagram handles, and save for free. Nothing is charged until you choose to activate the verified badge."
+});
+
 const ESCROW_FEE_RATE = 0.03;
 const ESCROW_FEE_MIN_NGN = 400;
 const ESCROW_FEE_CAP_NGN = 5000;
@@ -294,6 +307,29 @@ function appEscrowCta(item, businessId) {
   </button>`;
 }
 
+function appClaimStatusStamp(item) {
+  const state = appTrustState(item);
+  if (state === "active_verified") return "";
+  return `<span style="display:inline-block;border:1px dashed #f59e0b;border-radius:999px;padding:2px 8px;font-size:0.66rem;font-weight:800;color:#92400e;background:#fffbeb;">${CLAIM_FLOW_COPY.pendingStamp}</span>`;
+}
+
+function appClaimCta(item, businessId) {
+  const name = String(item?.name || "").replace(/'/g, "");
+  const href = businessId || "";
+  return `<button type="button" onclick="startBusinessClaim('${href}', '${name}')"
+    style="display:block;width:100%;margin:8px 0 0;padding:10px;border:1px solid #bfdbfe;border-radius:12px;font-weight:800;font-size:0.78rem;color:#1d4ed8;background:#eff6ff;cursor:pointer;">
+    ${CLAIM_FLOW_COPY.headline}
+  </button>`;
+}
+
+function startBusinessClaim(businessId, name) {
+  if (typeof window.startBusinessClaim === "function" && window.startBusinessClaim !== startBusinessClaim) {
+    window.startBusinessClaim(businessId, name);
+    return;
+  }
+  alert(`${CLAIM_FLOW_COPY.headline}: ${CLAIM_FLOW_COPY.body}`);
+}
+
 function openEscrowCheckout(businessId) {
   if (typeof window.openEscrowModal === "function") {
     window.openEscrowModal(businessId);
@@ -358,9 +394,11 @@ function renderListings(list) {
             <div class="meta"><span>City: ${item.city}</span><span>Fast Response</span></div>
             <div class="meta"><span>★ ${Number(item.ratingAverage || 0).toFixed(1)} (${Number(item.reviewCount || 0)} reviews)</span></div>
             ${appTrustStrip(item)}
+            ${appClaimStatusStamp(item)}
             <p class="desc">${item.desc}</p>
           </div>
           ${appEscrowCta(item, businessId)}
+          ${appClaimCta(item, businessId)}
           <div class="actions">
             <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>
             <a href="tel:+${item.phone}" class="btn btn-call">Call Now</a>

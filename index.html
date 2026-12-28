@@ -452,10 +452,15 @@
       <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Trust status: probation until 3 completed escrow sales.</p>
     </section>
 
-    <!-- CLAIM VERIFICATION: lead count and client-side claim submission -->
+    <!-- CLAIM VERIFICATION: free ownership first, billing second -->
     <section id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
-      <h2 class="text-sm font-extrabold text-slate-900">Claim This Business</h2>
-      <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Add the shop phone and any CAC document link, then submit for admin review.</p>
+      <h2 class="text-sm font-extrabold text-slate-900">Claim &amp; Verify — free to start</h2>
+      <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Step 1 costs <strong>₦0</strong>: sign in, complete your business details, add your WhatsApp and Instagram handles, and save. You only pay later if you decide to activate the verified badge.</p>
+      <ol class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-blue-900">
+        <li class="rounded-full border border-blue-300 bg-white px-2.5 py-1">1 · Claim &amp; customize · ₦0</li>
+        <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">2 · Preview Trust Card</li>
+        <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">3 · Activate badge (optional)</li>
+      </ol>
       <p class="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
         <span id="claim-lead-count" class="text-base font-extrabold">0</span> buyers tried to contact this shop before it was claimed.
       </p>
@@ -469,7 +474,8 @@
         <label class="block text-xs font-bold text-slate-700 md:col-span-2">Message to the admin
           <textarea id="claim-message" rows="2" maxlength="400" placeholder="Explain your relationship to this shop" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>
         </label>
-        <button type="button" onclick="submitBusinessClaim()" class="md:col-span-2 rounded-xl bg-emerald-700 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800">Submit Claim for Admin Review</button>
+        <button type="button" onclick="saveFreeClaimAndPreview()" class="md:col-span-2 rounded-xl bg-emerald-700 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800">Save Profile Free &amp; Preview Trust Card (₦0)</button>
+        <button type="button" onclick="submitBusinessClaim()" class="md:col-span-2 rounded-xl border border-emerald-300 bg-white py-2 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-50">Resubmit claim details for admin review</button>
         <p id="claim-verify-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
       </div>
     </section>
@@ -531,7 +537,46 @@
       <button id="save-biz-btn" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 rounded-xl shadow">
         Save & Publish Business
       </button>
+      <p class="text-center text-[11px] font-semibold text-emerald-800">Saving and publishing is free — no card, no payment.</p>
     </form>
+
+    <!-- FREE CLAIM STEP 2: live Trust Card preview, billing underneath -->
+    <section id="claim-trust-preview" class="hidden mb-5 rounded-2xl border border-amber-300 bg-white p-4 shadow-sm" aria-label="Trust card preview and badge activation">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">Step 2 · Live Trust Card preview</p>
+          <h2 class="text-sm font-extrabold text-slate-900">Your card is built — this is exactly what buyers scan</h2>
+        </div>
+        <span id="claim-preview-status" class="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[10px] font-extrabold text-amber-800">Pending Verification ⚠️</span>
+      </div>
+      <p class="mt-1 text-[11px] text-slate-600">Everything below is already yours, at ₦0. The pending stamp disappears the moment you activate the badge.</p>
+
+      <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-[280px_minmax(0,1fr)]">
+        <canvas id="claim-trust-preview-canvas" width="1080" height="1920" class="w-full max-w-[280px] rounded-2xl border border-slate-200 shadow-lg" aria-label="Your 1080 by 1920 SwiftFind Trust Card preview"></canvas>
+        <div class="space-y-2">
+          <dl class="space-y-1.5 text-xs text-slate-700">
+            <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">Business name</dt><dd id="claim-preview-name" class="text-right font-semibold text-slate-900">—</dd></div>
+            <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">WhatsApp</dt><dd id="claim-preview-whatsapp" class="text-right font-semibold text-slate-900">Not added yet</dd></div>
+            <div class="flex justify-between gap-2 border-b border-slate-100 pb-1.5"><dt class="font-bold">Instagram</dt><dd id="claim-preview-instagram" class="text-right font-semibold text-slate-900">Not added yet</dd></div>
+            <div class="flex justify-between gap-2"><dt class="font-bold">Live link</dt><dd id="claim-preview-link" class="break-all text-right font-semibold text-emerald-700">—</dd></div>
+          </dl>
+          <button type="button" onclick="downloadClaimTrustCard()" class="w-full rounded-xl border border-slate-300 bg-white py-2 text-[11px] font-extrabold text-slate-800 hover:bg-slate-50">Download Trust Card PNG (free)</button>
+          <p class="text-[10px] text-slate-500">The card carries the Pending Verification stamp until your badge is paid for and activated.</p>
+        </div>
+      </div>
+
+      <!-- BILLING: sits directly under the completed preview -->
+      <div id="claim-activate-billing" class="mt-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
+        <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
+        <h3 class="mt-0.5 text-sm font-extrabold text-slate-900">Unlock what you already built</h3>
+        <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay to remove the pending stamp and switch on the Gold ★ Top Verified badge for 30 days.</p>
+        <button type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
+          Activate Verified Badge (₦5,000)
+        </button>
+        <p class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 / 30 days · Paystack card checkout · badge activates immediately after payment</p>
+        <p id="claim-billing-feedback" class="hidden mt-2 rounded-lg px-3 py-2 text-center text-[11px] font-semibold"></p>
+      </div>
+    </section>
 
     <!-- MY DASHBOARD: inventory unlocked only when kyc_status === verified -->
     <section id="inventory-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Manage inventory">
@@ -1466,7 +1511,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=34"></script>
+<script type="module" src="/owner.js?v=37"></script>
   
   
 </body>

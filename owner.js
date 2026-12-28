@@ -140,6 +140,7 @@ let highlightedShopId = new URLSearchParams(window.location.search).get("biz")
   || new URLSearchParams(window.location.search).get("business")
   || "";
 let dashboardListingId = "";
+let latestOwnerListing = null;
 let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
@@ -1818,27 +1819,11 @@ async function loadUserDashboard() {
     document.getElementById("referral-reward-panel")?.classList.add("hidden");
   }
   setupClaimVerification(claimRequest);
+  latestOwnerListing = initialListing ? { id: currentUser.uid, ...initialListing } : null;
+  attachClaimPreviewListeners();
+  if (initialListing) updateClaimTrustPreview({ reveal: true });
   loadKycState().then(() => refreshSellerPayouts());
 }
-
-window.startBusinessClaim = (businessId, name, hub, category) => {
-  try {
-    localStorage.setItem("swiftfind_claim_request", JSON.stringify({
-      businessId,
-      name,
-      hub,
-      category
-    }));
-  } catch (err) {
-    showToast("Could Not Save Claim Details", err.message, "error");
-    return;
-  }
-  if (currentUser) {
-    window.showView("dashboard");
-  } else {
-    window.openAuth(true);
-  }
-};
 
 window.copyVerificationLink = async () => {
   if (!dashboardListingId) {
@@ -1916,7 +1901,49 @@ function drawQrToCanvas(context, text, x, y, size) {
   }
 }
 
-function paintTrustCard(business, profileUrl) {
+function instagramHandleLabel(url) {
+  const clean = String(url || "").trim();
+  if (!clean) return "";
+  try {
+    const parsed = new URL(clean.startsWith("http") ? clean : `https://${clean}`);
+    const handle = parsed.pathname.replace(/^\/+|\/+$/g, "").split("/")[0];
+    return handle ? `@${handle}` : "";
+  } catch (error) {
+    return clean.startsWith("@") ? clean : "";
+  }
+}
+
+function trustCardHandleLine(business) {
+  const parts = [];
+  const whatsapp = String(business?.whatsapp || business?.phone || "").replace(/\D/g, "");
+  if (whatsapp) parts.push(`WhatsApp +${whatsapp}`);
+  const instagram = instagramHandleLabel(business?.instagramUrl || "");
+  if (instagram) parts.push(`Instagram ${instagram}`);
+  return parts.join("  ·  ");
+}
+
+function drawPendingVerificationStamp(context, centerY) {
+  context.save();
+  context.translate(540, centerY);
+  context.rotate(-0.16);
+  context.fillStyle = "rgba(9, 14, 26, 0.86)";
+  roundedRectPath(context, -480, -62, 960, 124, 22);
+  context.fill();
+  context.strokeStyle = "#fbbf24";
+  context.lineWidth = 6;
+  context.setLineDash([20, 12]);
+  roundedRectPath(context, -480, -62, 960, 124, 22);
+  context.stroke();
+  context.setLineDash([]);
+  context.fillStyle = "#fbbf24";
+  context.textAlign = "center";
+  context.font = "900 54px Arial";
+  context.fillText("PENDING VERIFICATION\u26A0\uFE0F", 0, 19, 880);
+  context.restore();
+}
+
+function paintTrustCard(business, profileUrl, options = {}) {
+  const pending = options.pending === true;
   const ledger = businessTrustLedger(business);
   const meta = trustStateMeta(ledger.state);
   const name = String(business?.name || "Verified Business");
@@ -1962,10 +1989,16 @@ function paintTrustCard(business, profileUrl) {
   context.font = "500 34px Arial";
   const location = `${business?.hub || business?.city || "Worldwide"} · ${business?.category || "Local Business"}`;
   const locationLines = wrapCanvasLines(context, location, 900, 2);
-  locationLines.forEach((line, index) => context.fillText(line, 540, 590 + index * 42, 900));
+  locationLines.forEach((line, index) => context.fillText(line, 540, 540 + index * 42, 900));
 
-  const pillY = 670;
-  if (active) {
+  const handleLine = trustCardHandleLine(business);
+  const handleLines = handleLine ? wrapCanvasLines(context, handleLine, 900, 2) : [];
+  context.fillStyle = "#94a3b8";
+  context.font = "600 27px Arial";
+  handleLines.forEach((line, index) => context.fillText(line, 540, 630 + index * 34, 900));
+
+  const pillY = 706;
+  if (active && !pending) {
     const gold = context.createLinearGradient(160, pillY, 920, pillY + 118);
     gold.addColorStop(0, "#fbbf24");
     gold.addColorStop(1, "#d97706");
@@ -1979,44 +2012,61 @@ function paintTrustCard(business, profileUrl) {
     context.fillStyle = "#111c33";
     roundedRectPath(context, 150, pillY, 780, 118, 59);
     context.fill();
-    context.strokeStyle = ledger.state === TRUST_STATES.SUSPENDED ? "#f87171" : "#f4b400";
+    context.strokeStyle = pending || ledger.state === TRUST_STATES.SUSPENDED ? "#fbbf24" : "#f4b400";
+    if (ledger.state === TRUST_STATES.SUSPENDED) context.strokeStyle = "#f87171";
     context.lineWidth = 4;
     roundedRectPath(context, 150, pillY, 780, 118, 59);
     context.stroke();
-    context.fillStyle = ledger.state === TRUST_STATES.SUSPENDED ? "#fca5a5" : "#fbbf24";
-    const tierText = meta.label.toUpperCase();
+    context.fillStyle = pending ? "#fbbf24" : (ledger.state === TRUST_STATES.SUSPENDED ? "#fca5a5" : "#fbbf24");
+    const tierText = pending ? "PENDING VERIFICATION \u26A0\uFE0F" : meta.label.toUpperCase();
     context.font = tierText.length > 24 ? "800 30px Arial" : "800 42px Arial";
     context.fillText(tierText, 540, pillY + 74, 700);
   }
 
+  if (pending) drawPendingVerificationStamp(context, 900);
+
   const sinceLabel = ledgerMonthLabel(ledger.verifiedSinceMs);
   const ledgerRows = [
-    `Status: ${meta.label}`,
+    `Status: ${pending ? "Pending Verification ⚠️" : meta.label}`,
     `Verified since: ${sinceLabel || "not verified yet"}`,
     `Completed escrow: ${ledger.completedEscrow} deal${ledger.completedEscrow === 1 ? "" : "s"}`,
     ledger.badgeActive ? `Badge expiry: ${ledger.badgeDaysLeft} day(s) left` : "Badge expiry: no active badge",
     `Verification level: ${verificationLevelLabel(level)}`
   ];
+  const ledgerStart = pending ? 1000 : 900;
   context.textAlign = "left";
   context.fillStyle = "#cbd5e1";
   context.font = "600 27px Arial";
-  ledgerRows.forEach((row, index) => context.fillText(row, 170, 865 + index * 40, 740));
+  ledgerRows.forEach((row, index) => context.fillText(row, 170, ledgerStart + index * 36, 740));
 
+  const qrBoxY = pending ? 1180 : 1110;
   context.textAlign = "center";
   context.fillStyle = "#ffffff";
-  roundedRectPath(context, 230, 1090, 620, 620, 44);
+  roundedRectPath(context, 260, qrBoxY, 560, 560, 44);
   context.fill();
-  drawQrToCanvas(context, profileUrl, 290, 1150, 500);
+  try {
+    drawQrToCanvas(context, profileUrl, 300, qrBoxY + 30, 480);
+  } catch (error) {
+    // A blocked QR library must not cost the vendor their whole card.
+    console.warn("QR code unavailable for this trust card:", error);
+    context.fillStyle = "#0B132B";
+    context.textAlign = "center";
+    context.font = "800 30px Arial";
+    context.fillText("Type the link below", 540, qrBoxY + 260, 460);
+    context.font = "600 24px Arial";
+    context.fillText("to verify this shop", 540, qrBoxY + 300, 460);
+    context.textAlign = "center";
+  }
 
   context.fillStyle = "#ffffff";
   context.font = "800 36px Arial";
-  context.fillText("Scan to verify before you pay", 540, 1770, 860);
+  context.fillText("Scan to verify before you pay", 540, qrBoxY + 620, 860);
   context.fillStyle = "#cbd5e1";
   context.font = "500 22px Arial";
-  context.fillText(profileUrl, 540, 1810, 930);
+  context.fillText(profileUrl, 540, qrBoxY + 658, 930);
   context.fillStyle = "#fbbf24";
   context.font = "800 24px Arial";
-  context.fillText("Funds are held in Escrow until delivery is confirmed", 540, 1856, 900);
+  context.fillText("Funds are held in Escrow until delivery is confirmed", 540, qrBoxY + 700, 900);
 
   return canvas;
 }
@@ -2106,7 +2156,7 @@ window.incrementBusinessInquiry = async (businessId) => {
   }).catch(error => console.warn("Could not record buyer inquiry:", error.message));
 };
 
-window.handlePhotoUpload = (e) => {
+window.handlePhotoPreview = (e) => {
   const file = e.target.files[0];
   if (!file) return;
   const reader = new FileReader();
@@ -2129,6 +2179,8 @@ window.handlePhotoUpload = (e) => {
   };
   reader.readAsDataURL(file);
 };
+
+window.handlePhotoUpload = window.handlePhotoPreview;
 
 function businessContactVariants(value) {
   const digits = String(value || "").replace(/\D/g, "");
@@ -2222,6 +2274,99 @@ async function releaseReferralCredit(business) {
   }).catch(error => console.warn("Could not release the referral credit:", error.message));
 }
 
+function readBusinessFormValues() {
+  return {
+    name: document.getElementById("biz-name").value.trim(),
+    category: document.getElementById("biz-category").value,
+    hub: document.getElementById("biz-hub").value,
+    address: document.getElementById("biz-address").value.trim(),
+    whatsapp: document.getElementById("biz-whatsapp").value.replace(/\D/g, ""),
+    phone: document.getElementById("biz-phone").value.trim(),
+    hours: document.getElementById("biz-hours").value.trim(),
+    description: document.getElementById("biz-desc").value.trim(),
+    cac: document.getElementById("biz-cac").value.trim(),
+    shopVideoUrl: document.getElementById("biz-shop-video-url").value.trim(),
+    websiteUrl: document.getElementById("biz-website-url")?.value.trim() || "",
+    instagramUrl: document.getElementById("biz-instagram-url")?.value.trim() || "",
+    facebookUrl: document.getElementById("biz-facebook-url")?.value.trim() || "",
+    photo: uploadedPhotoBase64
+  };
+}
+
+function validateBusinessFormValues(values) {
+  if (!values.name) throw new Error("Add your business name before saving.");
+  if (values.cac && !isValidCacNumber(values.cac)) {
+    throw new Error("Enter a valid CAC RC or BN registration number.");
+  }
+  if (values.shopVideoUrl) {
+    let parsedVideoUrl;
+    try {
+      parsedVideoUrl = new URL(values.shopVideoUrl);
+    } catch {
+      throw new Error("Enter a valid shop photo/video link.");
+    }
+    if (parsedVideoUrl.protocol !== "https:") throw new Error("Shop photo/video links must use HTTPS.");
+  }
+  for (const field of ["websiteUrl", "instagramUrl", "facebookUrl"]) {
+    if (values[field] && !isValidHttpsUrl(values[field])) {
+      throw new Error(`${field.replace(/Url$/, "")} link must be a valid HTTPS URL.`);
+    }
+  }
+}
+
+// Publishing is free and deliberately separate from billing: the badge checkout
+// runs only from the completed Trust Card preview.
+async function saveOwnerBusinessProfile() {
+  if (!currentUser) throw new Error("Sign in first to save your profile.");
+  const values = readBusinessFormValues();
+  validateBusinessFormValues(values);
+  const docRef = currentUser.email === "swiftfindhq@gmail.com"
+    ? doc(collection(db, "businesses"))
+    : await resolveOwnerBusinessRef();
+  const existingSnap = await getDoc(docRef);
+  const existingData = existingSnap.exists() ? existingSnap.data() : {};
+  if (docRef.id === currentUser.uid) {
+    const duplicateId = await findDuplicateBusinessContact(docRef.id, [values.whatsapp, values.phone]);
+    if (duplicateId) {
+      throw new Error("These contact details are already used by another published business.");
+    }
+  }
+  await setDoc(docRef, {
+    ownerUid: currentUser.uid,
+    ...values,
+    slug: directorySlug(values.name),
+    ownerEmail: currentUser.email || "",
+    createdAt: existingData.createdAt || Date.now()
+  }, { merge: true });
+  let profileIssue = "";
+  const referrerCode = localStorage.getItem("swiftfind_referrer") || "";
+  const referrerSeenAt = Number(localStorage.getItem("swiftfind_referrer_at"));
+  if (docRef.id === currentUser.uid) {
+    try {
+      await claimBusinessContacts(docRef.id, [values.whatsapp, values.phone]);
+      const credited = await creditReferral(
+        docRef.id,
+        referrerCode && /^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) ? referrerCode : "",
+        referrerSeenAt
+      );
+      if (credited) console.info("Referral credited for this business.");
+    } catch (err) {
+      profileIssue = err.message || "Your business was published, but the contact check is pending.";
+      console.warn("Could not verify published business contacts or credit referral:", err);
+    }
+  }
+  if (referrerCode) {
+    localStorage.removeItem("swiftfind_referrer");
+    localStorage.removeItem("swiftfind_referrer_at");
+  }
+  localStorage.removeItem("swiftfind_dir_cache_v1");
+  localStorage.removeItem("swiftfind_claim_request");
+  dashboardListingId = docRef.id;
+  latestOwnerListing = { id: docRef.id, ...(existingData || {}), ...values, ownerUid: currentUser.uid };
+  setDashboardMetric("owner-inquiries-count", existingData.buyer_inquiries ?? existingData.buyerInquiries ?? existingData.inquiriesCount);
+  return { docRef, values, existingData, profileIssue };
+}
+
 window.saveAndPublishBusiness = async (e) => {
   e.preventDefault();
   if (!currentUser) return;
@@ -2229,100 +2374,20 @@ window.saveAndPublishBusiness = async (e) => {
   btn.disabled = true;
   btn.textContent = "Publishing...";
   try {
-    const bizName = document.getElementById("biz-name").value.trim();
-    const cac = document.getElementById("biz-cac").value.trim();
-    const shopVideoUrl = document.getElementById("biz-shop-video-url").value.trim();
-    if (cac && !/^(RC|BN)\s*-?\s*\d{4,12}$/i.test(cac)) {
-      throw new Error("Enter a valid CAC RC or BN registration number.");
-    }
-    if (shopVideoUrl) {
-      let parsedVideoUrl;
-      try {
-        parsedVideoUrl = new URL(shopVideoUrl);
-      } catch {
-        throw new Error("Enter a valid shop photo/video link.");
-      }
-      if (parsedVideoUrl.protocol !== "https:") throw new Error("Shop photo/video links must use HTTPS.");
-    }
-    const publicLinkValues = {
-      websiteUrl: document.getElementById("biz-website-url")?.value.trim() || "",
-      instagramUrl: document.getElementById("biz-instagram-url")?.value.trim() || "",
-      facebookUrl: document.getElementById("biz-facebook-url")?.value.trim() || ""
-    };
-    for (const [field, value] of Object.entries(publicLinkValues)) {
-      if (value && !isValidHttpsUrl(value)) {
-        throw new Error(`${field.replace(/Url$/, "")} link must be a valid HTTPS URL.`);
-      }
-    }
-    const docRef = currentUser.email === "swiftfindhq@gmail.com"
-      ? doc(collection(db, "businesses"))
-      : await resolveOwnerBusinessRef();
-    const existingSnap = await getDoc(docRef);
-    const existingData = existingSnap.exists() ? existingSnap.data() : {};
-    const whatsappValue = document.getElementById("biz-whatsapp").value.replace(/\D/g, "");
-    const phoneValue = document.getElementById("biz-phone").value.trim();
-    if (docRef.id === currentUser.uid) {
-      const duplicateId = await findDuplicateBusinessContact(docRef.id, [whatsappValue, phoneValue]);
-      if (duplicateId) {
-        throw new Error("These contact details are already used by another published business.");
-      }
-    }
-
-    await setDoc(docRef, {
-      ownerUid: currentUser.uid,
-      name: bizName,
-      category: document.getElementById("biz-category").value,
-      hub: document.getElementById("biz-hub").value,
-      address: document.getElementById("biz-address").value.trim(),
-      whatsapp: whatsappValue,
-      phone: phoneValue,
-      hours: document.getElementById("biz-hours").value.trim(),
-      description: document.getElementById("biz-desc").value.trim(),
-      cac,
-      shopVideoUrl,
-      ...publicLinkValues,
-      slug: directorySlug(bizName),
-      photo: uploadedPhotoBase64,
-      ownerEmail: currentUser.email || "",
-      createdAt: existingData.createdAt || Date.now()
-    }, { merge: true });
-    let profileIssue = "";
-    const referrerCode = localStorage.getItem("swiftfind_referrer") || "";
-    const referrerSeenAt = Number(localStorage.getItem("swiftfind_referrer_at"));
-    if (docRef.id === currentUser.uid) {
-      try {
-        await claimBusinessContacts(docRef.id, [whatsappValue, phoneValue]);
-        const credited = await creditReferral(
-          docRef.id,
-          referrerCode && /^[A-Za-z0-9_-]{1,128}$/.test(referrerCode) ? referrerCode : "",
-          referrerSeenAt
-        );
-        if (credited) console.info("Referral credited for this business.");
-      } catch (err) {
-        profileIssue = err.message || "Your business was published, but the contact check is pending.";
-        console.warn("Could not verify published business contacts or credit referral:", err);
-      }
-    }
-    if (referrerCode) {
-      localStorage.removeItem("swiftfind_referrer");
-      localStorage.removeItem("swiftfind_referrer_at");
-    }
-    localStorage.removeItem("swiftfind_dir_cache_v1");
-    localStorage.removeItem("swiftfind_claim_request");
-    dashboardListingId = docRef.id;
-    setDashboardMetric("owner-inquiries-count", existingData.buyer_inquiries ?? existingData.buyerInquiries ?? existingData.inquiriesCount);
-    const tierOneReady = isValidCacNumber(cac) && hasLiveShopProof({ photo: uploadedPhotoBase64, shopVideoUrl });
+    const { docRef, values, profileIssue } = await saveOwnerBusinessProfile();
+    const tierOneReady = isValidCacNumber(values.cac) && hasLiveShopProof({ photo: values.photo, shopVideoUrl: values.shopVideoUrl });
     document.getElementById("copy-verification-link")?.classList.remove("hidden");
     const shopUrl = `https://swiftfindhq.com.ng/?biz=${encodeURIComponent(docRef.id)}`;
-    const shareMessage = `Shop with confidence! View ${bizName}'s verified business profile & direct contact on SwiftFind HQ: ${shopUrl}`;
+    const shareMessage = `Shop with confidence! View ${values.name}'s verified business profile & direct contact on SwiftFind HQ: ${shopUrl}`;
     const shareButton = document.getElementById("share-live-shop");
     if (shareButton) {
       shareButton.href = `https://wa.me/?text=${encodeURIComponent(shareMessage)}`;
       shareButton.classList.remove("hidden");
     }
+    updateClaimTrustPreview();
     showToast(
-      profileIssue ? (referrerCode ? "Business Published; Referral Pending" : "Business Published; Contact Check Pending") : "Business Published & Live!",
-      profileIssue || `${bizName} is now visible in the SwiftFind HQ directory. ${
+      profileIssue ? "Business Published; Contact Check Pending" : "Business Published & Live!",
+      profileIssue || `${values.name} is now visible in the SwiftFind HQ directory. ${
         tierOneReady
           ? "Tier 1 · Digital Verified requirements are complete."
           : "Add a CAC RC/BN number and a live shop photo or shop-front video to unlock Tier 1 · Digital Verified."
@@ -2335,6 +2400,179 @@ window.saveAndPublishBusiness = async (e) => {
   btn.disabled = false;
   btn.textContent = "Save & Publish Business";
 };
+
+// --- Free ownership first, billing second ---------------------------------
+
+const CLAIM_PREVIEW_FIELD_IDS = [
+  "biz-name", "biz-category", "biz-hub", "biz-whatsapp", "biz-phone",
+  "biz-instagram-url", "biz-website-url", "biz-cac", "biz-shop-video-url"
+];
+
+function claimPreviewBusiness() {
+  const values = readBusinessFormValues();
+  const saved = latestOwnerListing || {};
+  return {
+    ...saved,
+    id: dashboardListingId || currentClaim?.businessId || currentUser?.uid || "",
+    ownerUid: currentUser?.uid || saved.ownerUid || "",
+    name: values.name || currentClaim?.name || saved.name || "",
+    category: values.category || currentClaim?.category || saved.category || "",
+    hub: values.hub || currentClaim?.hub || saved.hub || "",
+    whatsapp: values.whatsapp || saved.whatsapp || "",
+    phone: values.phone || saved.phone || "",
+    instagramUrl: values.instagramUrl || saved.instagramUrl || "",
+    websiteUrl: values.websiteUrl || saved.websiteUrl || "",
+    facebookUrl: values.facebookUrl || saved.facebookUrl || "",
+    cac: values.cac || saved.cac || "",
+    shopVideoUrl: values.shopVideoUrl || saved.shopVideoUrl || "",
+    photo: values.photo || saved.photo || ""
+  };
+}
+
+function updateClaimTrustPreview({ reveal = true } = {}) {
+  const panel = document.getElementById("claim-trust-preview");
+  const canvas = document.getElementById("claim-trust-preview-canvas");
+  if (!panel || !canvas) return;
+  const business = claimPreviewBusiness();
+  if (!business.name) {
+    panel.classList.add("hidden");
+    return;
+  }
+  const url = businessVerificationUrl(business, business.id);
+  const pending = businessTrustState(business) === TRUST_STATES.UNVERIFIED;
+  let card;
+  try {
+    card = paintTrustCard(business, url, { pending });
+  } catch (error) {
+    console.warn("Could not paint the claim trust card preview:", error);
+    return;
+  }
+  canvas.width = card.width;
+  canvas.height = card.height;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(card, 0, 0);
+
+  const setText = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = value;
+  };
+  const instagram = instagramHandleLabel(business.instagramUrl);
+  setText("claim-preview-name", business.name);
+  setText("claim-preview-whatsapp", business.whatsapp ? `+${business.whatsapp}` : "Not added yet");
+  setText("claim-preview-instagram", instagram || "Not added yet");
+  setText("claim-preview-link", url);
+  setText("claim-preview-status", pending ? "Pending Verification ⚠️" : trustStateMeta(businessTrustState(business)).label);
+  if (reveal) panel.classList.remove("hidden");
+}
+
+window.renderClaimTrustPreview = () => updateClaimTrustPreview({ reveal: true });
+
+let claimPreviewTimer = 0;
+function scheduleClaimTrustPreview() {
+  if (!currentUser) return;
+  window.clearTimeout(claimPreviewTimer);
+  claimPreviewTimer = window.setTimeout(() => updateClaimTrustPreview({ reveal: false }), 320);
+}
+
+function attachClaimPreviewListeners() {
+  CLAIM_PREVIEW_FIELD_IDS.forEach((id) => {
+    const input = document.getElementById(id);
+    if (!input || input.dataset.claimPreviewBound === "true") return;
+    input.addEventListener("input", scheduleClaimTrustPreview);
+    input.addEventListener("change", scheduleClaimTrustPreview);
+    input.dataset.claimPreviewBound = "true";
+  });
+}
+
+window.downloadClaimTrustCard = () => {
+  const business = claimPreviewBusiness();
+  if (!business.name) {
+    showToast("Add Your Details First", "Type your business name to build the Trust Card.", "error");
+    return;
+  }
+  const url = businessVerificationUrl(business, business.id);
+  const pending = businessTrustState(business) === TRUST_STATES.UNVERIFIED;
+  downloadTrustCard(paintTrustCard(business, url, { pending }), business);
+  if (pending) {
+    showToast("Trust Card Downloaded", "It carries the Pending Verification stamp until you activate the badge.", "success");
+  }
+};
+
+window.saveFreeClaimAndPreview = async () => {
+  if (!currentUser) {
+    window.openAuth(true);
+    return;
+  }
+  setInlineFeedback("claim-verify-feedback", "Saving your profile free…", "success");
+  try {
+    const { docRef, values } = await saveOwnerBusinessProfile();
+    let claimNote = "";
+    if (currentClaim?.businessId && currentClaim.businessId !== docRef.id) {
+      try {
+        await submitClaimRequest({
+          ...currentClaim,
+          claimantPhone: values.whatsapp || String(document.getElementById("claim-phone")?.value || ""),
+          cacDocumentUrl: String(document.getElementById("claim-cac-url")?.value || "").trim(),
+          message: String(document.getElementById("claim-message")?.value || "").trim()
+        });
+        clearPendingClaim();
+        claimNote = " Your ownership claim is queued for admin review.";
+      } catch (error) {
+        claimNote = ` Claim note: ${error.message}`;
+      }
+    }
+    setInlineFeedback("claim-verify-feedback", `Profile saved for free.${claimNote} Your Trust Card is ready below.`, "success");
+    updateClaimTrustPreview();
+    document.getElementById("claim-trust-preview")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    showToast(
+      "Saved Free · Trust Card Ready",
+      `${values.name} is live with a Pending Verification stamp. Activate the badge whenever you are ready — nothing is charged until you do.${claimNote}`,
+      "success"
+    );
+    window.renderLiveDirectory();
+  } catch (error) {
+    setInlineFeedback("claim-verify-feedback", error.message || "Could not save your profile.");
+  }
+};
+
+window.activateVerifiedBadgeFromPreview = async () => {
+  if (!currentUser) {
+    window.openAuth(true);
+    return;
+  }
+  const feedback = document.getElementById("claim-billing-feedback");
+  const say = (message, tone = "warn") => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.className = tone === "success"
+      ? "mt-2 rounded-lg border border-emerald-300 bg-emerald-100 px-3 py-2 text-center text-[11px] font-semibold text-emerald-900"
+      : "mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-center text-[11px] font-semibold text-amber-900";
+    feedback.classList.remove("hidden");
+  };
+  if (!dashboardListingId) {
+    say("Save your free profile first — it costs ₦0 and takes one click.");
+    return;
+  }
+  const business = await loadOwnListing();
+  if (!business) {
+    say("Save your free profile first, then activate the badge.");
+    return;
+  }
+  const missing = [];
+  if (!isValidCacNumber(business.cac)) missing.push("CAC RC/BN number");
+  if (!hasLiveShopProof(business)) missing.push("live shop photo or shop-front video");
+  await window.openVerifyModal();
+  if (missing.length) {
+    say(`Add your ${missing.join(" and ")} to activate the badge — your profile stays free in the meantime.`);
+    document.getElementById(!isValidCacNumber(business.cac) ? "biz-cac" : "biz-shop-video-url")?.focus();
+    return;
+  }
+  say("Opening secure Paystack checkout…", "success");
+  await window.startTopVerifiedCheckout();
+};
+
 window.deleteMyBusiness = async () => {
   if (!currentUser) return;
   const confirmed = confirm("Are you sure you want to permanently delete your business listing? This cannot be undone.");
@@ -5274,7 +5512,8 @@ window.submitBusinessClaim = async () => {
     clearPendingClaim();
     currentClaim = null;
     document.getElementById("claim-verify-panel")?.classList.add("hidden");
-    showToast("Claim Submitted", "An admin will review and hand the shop to your account.");
+    updateClaimTrustPreview();
+    showToast("Claim Submitted · Profile Still Free", "An admin will review and hand the shop to your account. Your Trust Card keeps the Pending Verification stamp until the badge is activated.");
   } catch (error) {
     setInlineFeedback("claim-verify-feedback", error.message || "Could not submit your claim.");
   }
@@ -6306,9 +6545,12 @@ async function flushPendingClaimRequest() {
   window.showView("dashboard");
 }
 
+// Entry point for "Claim & Verify": ownership and customisation come first and
+// cost nothing; the badge checkout only runs from the finished Trust Card preview.
 window.startBusinessClaim = async (businessId, name, hub, category) => {
+  currentClaim = { businessId, name, hub, category };
   try {
-    localStorage.setItem(CLAIM_REQUEST_KEY, JSON.stringify({ businessId, name, hub, category }));
+    localStorage.setItem(CLAIM_REQUEST_KEY, JSON.stringify(currentClaim));
   } catch (err) {
     showToast("Could Not Save Claim Details", err.message, "error");
     return;
@@ -6318,6 +6560,12 @@ window.startBusinessClaim = async (businessId, name, hub, category) => {
     return;
   }
   window.showView("dashboard");
+  attachClaimPreviewListeners();
+  updateClaimTrustPreview({ reveal: false });
+  window.setTimeout(() => {
+    document.getElementById("claim-verify-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    document.getElementById("biz-name")?.focus();
+  }, 250);
 };
 
 window.renderAdminClaimRequests = async function () {

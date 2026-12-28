@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (82 tests)
+npm test                 # node:test suite (83 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -64,6 +64,16 @@ Firebase web SDK config already embedded in `owner.js`.
   (Active Verified / Unverified · Proceed with Caution / Suspended · Do Not Pay),
   verified-since date, completed escrow count and badge countdown.
 - Escrow range is NGN 500–5,000,000; buyer pays item + fee, seller receives item.
+- Ownership is free first, billing second. "Claim & Verify" (`startBusinessClaim`) →
+  sign in → business form → `saveFreeClaimAndPreview()` runs
+  `saveOwnerBusinessProfile()` with no Paystack call, then paints the finished
+  1080×1920 Trust Card preview (`#claim-trust-preview`, stamped
+  "Pending Verification ⚠️" via `paintTrustCard(business, url, { pending: true })`
+  and `drawPendingVerificationStamp`) with the vendor's WhatsApp/Instagram
+  handles. The ₦5,000 "Activate Verified Badge" block
+  (`#claim-activate-billing`, `activateVerifiedBadgeFromPreview`) sits directly
+  below that preview and is the only entry point to the badge checkout. Never
+  put a payment wall before the free save/preview step.
 - The 3% fee is rounded to the nearest naira, with a ₦400 minimum and ₦5,000
   cap, in client, Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
 - The Spark plan is the deployment target: browser code talks straight to
