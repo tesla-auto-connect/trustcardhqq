@@ -110,7 +110,8 @@ service cloud.firestore {
         request.resource.data.get('verifiedTier', 'top_verified') == "top_verified";
     }
 
-    // Owners may only clear an already-expired badge that is not backed by an active subscription.
+    // Owners may only clear an already-expired badge. The badge clock is the gate,
+    // so a lapsed 30-day badge always downgrades itself without an admin.
     function ownerBadgeExpiryDowngrade() {
       return request.resource.data.keys().hasAll([
           "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
@@ -119,7 +120,6 @@ service cloud.firestore {
         signedIn() &&
         resource.data.get('ownerUid', '') == request.auth.uid &&
         resource.data.get('isTopVerified', false) == true &&
-        resource.data.get('paystackSubscriptionStatus', '') != "active" &&
         badgeExpiryMillis(resource.data) > 0 &&
         badgeExpiryMillis(resource.data) <= request.time.toMillis() &&
         request.resource.data.isTopVerified == false &&
@@ -131,8 +131,10 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
           "verification_level", "verificationLevel", "badge_expires_at",
-          "topVerifiedExpiredAt", "top_verified", "verifiedTier"
+          "topVerifiedExpiredAt", "top_verified", "verifiedTier",
+          "paystackSubscriptionStatus"
         ]) &&
+        request.resource.data.get('paystackSubscriptionStatus', 'expired') in ["expired", "active"] &&
         request.resource.data.get('top_verified', false) == false &&
         request.resource.data.get('verifiedTier', 'listed') == "listed";
     }
@@ -244,7 +246,7 @@ service cloud.firestore {
         request.resource.data.paymentType == "monthly" &&
         request.resource.data.status == "active" &&
         request.resource.data.verificationStatus == "paystack_inline_callback" &&
-        request.resource.data.activationStatus == "pending_admin_review" &&
+        request.resource.data.activationStatus in ["auto_activated", "pending_admin_review"] &&
         request.resource.data.paymentReference is string &&
         request.resource.data.paymentReference.size() >= 8 &&
         request.resource.data.paymentReference.size() <= 128 &&

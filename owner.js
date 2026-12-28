@@ -1749,9 +1749,9 @@ async function loadUserDashboard() {
     const upgradeButton = document.getElementById("upgrade-btn");
     if (upgradeButton) {
       upgradeButton.textContent = isTopVerifiedActive(listing)
-        ? "Renew ★ Top Verified"
-        : listing.topVerifiedPaymentStatus === "paid_pending_review"
-          ? "Payment received · pending activation"
+        ? "★ Top Verified · renew after expiry"
+        : listing.topVerifiedPaymentStatus === "paid"
+          ? "Renew ★ Top Verified"
           : "Upgrade to ★ Top Verified";
     }
   }, (err) => console.warn("Could not refresh owner dashboard metrics:", err));
@@ -2464,7 +2464,30 @@ function updateClaimTrustPreview({ reveal = true } = {}) {
   setText("claim-preview-instagram", instagram || "Not added yet");
   setText("claim-preview-link", url);
   setText("claim-preview-status", pending ? "Pending Verification ⚠️" : trustStateMeta(businessTrustState(business)).label);
+  renderClaimBillingState(business);
   if (reveal) panel.classList.remove("hidden");
+}
+
+function renderClaimBillingState(business) {
+  const button = document.getElementById("claim-activate-btn");
+  if (!button) return;
+  const heading = document.getElementById("claim-activate-heading");
+  const note = document.getElementById("claim-activate-note");
+  const step = document.getElementById("claim-activate-step");
+  const active = isTopVerifiedActive(business);
+  if (step) step.textContent = active ? "Step 3 · Badge active" : "Step 3 · Optional activation";
+  button.disabled = active;
+  button.classList.toggle("opacity-60", active);
+  button.classList.toggle("cursor-not-allowed", active);
+  if (active) {
+    if (heading) heading.textContent = "Your badge is live";
+    button.textContent = `Badge active until ${badgeExpiryLabel(business)}`;
+    if (note) note.textContent = "Paid, activated and stamped on your Trust Card automatically. Renew from here once the expiry date passes.";
+  } else {
+    if (heading) heading.textContent = "Unlock what you already built";
+    button.textContent = "Activate Verified Badge (₦5,000)";
+    if (note) note.textContent = "₦5,000 for 30 days · Paystack card checkout · the badge activates the moment payment succeeds";
+  }
 }
 
 window.renderClaimTrustPreview = () => updateClaimTrustPreview({ reveal: true });
@@ -2683,6 +2706,12 @@ function isTopVerifiedActive(business, now = Date.now()) {
   return Number.isFinite(expiryTime) && expiryTime > now;
 }
 
+function badgeExpiryLabel(business) {
+  const expiry = firstLedgerMillis(business, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
+  if (!Number.isFinite(expiry)) return "the end of the paid period";
+  return new Date(expiry).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
+}
+
 function businessCityLabel(business) {
   return business?.hub || business?.city || "";
 }
@@ -2762,7 +2791,7 @@ function updateScarcityBanner(businesses) {
 
 function ownerBadgeStatusLabel(business) {
   if (isTopVerifiedActive(business)) return "Active ★ Top Verified";
-  if (business?.topVerifiedPaymentStatus === "paid_pending_review") return "Payment received · badge activation pending";
+  if (business?.topVerifiedPaymentStatus === "paid") return "Badge lapsed · renew to relist at the top";
   return "Standard Free Listing";
 }
 
@@ -2778,7 +2807,8 @@ function downgradedBadgeFields(business, expiryMillis) {
     verification_level: verificationLevel,
     verificationLevel,
     badge_expires_at: Number.isFinite(expiryMillis) ? Timestamp.fromMillis(expiryMillis) : null,
-    topVerifiedExpiredAt: serverTimestamp()
+    topVerifiedExpiredAt: serverTimestamp(),
+    paystackSubscriptionStatus: "expired"
   };
 }
 
@@ -2790,8 +2820,9 @@ async function expireOwnTopVerifiedBadge() {
   const business = snapshot.data();
   const expiry = leadExpiryMillis(business);
   if (business.isTopVerified !== true || !Number.isFinite(expiry) || expiry > Date.now()) return;
-  if (business.paystackSubscriptionStatus === "active") return;
   await updateDoc(businessRef, downgradedBadgeFields(business, expiry));
+  window.renderLiveDirectory();
+  updateClaimTrustPreview({ reveal: false });
 }
 
 function scheduleTopVerifiedExpiryRefresh(businesses) {
@@ -3646,7 +3677,7 @@ window.reportBusinessListing = async (businessId, defaultReason = "") => {
 async function loadOwnListing() {
   if (!currentUser) return null;
   try {
-    const snapshot = await getDoc(doc(db, "businesses", currentUser.uid));
+    const snapshot = await getDoc(await resolveOwnerBusinessRef());
     return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
   } catch (error) {
     console.warn("Could not load the owner listing:", error);
@@ -3775,9 +3806,22 @@ async function activateSelfServeBadge(paidReference) {
   if (!snapshot.exists()) throw new Error("Your business profile could not be found for badge activation.");
   const business = snapshot.data();
   const now = Date.now();
-  const currentExpiry = firstLedgerMillis(business, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
-  const base = Number.isFinite(currentExpiry) ? Math.max(now, currentExpiry) : now;
-  const expiresAt = Timestamp.fromMillis(base + TOP_VERIFIED_DAYS_MS);
+  // The paid subscription carries the badge window, so the badge can never
+  // outlive the payment it was bought with.
+  const subscriptionSnap = paidReference
+    ? await getDoc(doc(db, "paystack_subscriptions", paidReference))
+    : null;
+  const paidUntil = subscriptionSnap?.exists?.()
+    ? ledgerMillis(subscriptionSnap.data().badgeExpiresAt)
+    : NaN;
+  const expiresAtMs = Math.min(
+    Number.isFinite(paidUntil) ? paidUntil : now + TOP_VERIFIED_DAYS_MS,
+    now + TOP_VERIFIED_DAYS_MS
+  );
+  if (expiresAtMs <= now) {
+    throw new Error("This payment reference has already covered its badge period. Contact support if you were charged twice.");
+  }
+  const expiresAt = Timestamp.fromMillis(expiresAtMs);
   const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
   await updateDoc(businessRef, {
     isTopVerified: true,
@@ -3825,21 +3869,12 @@ async function saveTopVerifiedSubscription(response, fallbackReference) {
       paymentType: "monthly",
       status: "active",
       verificationStatus: "paystack_inline_callback",
-      activationStatus: "pending_admin_review",
+      activationStatus: "auto_activated",
       paymentChannel: String(response?.channel || ""),
       createdAt: serverTimestamp(),
       paidAt: serverTimestamp(),
       badgeExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000)
     });
-  }
-  try {
-    await updateDoc(doc(db, "businesses", currentUser.uid), {
-      topVerifiedPaymentReference: paidReference,
-      topVerifiedPaymentStatus: "paid_pending_review",
-      topVerifiedPaymentAt: serverTimestamp()
-    });
-  } catch (error) {
-    console.warn("Subscription saved, but the dashboard payment status could not be updated:", error);
   }
   await activateSelfServeBadge(paidReference);
   return paidReference;
@@ -3863,9 +3898,9 @@ window.openVerifyModal = async () => {
     }
     return;
   }
-  if (business.topVerifiedPaymentStatus === "paid_pending_review" && isTopVerifiedActive(business)) {
+  if (isTopVerifiedActive(business)) {
     if (feedback) {
-      feedback.textContent = "Your Top Verified badge is already live for the paid period. Do not pay again until it expires.";
+      feedback.textContent = `Your Gold ★ Top Verified badge is live until ${badgeExpiryLabel(business)}. Nothing else to pay — renew after it expires.`;
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
       feedback.classList.remove("hidden");
     }
@@ -3907,8 +3942,12 @@ window.startTopVerifiedCheckout = async () => {
   }
   if (!await ensureTierOneEligibility()) return;
   const business = await loadOwnListing();
-  if (business?.topVerifiedPaymentStatus === "paid_pending_review" && isTopVerifiedActive(business)) {
-    showToast("Badge Already Active", "Your Top Verified badge is live for the paid period. Renew when it expires.", "warning");
+  if (business && isTopVerifiedActive(business)) {
+    showToast(
+      "Badge Already Active",
+      `Your Gold ★ Top Verified badge runs until ${badgeExpiryLabel(business)}. You can renew it after it expires.`,
+      "warning"
+    );
     return;
   }
   const button = document.getElementById("paystack-checkout-btn");
@@ -3923,11 +3962,10 @@ window.startTopVerifiedCheckout = async () => {
       email,
       amountKobo: TOP_VERIFIED_AMOUNT_KOBO,
       reference,
-      planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE,
       metadata: {
         ownerUid: currentUser.uid,
         businessId: dashboardListingId || currentUser.uid,
-        purpose: "top_verified_monthly",
+        purpose: "top_verified_30_day_badge",
         planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE
       },
       onSuccess: async (response) => {

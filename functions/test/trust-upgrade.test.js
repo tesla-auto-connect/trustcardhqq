@@ -191,3 +191,87 @@ test("claim flow is free ownership first and billing second", () => {
   assert.match(app, /Save Profile Free & Preview Trust Card/);
   assert.match(app, /Activate Verified Badge/);
 });
+
+function balancedBlock(source, startIndex) {
+  let depth = 0;
+  for (let i = startIndex; i < source.length; i += 1) {
+    if (source[i] === "{") depth += 1;
+    else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) return source.slice(startIndex, i + 1);
+    }
+  }
+  throw new Error("unbalanced block");
+}
+
+function objectKeys(block) {
+  return [...block.matchAll(/^\s{2,}([A-Za-z_][A-Za-z0-9_]*):/gm)].map(m => m[1]);
+}
+
+function allowedKeysFor(rules, functionName) {
+  const start = rules.indexOf(`function ${functionName}()`);
+  assert.ok(start > -1, `${functionName} must exist in firestore.rules`);
+  const body = rules.slice(start, start + 4000);
+  const listMatch = body.match(/affectedKeys\(\)\.hasOnly\(\[([\s\S]*?)\]\)/);
+  assert.ok(listMatch, `${functionName} must constrain affected keys`);
+  return [...listMatch[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+}
+
+test("paid badge activation writes exactly what firestore.rules allows, automatically", () => {
+  const owner = readRepoFile("owner.js");
+  const rules = readRepoFile("firestore.rules");
+
+  const activationStart = owner.indexOf("await updateDoc(businessRef, {", owner.indexOf("async function activateSelfServeBadge"));
+  const activationBlock = balancedBlock(owner, activationStart + "await updateDoc(businessRef, ".length);
+  const written = objectKeys(activationBlock);
+  const allowed = allowedKeysFor(rules, "ownerSelfServeBadgeRenewal");
+  const unexpected = written.filter(key => !allowed.includes(key));
+  assert.deepEqual(unexpected, [], "activation must not write rule-protected fields");
+  for (const required of ["isTopVerified", "verified", "verifiedUntil", "topVerifiedPaymentReference", "topVerifiedPaymentStatus"]) {
+    assert.ok(written.includes(required), `activation must write ${required}`);
+  }
+
+  // firestore.rules caps a self-serve badge at 31 days from the request time.
+  assert.match(rules, /request\.resource\.data\.verifiedUntil <= request\.time \+ duration\.value\(31, 'd'\)/);
+  const activation = owner.slice(owner.indexOf("async function activateSelfServeBadge"), owner.indexOf("async function saveTopVerifiedSubscription"));
+  assert.match(activation, /Math\.min\(/, "badge expiry must be clamped inside the rule window");
+  assert.match(activation, /now \+ TOP_VERIFIED_DAYS_MS/, "badge expiry must be capped at 30 days from now");
+  assert.match(activation, /badgeExpiresAt/, "the paid subscription window must bound the badge");
+  assert.match(activation, /expiresAtMs <= now/, "a spent payment reference must not activate a lapsed badge");
+
+  // Activation is automatic: no admin queue in the subscription record.
+  assert.match(owner, /activationStatus: "auto_activated"/);
+  assert.doesNotMatch(owner, /activationStatus: "pending_admin_review"/);
+  assert.match(rules, /activationStatus in \["auto_activated", "pending_admin_review"\]/);
+
+  // One-off ₦5,000 charge per 30-day badge: a recurring Paystack plan would keep
+  // charging with no webhook on Spark to extend the badge.
+  const checkout = owner.slice(owner.indexOf("window.startTopVerifiedCheckout = async () => {"), owner.indexOf("function servicePayLabel"));
+  assert.doesNotMatch(checkout, /^\s{6}plan: /m, "badges must not start a recurring Paystack plan");
+  assert.match(checkout, /amountKobo: TOP_VERIFIED_AMOUNT_KOBO/);
+  assert.match(checkout, /purpose: "top_verified_30_day_badge"/);
+
+  // A live badge blocks a second payment instead of failing after the charge.
+  assert.match(checkout, /isTopVerifiedActive\(business\)/);
+  assert.match(checkout, /Badge Already Active/);
+
+  // Activation and eligibility read the same business document.
+  assert.match(owner, /const snapshot = await getDoc\(await resolveOwnerBusinessRef\(\)\);/);
+
+  // Lapsed badges downgrade themselves: the client clears the stale flag and the
+  // rules permit that key on an expired badge.
+  const downgradeBlock = balancedBlock(owner, owner.indexOf("function downgradedBadgeFields") + "function downgradedBadgeFields(business, expiryMillis) ".length);
+  const downgradeKeys = objectKeys(downgradeBlock);
+  const downgradeAllowed = allowedKeysFor(rules, "ownerBadgeExpiryDowngrade");
+  assert.deepEqual(downgradeKeys.filter(key => !downgradeAllowed.includes(key)), []);
+  assert.match(owner, /paystackSubscriptionStatus: "expired"/);
+  assert.doesNotMatch(
+    owner.slice(owner.indexOf("async function expireOwnTopVerifiedBadge"), owner.indexOf("function scheduleTopVerifiedExpiryRefresh")),
+    /paystackSubscriptionStatus === "active"\) return/
+  );
+
+  // Billing block reflects the paid badge without another click.
+  assert.match(owner, /function renderClaimBillingState/);
+  assert.match(owner, /Badge active until \$\{badgeExpiryLabel\(business\)\}/);
+  assert.match(readRepoFile("index.html"), /id="claim-activate-btn"/);
+});

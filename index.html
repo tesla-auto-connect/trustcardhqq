@@ -567,13 +567,13 @@
 
       <!-- BILLING: sits directly under the completed preview -->
       <div id="claim-activate-billing" class="mt-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
-        <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
-        <h3 class="mt-0.5 text-sm font-extrabold text-slate-900">Unlock what you already built</h3>
+        <p id="claim-activate-step" class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
+        <h3 id="claim-activate-heading" class="mt-0.5 text-sm font-extrabold text-slate-900">Unlock what you already built</h3>
         <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay to remove the pending stamp and switch on the Gold ★ Top Verified badge for 30 days.</p>
-        <button type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
+        <button id="claim-activate-btn" type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
           Activate Verified Badge (₦5,000)
         </button>
-        <p class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 / 30 days · Paystack card checkout · badge activates immediately after payment</p>
+        <p id="claim-activate-note" class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 for 30 days · Paystack card checkout · the badge activates the moment payment succeeds</p>
         <p id="claim-billing-feedback" class="hidden mt-2 rounded-lg px-3 py-2 text-center text-[11px] font-semibold"></p>
       </div>
     </section>
@@ -1511,7 +1511,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=37"></script>
+<script type="module" src="/owner.js?v=38"></script>
   
   
 </body>

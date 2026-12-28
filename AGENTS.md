@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (83 tests)
+npm test                 # node:test suite (84 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -74,6 +74,25 @@ Firebase web SDK config already embedded in `owner.js`.
   (`#claim-activate-billing`, `activateVerifiedBadgeFromPreview`) sits directly
   below that preview and is the only entry point to the badge checkout. Never
   put a payment wall before the free save/preview step.
+- Badge payment activates itself with no admin step and no Cloud Function:
+  Paystack Inline `callback` → `saveTopVerifiedSubscription` writes
+  `paystack_subscriptions/{reference}` (`status: active`, `amount: 500000`,
+  `activationStatus: auto_activated`, `badgeExpiresAt` = paid window) →
+  `activateSelfServeBadge` updates the business. `firestore.rules`
+  (`ownerSelfServeBadgeRenewal`) is what authorises that write: it re-checks the
+  reference, owner, ₦5,000 amount and `status == "active"`, and caps
+  `verifiedUntil` at 31 days, so the client clamps the expiry with
+  `Math.min(subscription.badgeExpiresAt, now + 30 days)`.
+- The badge is a one-off ₦5,000 charge for 30 days, not a Paystack recurring
+  plan: Spark cannot receive renewal webhooks, so a live badge is blocked from a
+  second checkout (`isTopVerifiedActive`) and the vendor renews manually after
+  expiry. `expireOwnTopVerifiedBadge` downgrades a lapsed badge on sign-in through
+  `ownerBadgeExpiryDowngrade`, which only accepts an already-expired badge.
+- Spark caveat: the paid reference is asserted by the browser, so a determined
+  owner could write their own subscription doc. Reconcile monthly against the
+  Paystack dashboard using `paystack_subscriptions` (doc id == Paystack
+  reference, admin-readable). Only a Blaze webhook can remove this trust
+  assumption.
 - The 3% fee is rounded to the nearest naira, with a ₦400 minimum and ₦5,000
   cap, in client, Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
 - The Spark plan is the deployment target: browser code talks straight to
