@@ -45,7 +45,40 @@ const AREAS = [
   { area: "Abuja", state: "Federal Capital Territory", bbox: [8.95, 7.3, 9.2, 7.55] },
   { area: "Port Harcourt", state: "Rivers", bbox: [4.72, 6.92, 4.88, 7.1] },
   { area: "Ibadan", state: "Oyo", bbox: [7.28, 3.8, 7.48, 4.0] },
-  { area: "Kano", state: "Kano", bbox: [11.9, 8.4, 12.1, 8.65] }
+  { area: "Kano", state: "Kano", bbox: [11.9, 8.4, 12.1, 8.65] },
+  { area: "Onitsha", state: "Anambra", bbox: [6.08, 6.74, 6.18, 6.84] },
+  { area: "Aba", state: "Abia", bbox: [5.05, 7.29, 5.16, 7.41] },
+  { area: "Benin City", state: "Edo", bbox: [6.27, 5.54, 6.41, 5.71] },
+  { area: "Enugu", state: "Enugu", bbox: [6.39, 7.43, 6.51, 7.58] },
+  { area: "Owerri", state: "Imo", bbox: [5.42, 6.96, 5.55, 7.10] },
+  { area: "Warri", state: "Delta", bbox: [5.48, 5.68, 5.60, 5.82] },
+  { area: "Abeokuta", state: "Ogun", bbox: [7.09, 3.28, 7.22, 3.41] },
+  { area: "Uyo", state: "Akwa Ibom", bbox: [4.99, 7.87, 5.10, 8.01] },
+  { area: "Kaduna", state: "Kaduna", bbox: [10.44, 7.36, 10.59, 7.52] },
+  { area: "Jos", state: "Plateau", bbox: [9.84, 8.80, 9.98, 8.96] }
+];
+
+const GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
+const GOOGLE_PLACES_DETAILS_URL = "https://places.googleapis.com/v1/places";
+const GOOGLE_PLACES_FIELD_MASK = [
+  "places.id",
+  "places.displayName",
+  "places.formattedAddress",
+  "places.nationalPhoneNumber",
+  "places.internationalPhoneNumber",
+  "places.location",
+  "places.types",
+  "places.googleMapsUri"
+].join(",");
+const GOOGLE_PLACE_QUERIES = [
+  { label: "mobile phone shops", category: "Electronics & Gadgets" },
+  { label: "computer and electronics shops", category: "Electronics & Gadgets" },
+  { label: "supermarkets", category: "Supermarket & Provisions" },
+  { label: "pharmacies", category: "Pharmacy & Patent Medicine" },
+  { label: "restaurants and fast food", category: "Restaurants & Food" },
+  { label: "fashion and tailoring shops", category: "Fashion Designer & Tailor" },
+  { label: "furniture shops", category: "Carpentry & Furniture Making" },
+  { label: "car repair workshops", category: "Auto Mechanic & Rewire" }
 ];
 
 const SHOP_TAGS = [
@@ -262,6 +295,9 @@ function buildCandidate(element, area) {
   return {
     name,
     category,
+    source: "osm",
+    sourceKey: `${osmType}/${osmId}`,
+    docId: `osm-${osmType}-${osmId}`,
     state: area.state,
     city,
     hub: city,
@@ -299,7 +335,8 @@ function buildIndex(snapshot) {
     const nameKey = normalizeKey(data.name);
     const cityKey = normalizeKey(data.hub || data.city || data.area || "");
     index.byId.set(doc.id, { id: doc.id, data });
-    if (data.osmKey) index.byOsmKey.set(String(data.osmKey), { id: doc.id, data });
+    const sourceKey = data.sourceKey || data.osmKey;
+    if (sourceKey) index.byOsmKey.set(String(sourceKey), { id: doc.id, data });
     if (nameKey && cityKey) index.byNameCity.set(`${nameKey}|${cityKey}`, { id: doc.id, data });
     if (nameKey) {
       if (!index.byName.has(nameKey)) index.byName.set(nameKey, []);
@@ -322,10 +359,9 @@ function uniqueSlug(base, index) {
 }
 
 function findExisting(candidate, index) {
-  const docId = `osm-${candidate.osmType}-${candidate.osmId}`;
   const matches = [
-    index.byId.get(docId),
-    index.byOsmKey.get(candidate.osmKey),
+    index.byId.get(candidate.docId),
+    index.byOsmKey.get(candidate.sourceKey || candidate.osmKey),
     index.byNameCity.get(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`)
   ].filter(Boolean);
   if (matches.length) return matches[0];
@@ -358,6 +394,189 @@ async function normalizeExistingPhones(db, index, options, FieldValue) {
     normalized += 1;
   }
   return normalized;
+}
+
+function googlePlacesApiKey() {
+  return String(process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || "").trim();
+}
+
+async function fetchGoogleJson(url, init, options) {
+  let lastError = null;
+  const attempts = Math.max(1, Math.min(3, Number(options.maxRetries) + 1 || 1));
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.min(options.timeoutMs, 60000));
+    try {
+      const response = await fetch(url, { ...init, signal: controller.signal });
+      if (!response.ok) {
+        const detail = await response.text().catch(() => "");
+        throw new Error(`Google Places responded ${response.status}${detail ? `: ${detail.slice(0, 160)}` : ""}`);
+      }
+      return await response.json();
+    } catch (error) {
+      lastError = error;
+      if (attempt < attempts - 1) {
+        await sleep(1500 * 2 ** attempt);
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastError || new Error("Google Places request failed");
+}
+
+async function searchGooglePlaces(textQuery, options, apiKey) {
+  const payload = await fetchGoogleJson(GOOGLE_PLACES_TEXT_SEARCH_URL, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": apiKey,
+      "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK
+    },
+    body: JSON.stringify({ textQuery, maxResultCount: 20, languageCode: "en", regionCode: "NG" })
+  }, options);
+  return Array.isArray(payload.places) ? payload.places : [];
+}
+
+async function fetchGooglePlaceDetails(placeId, options, apiKey) {
+  const fields = [
+    "id",
+    "displayName",
+    "formattedAddress",
+    "nationalPhoneNumber",
+    "internationalPhoneNumber",
+    "location",
+    "types",
+    "googleMapsUri"
+  ].join(",");
+  return fetchGoogleJson(`${GOOGLE_PLACES_DETAILS_URL}/${encodeURIComponent(placeId)}`, {
+    method: "GET",
+    headers: {
+      "X-Goog-Api-Key": apiKey,
+      "X-Goog-FieldMask": fields
+    }
+  }, options);
+}
+
+function buildGoogleCandidate(place, area, querySpec, details = {}) {
+  const merged = { ...details, ...place };
+  const name = String(merged.displayName?.text || "").replace(/\s+/g, " ").trim();
+  if (!name || name.length < 2 || name.length > 120) return null;
+  const phone = sanitizeNigerianPhone(
+    merged.nationalPhoneNumber || merged.internationalPhoneNumber || ""
+  );
+  if (!phone) return null;
+  const latitude = Number(merged.location?.latitude);
+  const longitude = Number(merged.location?.longitude);
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  const placeId = String(merged.id || "").trim();
+  if (!placeId) return null;
+  const address = String(merged.formattedAddress || `${area.area}, ${area.state} State, Nigeria`).slice(0, 200);
+  const docSuffix = placeId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 180);
+  return {
+    name,
+    category: querySpec.category,
+    source: "google",
+    sourceKey: `google/${placeId}`,
+    docId: `google-${docSuffix}`,
+    state: area.state,
+    city: area.area,
+    hub: area.area,
+    area: area.area,
+    address,
+    phone,
+    whatsapp: phone,
+    phoneSource: "google_places",
+    hours: "",
+    mapUrl: merged.googleMapsUri
+      || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([name, address, "Nigeria"].filter(Boolean).join(", "))}`,
+    osmType: "google",
+    osmId: placeId,
+    lat: Number(latitude.toFixed(6)),
+    lon: Number(longitude.toFixed(6)),
+    description: `${querySpec.category} in ${area.area}, ${area.state}. Imported from Google Places — claim this business to update your hours and photos.`
+  };
+}
+
+async function persistCandidate(candidate, area, options, index, db, FieldValue) {
+  const existing = findExisting(candidate, index);
+  if (existing) {
+    const hasPhone = existingPhone(existing.data);
+    if (hasPhone || existing.data.claimed === true || existing.data.ownerUid) {
+      return { duplicates: 1 };
+    }
+    const verifiedAt = FieldValue ? FieldValue.serverTimestamp() : null;
+    const update = {
+      phone: candidate.phone,
+      whatsapp: candidate.whatsapp,
+      phone_source: candidate.phoneSource || candidate.source || "osm",
+      phone_updated_at: verifiedAt,
+      last_enriched_at: verifiedAt,
+      updatedAt: verifiedAt
+    };
+    if (candidate.source === "google") {
+      update.is_google_verified = true;
+    } else if (existing.data.is_google_verified !== true) {
+      update.is_google_verified = false;
+    }
+    if (options.dryRun) return { enriched: 1 };
+    try {
+      await db.collection("businesses").doc(existing.id).update(update);
+      existing.data = { ...existing.data, ...update };
+      return { enriched: 1 };
+    } catch (error) {
+      console.error(`  ! ${area.area}: enrich failed for ${existing.id} (${error.message})`);
+      return { skipped: 1 };
+    }
+  }
+
+  const { docId, sourceKey, ...candidateFields } = candidate;
+  const record = {
+    ...candidateFields,
+    sourceKey,
+    slug: uniqueSlug(slugify(candidate.name), index),
+    photo: candidate.photo || "",
+    photoUrl: candidate.photo || "",
+    source: candidate.source || "osm",
+    phone_source: candidate.phoneSource || candidate.source || "osm",
+    claimed: false,
+    top_verified: false,
+    isTopVerified: false,
+    verified: false,
+    verifiedTier: "listed",
+    verification_level: "standard",
+    verificationLevel: "standard",
+    is_google_verified: candidate.source === "google",
+    trust_status: "probation",
+    outreachStatus: "pending",
+    published: true,
+    ratingAverage: 0,
+    reviewCount: 0,
+    lead_clicks: 0,
+    profile_views: 0,
+    whatsapp_clicks: 0,
+    call_clicks: 0,
+    escrow_clicks: 0,
+    buyer_inquiries: 0,
+    createdAt: FieldValue ? FieldValue.serverTimestamp() : null,
+    updatedAt: FieldValue ? FieldValue.serverTimestamp() : null
+  };
+  if (options.dryRun) return { created: 1 };
+  try {
+    await db.collection("businesses").doc(docId).create(record);
+    index.byId.set(docId, { id: docId, data: record });
+    if (sourceKey) index.byOsmKey.set(sourceKey, { id: docId, data: record });
+    index.byNameCity.set(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`, { id: docId, data: record });
+    if (!index.byName.has(normalizeKey(candidate.name))) index.byName.set(normalizeKey(candidate.name), []);
+    index.byName.get(normalizeKey(candidate.name)).push({ id: docId, data: record });
+    return { created: 1 };
+  } catch (error) {
+    if (error && (error.code === 6 || /ALREADY_EXISTS/.test(String(error.message)))) {
+      return { duplicates: 1 };
+    }
+    console.error(`  ! ${area.area}: create failed for ${candidate.name} (${error.message})`);
+    return { skipped: 1 };
+  }
 }
 
 async function main() {
@@ -438,88 +657,11 @@ async function main() {
         continue;
       }
 
-      const existing = findExisting(candidate, index);
-      if (existing) {
-        const hasPhone = existingPhone(existing.data);
-        if (hasPhone || existing.data.claimed === true || existing.data.ownerUid) {
-          duplicates += 1;
-          continue;
-        }
-        const verifiedAt = FieldValue ? FieldValue.serverTimestamp() : null;
-        const update = {
-          phone: candidate.phone,
-          whatsapp: candidate.whatsapp,
-          phone_source: "osm",
-          phone_updated_at: verifiedAt,
-          last_enriched_at: verifiedAt,
-          updatedAt: verifiedAt
-        };
-        if (existing.data.is_google_verified !== true) update.is_google_verified = false;
-        if (options.dryRun) {
-          enriched += 1;
-          continue;
-        }
-        try {
-          await db.collection("businesses").doc(existing.id).update(update);
-          existing.data = { ...existing.data, ...update };
-          enriched += 1;
-        } catch (error) {
-          console.error(`  ! ${area.area}: enrich failed for ${existing.id} (${error.message})`);
-          skipped += 1;
-        }
-        continue;
-      }
-
-      const docId = `osm-${candidate.osmType}-${candidate.osmId}`;
-      const record = {
-        ...candidate,
-        slug: uniqueSlug(slugify(candidate.name), index),
-        photo: "",
-        photoUrl: "",
-        source: "osm",
-        phone_source: "osm",
-        claimed: false,
-        top_verified: false,
-        isTopVerified: false,
-        verified: false,
-        verifiedTier: "listed",
-        verification_level: "standard",
-        verificationLevel: "standard",
-        is_google_verified: false,
-        trust_status: "probation",
-        outreachStatus: "pending",
-        published: true,
-        ratingAverage: 0,
-        reviewCount: 0,
-        lead_clicks: 0,
-        profile_views: 0,
-        whatsapp_clicks: 0,
-        call_clicks: 0,
-        escrow_clicks: 0,
-        buyer_inquiries: 0,
-        createdAt: FieldValue ? FieldValue.serverTimestamp() : null,
-        updatedAt: FieldValue ? FieldValue.serverTimestamp() : null
-      };
-      if (options.dryRun) {
-        created += 1;
-        continue;
-      }
-      try {
-        await db.collection("businesses").doc(docId).create(record);
-        index.byId.set(docId, { id: docId, data: record });
-        index.byOsmKey.set(candidate.osmKey, { id: docId, data: record });
-        index.byNameCity.set(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`, { id: docId, data: record });
-        if (!index.byName.has(normalizeKey(candidate.name))) index.byName.set(normalizeKey(candidate.name), []);
-        index.byName.get(normalizeKey(candidate.name)).push({ id: docId, data: record });
-        created += 1;
-      } catch (error) {
-        if (error && (error.code === 6 || /ALREADY_EXISTS/.test(String(error.message)))) {
-          duplicates += 1;
-          continue;
-        }
-        console.error(`  ! ${area.area}: create failed for ${candidate.name} (${error.message})`);
-        skipped += 1;
-      }
+      const result = await persistCandidate(candidate, area, options, index, db, FieldValue);
+      created += result.created || 0;
+      enriched += result.enriched || 0;
+      skipped += result.skipped || 0;
+      duplicates += result.duplicates || 0;
     }
 
     console.log(`${area.area}: fetched ${elements.length}, valid mobile ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
@@ -533,12 +675,101 @@ async function main() {
     if (i < AREAS.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
   }
 
-  console.log(`\nDone. Fetched ${totalFetched} OSM elements; ${totalCandidates} had valid mobile numbers; created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
+  let totalGoogleFetched = 0;
+  let totalGoogleCandidates = 0;
+  let totalGoogleCreated = 0;
+  let totalGoogleEnriched = 0;
+  let totalGoogleSkipped = 0;
+  let totalGoogleDuplicates = 0;
+  const googleApiKey = googlePlacesApiKey();
+  if (googleApiKey) {
+    console.log(`Google Places enabled — querying ${AREAS.length} areas × ${GOOGLE_PLACE_QUERIES.length} categories.`);
+    const seenGoogle = new Set();
+    let googleBlocked = false;
+    for (const area of AREAS) {
+      if (googleBlocked) break;
+      let fetched = 0;
+      let candidates = 0;
+      let created = 0;
+      let enriched = 0;
+      let skipped = 0;
+      let duplicates = 0;
+      for (const querySpec of GOOGLE_PLACE_QUERIES) {
+        if (googleBlocked) break;
+        const textQuery = `${querySpec.label} in ${area.area}, ${area.state}, Nigeria`;
+        let places = [];
+        try {
+          places = await searchGooglePlaces(textQuery, options, googleApiKey);
+        } catch (error) {
+          console.warn(`  ! ${area.area} (Google: ${querySpec.label}) failed: ${error.message}`);
+          if (/\b(401|403)\b/.test(error.message)) googleBlocked = true;
+          continue;
+        }
+        fetched += places.length;
+        for (const place of places) {
+          let candidate = buildGoogleCandidate(place, area, querySpec);
+          if (!candidate && place.id) {
+            try {
+              const details = await fetchGooglePlaceDetails(place.id, options, googleApiKey);
+              candidate = buildGoogleCandidate(place, area, querySpec, details);
+            } catch (error) {
+              console.warn(`  ! ${area.area}: Google details failed for ${place.id} (${error.message})`);
+            }
+          }
+          if (!candidate) {
+            skipped += 1;
+            continue;
+          }
+          candidates += 1;
+          if (seenGoogle.has(candidate.sourceKey)) {
+            duplicates += 1;
+            continue;
+          }
+          seenGoogle.add(candidate.sourceKey);
+          if (created + enriched >= options.maxPerArea) {
+            skipped += 1;
+            continue;
+          }
+          const result = await persistCandidate(candidate, area, options, index, db, FieldValue);
+          created += result.created || 0;
+          enriched += result.enriched || 0;
+          skipped += result.skipped || 0;
+          duplicates += result.duplicates || 0;
+        }
+        if (options.delayMs > 0) await sleep(Math.min(options.delayMs, 1500));
+      }
+      totalGoogleFetched += fetched;
+      totalGoogleCandidates += candidates;
+      totalGoogleCreated += created;
+      totalGoogleEnriched += enriched;
+      totalGoogleSkipped += skipped;
+      totalGoogleDuplicates += duplicates;
+      summary.push({
+        area: `${area.area} (Google)`,
+        state: area.state,
+        fetched,
+        candidates,
+        created,
+        enriched,
+        skipped: skipped + duplicates,
+        failed: false
+      });
+      console.log(`${area.area} Google: fetched ${fetched}, valid mobile ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
+    }
+    totalCreated += totalGoogleCreated;
+    totalEnriched += totalGoogleEnriched;
+    totalSkipped += totalGoogleSkipped;
+    totalDuplicates += totalGoogleDuplicates;
+  } else {
+    console.log("Google Places skipped — set GOOGLE_PLACES_API_KEY to enable it.");
+  }
+
+  console.log(`\nDone. OSM: fetched ${totalFetched}, valid mobile ${totalCandidates}; Google Places: fetched ${totalGoogleFetched}, valid mobile ${totalGoogleCandidates}. Created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = summary.map(row => `| ${row.area} | ${row.fetched} | ${row.candidates} | ${row.created} | ${row.enriched} | ${row.failed ? "failed" : "ok"} |`).join("\n");
     require("node:fs").appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `### SwiftFind OSM import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting}**\n`
+      `### SwiftFind directory import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched}**\n`
     );
   }
   if (db) await db.terminate();
@@ -557,6 +788,8 @@ module.exports = {
   isValidNigerianMobile,
   normalizeKey,
   buildCandidate,
+  buildGoogleCandidate,
   buildQuery,
-  AREAS
+  AREAS,
+  GOOGLE_PLACE_QUERIES
 };

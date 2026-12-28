@@ -38,4 +38,5 @@ jobs:
         env:
           MAX_PER_AREA: ${{ github.event.inputs.max_per_area || '80' }}
           OSM_DELAY_MS: "4000"
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
         run: node scripts/import-nigeria-businesses.js --max-per-area="$MAX_PER_AREA"

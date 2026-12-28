@@ -214,11 +214,14 @@ function pickTag(tags, ...keys) {
 }
 
 function normalizePhone(raw) {
-  const digits = String(raw || "").replace(/[^\d+]/g, "").replace(/^\+/, "");
-  if (!digits) return "";
-  if (/^0\d{10}$/.test(digits)) return `234${digits.slice(1)}`;
-  if (/^234\d{10}$/.test(digits)) return digits;
-  if (/^[1-9]\d{9,14}$/.test(digits)) return digits;
+  const candidates = String(raw || "").split(/[;/,]/);
+  for (const candidate of candidates) {
+    let digits = candidate.replace(/[\s+\-()]/g, "");
+    if (!/^\d+$/.test(digits)) continue;
+    if (digits.startsWith("2340")) digits = `234${digits.slice(4)}`;
+    else if (digits.startsWith("0")) digits = `234${digits.slice(1)}`;
+    if (/^234(70|80|81|90|91)\d{8}$/.test(digits)) return digits;
+  }
   return "";
 }
 
@@ -251,6 +254,8 @@ function buildCandidate(element, state) {
   const { lat, lon } = elementCoordinates(element);
   const phone = normalizePhone(pickTag(tags, "phone", "contact:phone", "contact:mobile", "mobile"));
   const whatsapp = normalizePhone(pickTag(tags, "contact:whatsapp", "whatsapp"));
+  const primaryPhone = phone || whatsapp;
+  if (!primaryPhone) return null;
   const street = [pickTag(tags, "addr:housenumber"), pickTag(tags, "addr:street")].filter(Boolean).join(" ");
   const city = normalizeCity(
     state.name,
@@ -259,9 +264,8 @@ function buildCandidate(element, state) {
   const address = pickTag(tags, "addr:full") ||
     [street, pickTag(tags, "addr:suburb"), city, `${state.name} State`].filter(Boolean).join(", ");
 
-  const hasContact = Boolean(phone || whatsapp || pickTag(tags, "website", "contact:website", "email"));
   const hasLocation = Boolean(street || pickTag(tags, "addr:city") || pickTag(tags, "addr:suburb"));
-  if (!hasContact && !hasLocation) return null;
+  if (!hasLocation) return null;
 
   const osmType = element.type === "way" ? "way" : element.type === "relation" ? "relation" : "node";
   const osmId = String(element.id || "");
@@ -275,8 +279,8 @@ function buildCandidate(element, state) {
     city,
     hub: city,
     address: address.slice(0, 200),
-    phone,
-    whatsapp: whatsapp || phone,
+    phone: primaryPhone,
+    whatsapp: primaryPhone,
     hours: openingHours ? openingHours.slice(0, 80) : "",
     mapUrl: googleMapsSearchUrl({ name, address, city, state: state.name }),
     osmType,

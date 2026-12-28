@@ -26,4 +26,5 @@ jobs:
         env:
           GCLOUD_PROJECT: swiftfind-cacc3
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
         run: node scripts/import-nigeria-businesses.js --max-per-area=80 --timeout-ms=300000 --max-retries=4 --delay-ms=4000

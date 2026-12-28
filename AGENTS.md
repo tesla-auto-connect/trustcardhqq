@@ -14,18 +14,23 @@ buyer products feed.
   deployments. The live app does **not** deploy or call Cloud Functions.
 - `firestore.rules` — public directory, owner updates, client-written products,
   client KYC submissions, claims, lead counters, and escrow orders.
-- `scripts/import-nigeria-businesses.js` — free OpenStreetMap/Overpass importer
-  for phone-bearing Nigerian businesses. Enriches phone-less listings and
-  creates deduplicated `osm-*` businesses.
+- `scripts/import-nigeria-businesses.js` — strict phone-only importer covering
+  27 Nigerian commercial hubs via OpenStreetMap/Overpass. When
+  `GOOGLE_PLACES_API_KEY` is set it also queries Google Places Text Search and
+  Place Details. It enriches phone-less listings and creates deduplicated
+  `osm-*` / `google-*` businesses; it never creates a listing without a valid
+  13-digit `23470/23480/23481/23490/23491` mobile number.
+- `.github/workflows/auto-import.yml` — the production 2:00 AM WAT daily import
+  (`0 1 * * *` UTC) using the strict importer and optional Google Places.
 - `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
-  using the `FIREBASE_SERVICE_ACCOUNT` secret.
+  using the same strict rules.
 
 ## Commands
 
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (68 tests)
+npm test                 # node:test suite (74 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -56,9 +61,12 @@ Firebase web SDK config already embedded in `owner.js`.
   request for admin release; Blaze uses `verifyNinAndReleasePayout`.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
+- The public directory hides every business without a valid 13-digit Nigerian
+  mobile number, so each visible card has a direct WhatsApp action. The
+  crowdsourced "Add Phone / WhatsApp" modal has been removed.
 - Business counters (`lead_clicks`, `completed_escrow_count`, `trust_status`,
   `kyc_status`, `is_google_verified`) are otherwise trusted/admin-owned. The
-  rules permit +1 lead increments and first-time crowdsourced phone fills only.
+  rules permit +1 lead increments and first-time phone fills only.
 - Seller probation lasts until 3 completed escrow payouts; 3 unique reports in
   7 days auto-suspends the shop and flags its products.
 - Secrets live in `.env` / `.env.local` / `functions/.env` (gitignored). Only

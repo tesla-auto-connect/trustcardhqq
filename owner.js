@@ -123,7 +123,7 @@ let isSignupMode = true;
 let currentUser = null;
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
-const DIRECTORY_PAGE_SIZE = 8;
+const DIRECTORY_PAGE_SIZE = 24;
 let lastVisibleBusinessDoc = null;
 let lastLegacyBusinessDoc = null;
 let hasMoreBusinesses = false;
@@ -523,12 +523,15 @@ function parseDirectoryRoute() {
 
   async function lookupDirectoryBusinessBySlug(slug) {
     const indexed = await getDocs(query(collection(db, "businesses"), where("slug", "==", slug), limit(2)));
-    if (indexed.size === 1) return { id: indexed.docs[0].id, ...indexed.docs[0].data() };
+    if (indexed.size === 1) {
+      const business = { id: indexed.docs[0].id, ...indexed.docs[0].data() };
+      return listingPhone(business) ? business : null;
+    }
     if (indexed.size > 1) return null;
     const allBusinesses = await getDocs(collection(db, "businesses"));
     const matches = allBusinesses.docs
       .map(item => ({ id: item.id, ...item.data() }))
-      .filter(item => directorySlug(item.name) === slug);
+      .filter(item => directorySlug(item.name) === slug && listingPhone(item));
     return matches.length === 1 ? matches[0] : null;
   }
 
@@ -1225,7 +1228,9 @@ initializeDirectoryRouting();
     if (sharedBusinessId) {
       getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
         if (!snapshot.exists()) return;
-        sharedBusiness = { id: snapshot.id, ...snapshot.data() };
+        const shared = { id: snapshot.id, ...snapshot.data() };
+        if (!listingPhone(shared)) return;
+        sharedBusiness = shared;
         triggerDirectoryRender();
       }).catch((err) => console.warn("Shared listing could not be loaded:", err));
     }
@@ -2754,27 +2759,9 @@ window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
-  const legacyBusinesses = (typeof businesses !== "undefined" && Array.isArray(businesses))
-    ? businesses.map(b => ({
-        name: b.name || "",
-        category: b.category || "",
-        hub: b.city || b.hub || "",
-        address: b.address || "",
-        whatsapp: b.phone || b.whatsapp || "",
-        phone: b.phone || "",
-        hours: b.hours || "",
-        description: b.desc || b.description || "",
-        photo: b.image || b.photo || "",
-        isTopVerified: b.isTopVerified === true,
-        verifiedUntil: b.verifiedUntil,
-        verifiedExpiresAt: b.verifiedExpiresAt
-      }))
-    : [];
-
   const allBusinesses = [
     ...firebaseBusinesses,
-    ...(sharedBusiness && !firebaseBusinesses.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : []),
-    ...legacyBusinesses
+    ...(sharedBusiness && !firebaseBusinesses.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : [])
   ]
     .map(b => ({
       ...b,
@@ -2784,10 +2771,11 @@ window.renderLiveDirectory = () => {
       whatsapp: b.whatsapp || b.phone || "",
       verified: isTopVerifiedActive(b)
     }));
-  scheduleTopVerifiedExpiryRefresh(allBusinesses);
+  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(listingPhone(b)));
+  scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
   const profileBusiness = currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
-    ? allBusinesses.find(b =>
+    ? directoryBusinesses.find(b =>
         (currentDirectoryRoute.businessId && b.id === currentDirectoryRoute.businessId) ||
         directorySlug(b.name) === (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug)
       )
@@ -2797,7 +2785,7 @@ window.renderLiveDirectory = () => {
     routeBusinessLookupKey = routeSlug;
     lookupDirectoryBusinessBySlug(routeSlug).then((business) => {
       if (currentDirectoryRoute.businessSlug !== routeSlug && currentDirectoryRoute.reviewSlug !== routeSlug) return;
-      if (business) {
+      if (business && listingPhone(business)) {
         sharedBusiness = business;
         currentDirectoryRoute.businessId = business.id;
         window.renderLiveDirectory();
@@ -2812,7 +2800,7 @@ window.renderLiveDirectory = () => {
     });
   }
   const routeState = currentDirectoryRoute.state || "";
-  const filtered = allBusinesses
+  const filtered = directoryBusinesses
     .filter(b =>
       currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
         ? b === profileBusiness
@@ -2823,7 +2811,7 @@ window.renderLiveDirectory = () => {
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
   updateDirectoryMetadata(filtered);
-  updateScarcityBanner(allBusinesses);
+  updateScarcityBanner(directoryBusinesses);
   if (currentDirectoryRoute.businessSlug && profileBusiness?.id) {
     trackProfileView(profileBusiness.id);
   }
@@ -2888,7 +2876,7 @@ window.renderLiveDirectory = () => {
   if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !hasMoreBusinesses);
 
   if (!filtered.length) {
-    grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm">No businesses match your filter.</div>';
+    grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm">No phone-verified businesses match your filter yet.</div>';
     return;
   }
 
@@ -2960,12 +2948,13 @@ function renderReviewRoute(business) {
     ? `${Number(business.ratingAverage || 0).toFixed(Number(business.reviewCount) ? 1 : 0)} ★ · ${Number(business.reviewCount || 0)} review${Number(business.reviewCount || 0) === 1 ? "" : "s"}`
     : "Loading business details…";
   if (contact && business) {
-    const phone = formatWhatsApp(business.phone || business.whatsapp);
-    const whatsapp = formatWhatsApp(business.whatsapp || business.phone);
-    contact.innerHTML = `
-      <a data-inquiry-id="${escapeHtml(business.id)}" data-engagement-type="whatsapp_click" href="https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${business.name}, I found your business on SwiftFind HQ.`)}" target="_blank" rel="noopener noreferrer" class="rounded-xl bg-emerald-600 px-3 py-2.5 text-center text-xs font-bold text-white">WhatsApp</a>
-      <a data-inquiry-id="${escapeHtml(business.id)}" data-engagement-type="call_click" href="tel:+${phone}" class="rounded-xl bg-slate-100 px-3 py-2.5 text-center text-xs font-bold text-slate-800">Call Direct</a>
-    `;
+    const phone = listingPhone(business);
+    contact.innerHTML = phone
+      ? `
+      <a data-inquiry-id="${escapeHtml(business.id)}" data-engagement-type="whatsapp_click" href="${escapeHtml(listingWhatsAppUrl(business))}" target="_blank" rel="noopener noreferrer" class="rounded-xl bg-emerald-600 px-3 py-2.5 text-center text-xs font-bold text-white">WhatsApp</a>
+      <a data-inquiry-id="${escapeHtml(business.id)}" data-engagement-type="call_click" href="${escapeHtml(listingTelUrl(business))}" class="rounded-xl bg-slate-100 px-3 py-2.5 text-center text-xs font-bold text-slate-800">Call Direct</a>
+    `
+      : "";
   } else if (contact) {
     contact.innerHTML = "";
   }
@@ -4251,7 +4240,6 @@ let feedProducts = [];
 let feedLoaded = false;
 let myInventory = [];
 let sellerKyc = null;
-let phoneCaptureTarget = null;
 let currentClaim = null;
 
 function setInlineFeedback(elementId, message, tone = "error") {
@@ -4347,7 +4335,7 @@ async function findDuplicateProductImage(hash, businessId) {
     .find(product => product.business_id !== businessId && Array.isArray(product.image_hashes) && product.image_hashes.includes(hash)) || null;
 }
 
-// --- Module 1/2/3: uniform contact buttons, phone capture, support ---------
+// --- Uniform direct contact actions for phone-verified shops -----------------
 
 window.handleListingChannel = (businessId, channel) => {
   const business = findDirectoryBusiness(businessId);
@@ -4355,89 +4343,18 @@ window.handleListingChannel = (businessId, channel) => {
     showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
     return;
   }
+  const phone = listingPhone(business);
+  if (!phone) {
+    showToast("No Mobile Number", "This listing is not currently available for direct contact.", "error");
+    return;
+  }
   if (channel === "whatsapp") {
     trackContactClick(business.id, "whatsapp_click");
-    const url = listingWhatsAppUrl(business);
-    if (url) openExternalUrl(url);
-    else window.openPhoneCaptureModal(business.id, "whatsapp");
+    openExternalUrl(listingWhatsAppUrl(business));
     return;
   }
   trackContactClick(business.id, "call_click");
-  if (listingPhone(business)) window.location.href = listingTelUrl(business);
-  else window.openPhoneCaptureModal(business.id, "call");
-};
-
-window.openPhoneCaptureModal = (businessId, channel = "whatsapp") => {
-  const business = findDirectoryBusiness(businessId);
-  phoneCaptureTarget = { businessId, channel, name: business?.name || "this shop" };
-  const title = document.getElementById("phone-modal-title");
-  if (title) title.textContent = `Add Phone / WhatsApp for ${business?.name || "this shop"}`;
-  const input = document.getElementById("phone-modal-input");
-  if (input) input.value = "";
-  document.getElementById("phone-modal-feedback")?.classList.add("hidden");
-  document.getElementById("phone-capture-modal")?.classList.remove("hidden");
-  input?.focus();
-};
-
-window.closePhoneCaptureModal = () => {
-  document.getElementById("phone-capture-modal")?.classList.add("hidden");
-};
-
-window.savePhoneAndConnect = async () => {
-  if (!phoneCaptureTarget) return;
-  const raw = String(document.getElementById("phone-modal-input")?.value || "").trim();
-  const sanitized = sanitizeNigerianPhone(raw);
-  if (!sanitized) {
-    setInlineFeedback("phone-modal-feedback", "Enter a valid Nigerian mobile number starting with 070, 080, 081, 090, 091 or +234.");
-    return;
-  }
-  const button = document.getElementById("phone-modal-save");
-  if (button) button.disabled = true;
-  try {
-    const businessRef = doc(db, "businesses", phoneCaptureTarget.businessId);
-    const businessSnap = await getDoc(businessRef);
-    if (!businessSnap.exists()) throw new Error("That listing could not be found. Refresh and try again.");
-    const businessData = businessSnap.data();
-    const existingPhone = sanitizeNigerianPhone(businessData.whatsapp || businessData.phone || "");
-    if (existingPhone && existingPhone !== sanitized) {
-      throw new Error("This listing already has a different mobile number. Contact support to correct it.");
-    }
-    await setDoc(businessRef, {
-      phone: sanitized,
-      whatsapp: sanitized,
-      phone_source: "crowdsourced",
-      phone_updated_at: serverTimestamp(),
-      phone_updated_by: currentUser?.uid || "anonymous",
-      is_google_verified: false
-    }, { merge: true });
-    const business = findDirectoryBusiness(phoneCaptureTarget.businessId);
-    if (business) {
-      business.phone = sanitized;
-      business.whatsapp = sanitized;
-      business.is_google_verified = false;
-    }
-    if (sharedBusiness && sharedBusiness.id === phoneCaptureTarget.businessId) {
-      sharedBusiness.phone = sanitized;
-      sharedBusiness.whatsapp = sanitized;
-    }
-    window.closePhoneCaptureModal();
-    if (document.getElementById("view-feed") && !document.getElementById("view-feed").classList.contains("hidden")) {
-      renderProductsFeed();
-    } else {
-      window.renderLiveDirectory();
-    }
-    const channel = phoneCaptureTarget.channel;
-    const target = { ...phoneCaptureTarget, name: businessData.name || phoneCaptureTarget.name };
-    if (channel === "call") {
-      window.location.href = `tel:+${sanitized}`;
-      return;
-    }
-    openExternalUrl(`https://wa.me/${sanitized}?text=${encodeURIComponent(`Hi ${target.name}, I found your shop on Swift Find and would like to make an inquiry.`)}`);
-  } catch (error) {
-    setInlineFeedback("phone-modal-feedback", error.message || "Could not save that number.");
-  } finally {
-    if (button) button.disabled = false;
-  }
+  window.location.href = listingTelUrl(business);
 };
 
 window.openSupportModal = (businessId, name, address) => {
@@ -5381,7 +5298,7 @@ function attachProductFeedHandlers() {
       const phone = listingPhone(business || {});
       const message = `Hi ${business?.name || product.business_name}, I saw '${product.title}' for ₦${Number(product.price).toLocaleString("en-NG")} on Swift Find. Is it still available?`;
       if (phone) openExternalUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
-      else window.openPhoneCaptureModal(product.business_id, "whatsapp");
+      else showToast("No Mobile Number", "This seller has no WhatsApp number on file yet.", "error");
     }
   });
 }

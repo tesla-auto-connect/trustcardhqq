@@ -1,19 +1,15 @@
-name: Auto-import OSM businesses
+name: Daily phone-verified directory import
 
 on:
   schedule:
-    # Nightly at 01:00 UTC (02:00 WAT)
+    # Nightly at 01:00 UTC (02:00 WAT). Do not change: production runs at 2:00 AM.
     - cron: "0 1 * * *"
   workflow_dispatch:
     inputs:
-      state:
-        description: "Nigerian state (e.g. Anambra), comma separated list, or 'all'"
+      max_per_area:
+        description: "Maximum new listings written per area"
         required: false
-        default: "all"
-      max_per_state:
-        description: "Maximum new listings written per state"
-        required: false
-        default: "200"
+        default: "80"
 
 permissions:
   contents: read
@@ -33,21 +29,19 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
 
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Install functions dependencies
+        run: npm --prefix functions ci
 
-      - name: Install Firestore admin SDK
-        run: npm install --no-save --no-audit --no-fund firebase-admin@12
-
-      - name: Import OpenStreetMap businesses
+      - name: Import phone-verified businesses
         env:
           GCLOUD_PROJECT: swiftfind-cacc3
-          OSM_DELAY_MS: "8000"
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
         run: |
-          node scripts/auto_import_osm_shops.mjs \
-            --state "${{ github.event.inputs.state || 'all' }}" \
-            --max-per-state "${{ github.event.inputs.max_per_state || '200' }}"
+          node scripts/import-nigeria-businesses.js \
+            --max-per-area "${{ github.event.inputs.max_per_area || '80' }}" \
+            --timeout-ms=300000 \
+            --max-retries=4 \
+            --delay-ms=4000
