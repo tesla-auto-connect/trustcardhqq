@@ -327,7 +327,7 @@ function findExisting(candidate, index) {
   return byName.length === 1 ? byName[0] : null;
 }
 
-async function normalizeExistingPhones(db, index, options) {
+async function normalizeExistingPhones(db, index, options, FieldValue) {
   let normalized = 0;
   for (const { id, data } of index.byId.values()) {
     if (data.claimed === true || data.ownerUid) continue;
@@ -384,7 +384,7 @@ async function main() {
     console.log(`Loaded ${index.byId.size} existing businesses for enrichment and deduplication.`);
   }
 
-  const normalizedExisting = await normalizeExistingPhones(db, index, options);
+  const normalizedExisting = await normalizeExistingPhones(db, index, options, FieldValue);
   if (normalizedExisting) console.log(`Normalized ${normalizedExisting} legacy phone fields to 234… mobile format.`);
 
   const seenOsm = new Set();
