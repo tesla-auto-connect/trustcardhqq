@@ -19,7 +19,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -38,8 +38,8 @@ jobs:
       - name: Deploy Firestore rules
         run: firebase deploy --only firestore:rules --project swiftfind-cacc3 --non-interactive
 
-      - name: Deploy Cloud Functions
-        run: firebase deploy --only functions --project swiftfind-cacc3 --non-interactive
-
       - name: Deploy Hosting
         run: firebase deploy --only hosting --project swiftfind-cacc3 --non-interactive
+
+      - name: Deploy Cloud Functions
+        run: firebase deploy --only functions --project swiftfind-cacc3 --non-interactive
