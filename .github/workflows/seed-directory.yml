@@ -1,0 +1,29 @@
+name: Seed Directory
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install functions dependencies
+        run: npm --prefix functions install
+
+      - name: Import and enrich Nigerian businesses
+        env:
+          GCLOUD_PROJECT: swiftfind-cacc3
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: node scripts/import-nigeria-businesses.js --max-per-area=80 --timeout-ms=300000 --max-retries=4 --delay-ms=4000
