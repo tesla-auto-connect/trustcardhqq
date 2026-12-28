@@ -750,10 +750,14 @@ test("the loaded script is cache-busted and JS is served no-cache", () => {
   assert.doesNotMatch(index, /app\.js\?v=/, "index.html does not load app.js; owner.js is the live bundle");
 
   const hosting = JSON.parse(readRepoFile("firebase.json"));
-  const header = hosting.hosting.headers.find(entry => entry.source === "**/*.@(js|html)");
-  assert.ok(header, "hosting must set a cache header for scripts and pages");
-  assert.equal(header.headers[0].key, "Cache-Control");
-  assert.equal(header.headers[0].value, "no-cache", "mobile browsers must revalidate instead of serving a stale script");
+  // `**/*.js` does not match root-level files on Firebase Hosting, so both
+  // depths are listed explicitly.
+  for (const source of ["*.js", "**/*.js", "*.html", "**/*.html"]) {
+    const header = hosting.hosting.headers.find(entry => entry.source === source);
+    assert.ok(header, `hosting must set a cache header for ${source}`);
+    assert.equal(header.headers[0].key, "Cache-Control");
+    assert.equal(header.headers[0].value, "no-cache", "mobile browsers must revalidate instead of serving a stale script");
+  }
 
   const app = readRepoFile("app.js");
   assert.match(app, /function appCachedListingNeedsRefresh\(item, cacheSavedAt\)/);
