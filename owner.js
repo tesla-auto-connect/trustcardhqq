@@ -1,7 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-functions.js";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
 
 const firebaseConfig = {
@@ -17,8 +16,11 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
-const cloudFunctions = getFunctions(app);
 const ADMIN_EMAIL = "swiftfindhq@gmail.com";
+const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
+const NIN_HASH_PEPPER = "swiftfind-spark-v1";
+const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
+const PRODUCT_BANNED_PHRASES = ["pay outside", "no escrow", "telegram", "deposit before delivery"];
 
 function injectTopSafetyTicker() {
   if (document.getElementById("swift-top-ticker")) return;
@@ -370,41 +372,51 @@ function buildBuyerLeadMessage({ city, requestDetails, buyerPhone }) {
   return `New Verified Buyer Lead in ${cleanCity}: '${details}' — Message buyer directly on WhatsApp: https://wa.me/${phone}`;
 }
 
-function recordEngagementEvent(businessId, type, sessionKey) {
-  if (!businessId || !ENGAGEMENT_TYPES.includes(type) || !sessionKey) return Promise.resolve(false);
-  const eventId = safeRecordId(`engagement_${businessId}_${type}_${sessionKey}`);
-  return setDoc(doc(db, "business_engagement_events", eventId), {
-    businessId,
-    type,
-    createdAt: serverTimestamp()
-  }).then(() => true).catch(error => {
-    console.warn("Could not record business engagement:", error.message);
-    return false;
-  });
+function monthKey(date = new Date()) {
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
 }
 
-function recordInquiryEvent(businessId, sessionKey) {
-  if (!businessId || !sessionKey) return Promise.resolve(false);
-  const eventId = safeRecordId(`inquiry_${businessId}_${sessionKey}`);
-  return setDoc(doc(db, "buyer_inquiry_events", eventId), {
-    businessId,
-    type: "contact",
-    createdAt: serverTimestamp()
-  }).then(() => true).catch(error => {
-    console.warn("Could not record buyer inquiry:", error.message);
-    return false;
-  });
-}
-
-function postEngagement(businessId, type, sessionKey) {
-  if (!ENGAGEMENT_TYPES.includes(type)) return false;
-  httpsCallable(cloudFunctions, "trackBusinessEngagement")({ businessId, type, sessionKey })
-    .catch(error => {
-      console.warn("Could not record engagement on the server:", error?.message || error);
-      recordEngagementEvent(businessId, type, sessionKey);
-      if (type !== "profile_view" && type !== "escrow_click") recordInquiryEvent(businessId, sessionKey);
+async function postEngagement(businessId, type, sessionKey) {
+  if (!businessId || !ENGAGEMENT_TYPES.includes(type) || !sessionKey) return false;
+  const businessRef = doc(db, "businesses", businessId);
+  const eventRef = doc(db, "business_engagement_events", safeRecordId(`engagement_${businessId}_${type}_${sessionKey}`));
+  const inquiryRef = doc(db, "buyer_inquiry_events", safeRecordId(`inquiry_${businessId}_${sessionKey}`));
+  const isProfileView = type === "profile_view";
+  const hasInquiry = type === "whatsapp_click" || type === "call_click";
+  try {
+    await runTransaction(db, async transaction => {
+      const businessSnap = await transaction.get(businessRef);
+      const eventSnap = await transaction.get(eventRef);
+      const inquirySnap = hasInquiry ? await transaction.get(inquiryRef) : null;
+      if (!businessSnap.exists()) throw new Error("Business not found.");
+      if (eventSnap.exists()) return;
+      const business = businessSnap.data();
+      const updates = {};
+      if (isProfileView) {
+        updates.profile_views = Number(business.profile_views ?? 0) + 1;
+        updates.last_profile_view_at = serverTimestamp();
+      } else {
+        updates.lead_clicks = Number(business.lead_clicks ?? 0) + 1;
+        updates.last_lead_click_at = serverTimestamp();
+        if (type === "whatsapp_click") updates.whatsapp_clicks = Number(business.whatsapp_clicks ?? 0) + 1;
+        if (type === "call_click") updates.call_clicks = Number(business.call_clicks ?? 0) + 1;
+        if (type === "escrow_click") updates.escrow_clicks = Number(business.escrow_clicks ?? 0) + 1;
+        if (hasInquiry && !inquirySnap.exists()) {
+          updates.buyer_inquiries = Number(business.buyer_inquiries ?? 0) + 1;
+          updates.buyer_inquiries_month = monthKey();
+          updates.inquiry_month_key = monthKey();
+          updates.last_inquiry_at = serverTimestamp();
+          transaction.set(inquiryRef, { businessId, type: "contact", createdAt: serverTimestamp() });
+        }
+      }
+      transaction.set(eventRef, { businessId, type, createdAt: serverTimestamp() });
+      transaction.set(businessRef, updates, { merge: true });
     });
-  return true;
+    return true;
+  } catch (error) {
+    console.warn("Could not record business engagement:", error?.message || error);
+    return false;
+  }
 }
 
 function trackProfileView(businessId) {
@@ -1810,7 +1822,11 @@ window.incrementBusinessInquiry = async (businessId) => {
   } catch (err) {
     console.warn("Could not save the inquiry session marker:", err);
   }
-  await recordInquiryEvent(businessId, sessionKey);
+  await setDoc(doc(db, "buyer_inquiry_events", safeRecordId(`inquiry_${businessId}_${sessionKey}`)), {
+    businessId,
+    type: "contact",
+    createdAt: serverTimestamp()
+  }).catch(error => console.warn("Could not record buyer inquiry:", error.message));
 };
 
 window.handlePhotoUpload = (e) => {
@@ -3091,11 +3107,13 @@ window.reportBusinessListing = async (businessId, defaultReason = "") => {
     return;
   }
   try {
-    await httpsCallable(cloudFunctions, "reportBusinessListing")({
+    const reportId = await hashedRecordId(`report:${businessId}:${reportKey}`);
+    await setDoc(doc(db, "listing_reports", reportId), {
       businessId,
-      reportKey,
       reason,
-      note: note.slice(0, 500)
+      note: note.slice(0, 500),
+      status: "new",
+      createdAt: serverTimestamp()
     });
     try {
       sessionStorage.setItem(`${storageKey}_sent`, "1");
@@ -4211,21 +4229,6 @@ let sellerKyc = null;
 let phoneCaptureTarget = null;
 let currentClaim = null;
 
-async function apiFetch(path, payload = {}) {
-  const headers = { "Content-Type": "application/json" };
-  if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
-  const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(payload) });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const error = new Error(data.message || "Request failed. Please try again.");
-    error.code = data.error || "request_failed";
-    error.status = response.status;
-    error.details = data;
-    throw error;
-  }
-  return data;
-}
-
 function setInlineFeedback(elementId, message, tone = "error") {
   const element = document.getElementById(elementId);
   if (!element) return;
@@ -4296,27 +4299,27 @@ function computeImageDHash(dataUrl) {
   });
 }
 
-async function uploadProductImage(dataUrl) {
-  try {
-    const signature = await apiFetch("/api/uploads/cloudinary-signature", {});
-    if (signature?.signature) {
-      const blob = await (await fetch(dataUrl)).blob();
-      const form = new FormData();
-      form.append("file", blob);
-      form.append("api_key", signature.apiKey);
-      form.append("timestamp", String(signature.timestamp));
-      form.append("folder", signature.folder);
-      form.append("signature", signature.signature);
-      const response = await fetch(`https://api.cloudinary.com/v1_1/${signature.cloudName}/image/upload`, { method: "POST", body: form });
-      if (response.ok) {
-        const uploaded = await response.json();
-        if (uploaded.secure_url) return uploaded.secure_url;
-      }
-    }
-  } catch (error) {
-    console.warn("Cloudinary upload unavailable, using compressed inline image:", error?.message || error);
-  }
-  return dataUrl;
+function scanProductListing({ title, description, price }) {
+  const reasons = [];
+  const text = `${title}\n${description}`.toLowerCase();
+  if (PRODUCT_BANNED_PHRASES.some(phrase => text.includes(phrase))) reasons.push("off_platform_payment");
+  if (/https?:\/\/|www[.]/i.test(text)) reasons.push("external_link");
+  const digits = text.replace(/\D/g, "");
+  if (/0[789][01]\d{8}|234[789][01]\d{9}/.test(digits)) reasons.push("phone_number");
+  if (!Number.isInteger(price) || price < 1000) reasons.push("price_below_minimum");
+  if (price > 50000000) reasons.push("price_outlier");
+  return reasons;
+}
+
+async function findDuplicateProductImage(hash, businessId) {
+  const snapshot = await getDocs(query(
+    collection(db, "products"),
+    where("status", "==", "active"),
+    limit(300)
+  ));
+  return snapshot.docs
+    .map(item => ({ id: item.id, ...item.data() }))
+    .find(product => product.business_id !== businessId && Array.isArray(product.image_hashes) && product.image_hashes.includes(hash)) || null;
 }
 
 // --- Module 1/2/3: uniform contact buttons, phone capture, support ---------
@@ -4366,16 +4369,31 @@ window.savePhoneAndConnect = async () => {
   const button = document.getElementById("phone-modal-save");
   if (button) button.disabled = true;
   try {
-    const saved = await apiFetch("/api/listings/phone", { businessId: phoneCaptureTarget.businessId, phone: raw });
+    const businessRef = doc(db, "businesses", phoneCaptureTarget.businessId);
+    const businessSnap = await getDoc(businessRef);
+    if (!businessSnap.exists()) throw new Error("That listing could not be found. Refresh and try again.");
+    const businessData = businessSnap.data();
+    const existingPhone = sanitizeNigerianPhone(businessData.whatsapp || businessData.phone || "");
+    if (existingPhone && existingPhone !== sanitized) {
+      throw new Error("This listing already has a different mobile number. Contact support to correct it.");
+    }
+    await setDoc(businessRef, {
+      phone: sanitized,
+      whatsapp: sanitized,
+      phone_source: "crowdsourced",
+      phone_updated_at: serverTimestamp(),
+      phone_updated_by: currentUser?.uid || "anonymous",
+      is_google_verified: false
+    }, { merge: true });
     const business = findDirectoryBusiness(phoneCaptureTarget.businessId);
     if (business) {
-      business.phone = saved.phone;
-      business.whatsapp = saved.phone;
-      business.is_google_verified = Boolean(saved.verifiedByGoogle);
+      business.phone = sanitized;
+      business.whatsapp = sanitized;
+      business.is_google_verified = false;
     }
     if (sharedBusiness && sharedBusiness.id === phoneCaptureTarget.businessId) {
-      sharedBusiness.phone = saved.phone;
-      sharedBusiness.whatsapp = saved.phone;
+      sharedBusiness.phone = sanitized;
+      sharedBusiness.whatsapp = sanitized;
     }
     window.closePhoneCaptureModal();
     if (document.getElementById("view-feed") && !document.getElementById("view-feed").classList.contains("hidden")) {
@@ -4384,12 +4402,12 @@ window.savePhoneAndConnect = async () => {
       window.renderLiveDirectory();
     }
     const channel = phoneCaptureTarget.channel;
-    const target = { ...phoneCaptureTarget, name: saved.businessName || phoneCaptureTarget.name };
+    const target = { ...phoneCaptureTarget, name: businessData.name || phoneCaptureTarget.name };
     if (channel === "call") {
-      window.location.href = `tel:+${saved.phone}`;
+      window.location.href = `tel:+${sanitized}`;
       return;
     }
-    openExternalUrl(`https://wa.me/${saved.phone}?text=${encodeURIComponent(`Hi ${target.name}, I found your shop on Swift Find and would like to make an inquiry.`)}`);
+    openExternalUrl(`https://wa.me/${sanitized}?text=${encodeURIComponent(`Hi ${target.name}, I found your shop on Swift Find and would like to make an inquiry.`)}`);
   } catch (error) {
     setInlineFeedback("phone-modal-feedback", error.message || "Could not save that number.");
   } finally {
@@ -4413,6 +4431,23 @@ window.closeSupportModal = () => {
 };
 
 // --- Module 4: NIN KYC, payout bank lock, claim gate -----------------------
+
+function calculateAge(dateOfBirth) {
+  const today = new Date();
+  let age = today.getUTCFullYear() - dateOfBirth.getUTCFullYear();
+  const monthDiff = today.getUTCMonth() - dateOfBirth.getUTCMonth();
+  if (monthDiff < 0 || (monthDiff === 0 && today.getUTCDate() < dateOfBirth.getUTCDate())) age -= 1;
+  return age;
+}
+
+async function hashNin(nin) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${NIN_HASH_PEPPER}:${nin}`));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function normalizedName(value) {
+  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
+}
 
 async function loadKycState() {
   sellerKyc = null;
@@ -4444,12 +4479,12 @@ function renderKycState() {
   const copy = document.getElementById("kyc-status-copy");
   if (copy) {
     copy.textContent = status === "verified"
-      ? `NIN verified${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your account is ${sellerKyc?.trust_status || "probation"} until 3 completed escrow sales.`
+      ? `Age gate passed${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your KYC submission is stored for review, and your account is ${sellerKyc?.trust_status || "probation"} until 3 completed escrow sales.`
       : status === "rejected_underage"
         ? "Registration denied: Sellers on Swift Find must be at least 17 years old."
         : status === "rejected_mismatch"
-          ? "The selfie did not match the NIMC photo. Try again in good light."
-          : "Verify your 11-digit NIN and live selfie to unlock inventory posting and payouts. Sellers must be at least 17 years old.";
+          ? "The NIN details did not match. Check your name and date of birth, then try again."
+          : "Submit your 11-digit NIN, full name, date of birth and selfie. Sellers must be at least 17 years old.";
   }
   const trust = document.getElementById("kyc-trust-status");
   if (trust) {
@@ -4488,25 +4523,74 @@ window.submitNinVerification = async (event) => {
     return;
   }
   const nin = String(document.getElementById("kyc-nin")?.value || "").replace(/\D/g, "");
+  const fullName = String(document.getElementById("kyc-full-name")?.value || "").trim().replace(/\s+/g, " ");
+  const dobValue = String(document.getElementById("kyc-dob")?.value || "");
   if (!/^\d{11}$/.test(nin)) {
     setInlineFeedback("kyc-feedback", "Enter your 11-digit NIN.");
     return;
   }
+  if (fullName.length < 3 || !/^[A-Za-z][A-Za-z .'-]{2,119}$/.test(fullName)) {
+    setInlineFeedback("kyc-feedback", "Enter your full legal name as it appears on your NIN.");
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dobValue)) {
+    setInlineFeedback("kyc-feedback", "Enter your date of birth.");
+    return;
+  }
+  const dateOfBirth = new Date(`${dobValue}T00:00:00Z`);
+  if (Number.isNaN(dateOfBirth.getTime()) || dateOfBirth > new Date()) {
+    setInlineFeedback("kyc-feedback", "Enter a valid date of birth.");
+    return;
+  }
+  const age = calculateAge(dateOfBirth);
+  if (age < 17) {
+    setInlineFeedback("kyc-feedback", "Registration denied: Sellers on Swift Find must be at least 17 years old.");
+    return;
+  }
   const file = document.getElementById("kyc-selfie")?.files?.[0];
   if (!file) {
-    setInlineFeedback("kyc-feedback", "Upload a live selfie for the biometric match.");
+    setInlineFeedback("kyc-feedback", "Upload a live selfie for your KYC record.");
     return;
   }
   const button = document.getElementById("kyc-submit-btn");
   if (button) button.disabled = true;
-  setInlineFeedback("kyc-feedback", "Checking your NIN with NIMC and matching your selfie…", "success");
+  setInlineFeedback("kyc-feedback", "Saving your KYC submission…", "success");
   try {
-    const selfie = await compressImageFile(file, 720, 0.7);
-    const result = await apiFetch("/api/kyc/verify-nin", { nin, selfie_image: selfie });
-    setInlineFeedback("kyc-feedback", `Verified as ${result.verified_full_name}. Age ${result.age} · face match ${result.face_match_score}%.`, "success");
+    const selfie = await compressImageFile(file, 480, 0.6);
+    const ninHash = await hashNin(nin);
+    const submissionRef = doc(db, "kyc_submissions", currentUser.uid);
+    await setDoc(submissionRef, {
+      uid: currentUser.uid,
+      nin_hash: ninHash,
+      nin_last4: nin.slice(-4),
+      full_name: fullName,
+      date_of_birth: Timestamp.fromDate(dateOfBirth),
+      age_at_submission: age,
+      selfie_data_url: selfie,
+      kyc_status: "verified",
+      verification_method: "spark_dob_age_gate",
+      nimc_verified: false,
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp()
+    });
+    await setDoc(doc(db, "seller_kyc", currentUser.uid), {
+      nin_hash: ninHash,
+      verified_full_name: fullName,
+      verified_dob: Timestamp.fromDate(dateOfBirth),
+      kyc_status: "verified",
+      is_google_verified: false,
+      trust_status: "probation",
+      completed_escrow_count: 0,
+      kyc_verified_at: serverTimestamp(),
+      verification_method: "spark_dob_age_gate",
+      nimc_verified: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    });
+    setInlineFeedback("kyc-feedback", `Age gate passed for ${fullName}. KYC saved; NIMC review is manual on Spark.`, "success");
     await loadKycState();
   } catch (error) {
-    setInlineFeedback("kyc-feedback", error.message || "NIN verification failed.");
+    setInlineFeedback("kyc-feedback", error.message || "Could not save your KYC submission.");
   } finally {
     if (button) button.disabled = false;
   }
@@ -4520,16 +4604,30 @@ window.savePayoutAccount = async (event) => {
   }
   const bankCode = String(document.getElementById("payout-bank-code")?.value || "").trim();
   const accountNumber = String(document.getElementById("payout-account-number")?.value || "").replace(/\D/g, "");
-  if (!bankCode || !/^\d{10}$/.test(accountNumber)) {
-    setInlineFeedback("payout-feedback", "Select your bank and enter a 10-digit account number.");
+  const accountName = String(document.getElementById("payout-account-name")?.value || "").trim().replace(/\s+/g, " ");
+  if (!bankCode || !/^\d{10}$/.test(accountNumber) || accountName.length < 3) {
+    setInlineFeedback("payout-feedback", "Select your bank, enter a 10-digit account number, and type the account name.");
     return;
   }
   try {
-    const result = await apiFetch("/api/kyc/payout-account", { bank_code: bankCode, account_number: accountNumber });
-    setInlineFeedback("payout-feedback", `Account verified: ${result.account_name}. Escrow payouts will go to ****${result.account_number_last4}.`, "success");
+    const kycSnap = await getDoc(doc(db, "seller_kyc", currentUser.uid));
+    if (!kycSnap.exists() || kycSnap.data().kyc_status !== "verified") {
+      throw new Error("Complete the 17+ NIN age gate before adding a payout account.");
+    }
+    const verifiedName = kycSnap.data().verified_full_name || "";
+    if (normalizedName(accountName) !== normalizedName(verifiedName)) {
+      throw new Error("The bank account name must match your verified NIN name.");
+    }
+    await updateDoc(doc(db, "seller_kyc", currentUser.uid), {
+      payout_bank_code: bankCode,
+      payout_account_number: accountNumber,
+      payout_account_name: accountName,
+      payout_verified_at: serverTimestamp()
+    });
+    setInlineFeedback("payout-feedback", `Payout account saved for ${accountName}. Escrow payouts go to ****${accountNumber.slice(-4)}.`, "success");
     await loadKycState();
   } catch (error) {
-    setInlineFeedback("payout-feedback", error.message || "Could not verify that bank account.");
+    setInlineFeedback("payout-feedback", error.message || "Could not save that bank account.");
   }
 };
 
@@ -4553,73 +4651,34 @@ function setupClaimVerification(claimRequest) {
   }).catch(() => {});
 }
 
-window.requestClaimOtp = async () => {
-  if (!currentClaim?.businessId) return;
-  const phone = document.getElementById("claim-phone")?.value || "";
-  setInlineFeedback("claim-verify-feedback", "Sending OTP…", "success");
-  try {
-    const result = await apiFetch("/api/kyc/request-otp", { businessId: currentClaim.businessId, phone });
-    setInlineFeedback("claim-verify-feedback", `OTP sent to the number ending ${result.phone_last4}. It expires in ${Math.round(result.expires_in_seconds / 60)} minutes.`, "success");
-  } catch (error) {
-    setInlineFeedback("claim-verify-feedback", error.message || "Could not send the OTP.");
-  }
-};
-
-window.verifyClaimOtp = async () => {
-  if (!currentClaim?.businessId) return;
-  const code = String(document.getElementById("claim-otp")?.value || "").trim();
-  try {
-    await apiFetch("/api/kyc/verify-otp", { businessId: currentClaim.businessId, code });
-    setInlineFeedback("claim-verify-feedback", "OTP verified. Now confirm you are at the shop with GPS.", "success");
-  } catch (error) {
-    setInlineFeedback("claim-verify-feedback", error.message || "That OTP is invalid.");
-  }
-};
-
-window.verifyShopLocation = async () => {
+window.submitBusinessClaim = async () => {
   if (!currentClaim?.businessId) return;
   if (!currentUser) {
     window.openAuth(false);
     return;
   }
-  const claimantPhone = document.getElementById("claim-phone")?.value || "";
+  const claimantPhone = String(document.getElementById("claim-phone")?.value || "").trim();
   const cacDocumentUrl = String(document.getElementById("claim-cac-url")?.value || "").trim();
-  if (!navigator.geolocation) {
-    setInlineFeedback("claim-verify-feedback", "This device cannot share GPS. Upload a CAC document link instead.");
+  const message = String(document.getElementById("claim-message")?.value || "").trim();
+  if (cacDocumentUrl && !/^https:\/\/\S+$/i.test(cacDocumentUrl)) {
+    setInlineFeedback("claim-verify-feedback", "Enter a valid HTTPS CAC document link.");
     return;
   }
-  setInlineFeedback("claim-verify-feedback", "Checking your location against the shop…", "success");
-  navigator.geolocation.getCurrentPosition(async (position) => {
-    try {
-      const result = await apiFetch("/api/claims/verify", {
-        businessId: currentClaim.businessId,
-        claimant_phone: claimantPhone,
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        cac_document_url: cacDocumentUrl
-      });
-      setInlineFeedback(
-        "claim-verify-feedback",
-        result.requires_admin_review
-          ? "Location logged. Your CAC document will be reviewed by an admin before approval."
-          : `Verified ${result.distance_m ?? 0}m from the shop. Submitting your claim…`,
-        "success"
-      );
-      try {
-        const submitted = await submitClaimRequest(currentClaim);
-        if (submitted) {
-          clearPendingClaim();
-          setInlineFeedback("claim-verify-feedback", "Claim submitted. An admin will review and hand the shop to your account.", "success");
-        }
-      } catch (submitError) {
-        setInlineFeedback("claim-verify-feedback", submitError.message || "Verified, but the claim could not be submitted.");
-      }
-    } catch (error) {
-      setInlineFeedback("claim-verify-feedback", error.message || "Could not verify your location.");
-    }
-  }, () => {
-    setInlineFeedback("claim-verify-feedback", "Location permission was denied. Upload a CAC document link for admin review.");
-  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  setInlineFeedback("claim-verify-feedback", "Submitting your claim for admin review…", "success");
+  try {
+    await submitClaimRequest({
+      ...currentClaim,
+      claimantPhone,
+      cacDocumentUrl,
+      message
+    });
+    clearPendingClaim();
+    currentClaim = null;
+    document.getElementById("claim-verify-panel")?.classList.add("hidden");
+    showToast("Claim Submitted", "An admin will review and hand the shop to your account.");
+  } catch (error) {
+    setInlineFeedback("claim-verify-feedback", error.message || "Could not submit your claim.");
+  }
 };
 
 // --- Module 5: seller inventory -------------------------------------------
@@ -4682,7 +4741,10 @@ function renderMyInventory() {
 
 window.toggleProductStock = async (productId, inStock) => {
   try {
-    await httpsCallable(cloudFunctions, "setProductStock")({ productId, inStock: !inStock });
+    await updateDoc(doc(db, "products", productId), {
+      in_stock: !inStock,
+      updated_at: serverTimestamp()
+    });
     await refreshMyInventory();
     showToast("Stock Updated", "Your product card was updated.");
   } catch (error) {
@@ -4692,7 +4754,15 @@ window.toggleProductStock = async (productId, inStock) => {
 
 window.renewProductListing = async (productId) => {
   try {
-    await httpsCallable(cloudFunctions, "renewProduct")({ productId });
+    const productRef = doc(db, "products", productId);
+    const snapshot = await getDoc(productRef);
+    if (!snapshot.exists()) throw new Error("Product not found.");
+    const currentExpiry = timestampMillis(snapshot.data().expires_at);
+    const start = Math.max(Date.now(), currentExpiry);
+    await updateDoc(productRef, {
+      expires_at: Timestamp.fromMillis(start + PRODUCT_EXPIRY_MS),
+      updated_at: serverTimestamp()
+    });
     await refreshMyInventory();
     showToast("Listing Renewed", "30 more days added to this product.");
   } catch (error) {
@@ -4703,7 +4773,7 @@ window.renewProductListing = async (productId) => {
 window.deleteProductListing = async (productId) => {
   if (!confirm("Delete this product from your inventory?")) return;
   try {
-    await httpsCallable(cloudFunctions, "deleteProduct")({ productId });
+    await deleteDoc(doc(db, "products", productId));
     await refreshMyInventory();
     showToast("Product Deleted", "The product was removed.");
   } catch (error) {
@@ -4727,28 +4797,64 @@ window.postProduct = async (event) => {
     setInlineFeedback("product-feedback", "Add a product photo.");
     return;
   }
+  if (sellerKyc?.kyc_status !== "verified") {
+    setInlineFeedback("product-feedback", "Complete the 17+ NIN age gate before posting inventory.");
+    return;
+  }
+  if (title.length < 3 || description.length < 10) {
+    setInlineFeedback("product-feedback", "Add a clear title and a description of at least 10 characters.");
+    return;
+  }
+  if (!PRODUCT_CONDITIONS.includes(condition)) {
+    setInlineFeedback("product-feedback", "Choose a valid product condition.");
+    return;
+  }
+  const moderationReasons = scanProductListing({ title, description, price });
+  if (moderationReasons.length) {
+    const message = moderationReasons.includes("price_below_minimum")
+      ? "The minimum allowed price is ₦1,000."
+      : moderationReasons.includes("price_outlier")
+        ? "That price is outside the allowed marketplace range."
+        : "Remove off-platform payment instructions, links, or phone numbers from the listing.";
+    setInlineFeedback("product-feedback", message);
+    return;
+  }
   const button = document.getElementById("product-submit-btn");
   if (button) button.disabled = true;
   setInlineFeedback("product-feedback", "Compressing photo and running the scam & stolen-image checks…", "success");
   try {
-    const compressed = await compressImageFile(file, 1000, 0.8);
+    const compressed = await compressImageFile(file, 700, 0.6);
     const hash = await computeImageDHash(compressed);
-    const imageUrl = await uploadProductImage(compressed);
-    const result = await httpsCallable(cloudFunctions, "createProduct")({
+    const businessRef = await resolveOwnerBusinessRef();
+    const businessSnap = await getDoc(businessRef);
+    if (!businessSnap.exists()) throw new Error("Publish your business profile before posting inventory.");
+    const business = businessSnap.data();
+    const duplicate = await findDuplicateProductImage(hash, businessRef.id);
+    if (duplicate) throw new Error("This photo is already used by another shop. Upload an original photo.");
+    const now = Date.now();
+    await addDoc(collection(db, "products"), {
+      business_id: businessRef.id,
+      sellerUid: currentUser.uid,
+      business_name: String(business.name || "").slice(0, 160),
+      business_city: String(business.hub || business.city || business.state || "").slice(0, 80),
+      business_address: String(business.address || "").slice(0, 240),
+      business_trust_status: ["probation", "verified", "suspended"].includes(business.trust_status) ? business.trust_status : "probation",
+      kyc_status: "verified",
       title,
       description,
+      price,
       category,
       condition,
-      price,
-      image_urls: [imageUrl],
-      image_hashes: [hash]
+      image_urls: [compressed],
+      image_hashes: [hash],
+      in_stock: true,
+      status: "active",
+      moderation_reasons: [],
+      expires_at: Timestamp.fromMillis(now + PRODUCT_EXPIRY_MS),
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp()
     });
-    const payload = result?.data || {};
-    if (payload.status === "flagged") {
-      setInlineFeedback("product-feedback", "Your item was submitted but is held for review because a similar photo was found.", "success");
-    } else {
-      setInlineFeedback("product-feedback", "Item posted live to the Products Feed.", "success");
-    }
+    setInlineFeedback("product-feedback", "Item posted live to the Products Feed.", "success");
     document.getElementById("product-title").value = "";
     document.getElementById("product-price").value = "";
     document.getElementById("product-category").value = "";
@@ -5290,9 +5396,29 @@ function clearPendingClaim() {
 
 async function submitClaimRequest(payload) {
   if (!currentUser || !payload?.businessId) return false;
-  await apiFetch("/api/claims/submit", {
-    businessId: String(payload.businessId),
-    message: String(payload.message || "").slice(0, 400)
+  const phone = sanitizeNigerianPhone(payload.claimantPhone);
+  if (!phone) throw new Error("Enter a valid Nigerian shop phone number (070, 080, 081, 090, 091 or +234).");
+  const businessId = String(payload.businessId);
+  const existing = await getDocs(query(
+    collection(db, "claim_requests"),
+    where("claimantUid", "==", currentUser.uid),
+    limit(50)
+  ));
+  if (existing.docs.some(item => item.data().businessId === businessId && item.data().status === "pending")) {
+    throw new Error("You already have a pending claim for this shop.");
+  }
+  await addDoc(collection(db, "claim_requests"), {
+    businessId,
+    businessName: String(payload.name || payload.businessName || "Listing").slice(0, 160),
+    claimantUid: currentUser.uid,
+    claimantEmail: String(currentUser.email || "").slice(0, 160),
+    claimantPhone: phone,
+    message: String(payload.message || "").slice(0, 400),
+    cacDocumentUrl: String(payload.cacDocumentUrl || "").slice(0, 500),
+    status: "pending",
+    verificationStatus: "client_submitted",
+    requiresAdminReview: true,
+    createdAt: serverTimestamp()
   });
   return true;
 }

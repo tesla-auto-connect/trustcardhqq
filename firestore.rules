@@ -304,6 +304,262 @@ service cloud.firestore {
         ]);
     }
 
+    function validNigerianMobile(value) {
+      return value is string && value.matches('^234(70|80|81|90|91)[0-9]{8}$');
+    }
+
+    // Crowdsourced phone corrections can only fill a missing/invalid number.
+    function validCrowdPhoneUpdate() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "phone", "whatsapp", "phone_source", "phone_updated_at",
+          "phone_updated_by", "is_google_verified"
+        ]) &&
+        validNigerianMobile(request.resource.data.phone) &&
+        request.resource.data.whatsapp == request.resource.data.phone &&
+        request.resource.data.phone_source == "crowdsourced" &&
+        request.resource.data.phone_updated_at == request.time &&
+        request.resource.data.phone_updated_by is string &&
+        request.resource.data.phone_updated_by.size() <= 128 &&
+        request.resource.data.is_google_verified == false &&
+        !validNigerianMobile(resource.data.get('phone', '')) &&
+        !validNigerianMobile(resource.data.get('whatsapp', ''));
+    }
+
+    function validProfileViewIncrement() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "profile_views", "last_profile_view_at"
+        ]) &&
+        request.resource.data.profile_views is int &&
+        request.resource.data.profile_views == resource.data.get('profile_views', 0) + 1 &&
+        request.resource.data.last_profile_view_at == request.time;
+    }
+
+    function validWhatsappClickIncrement() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "lead_clicks", "whatsapp_clicks", "last_lead_click_at",
+          "buyer_inquiries", "buyer_inquiries_month", "inquiry_month_key", "last_inquiry_at"
+        ]) &&
+        request.resource.data.lead_clicks is int &&
+        request.resource.data.lead_clicks == resource.data.get('lead_clicks', 0) + 1 &&
+        request.resource.data.whatsapp_clicks is int &&
+        request.resource.data.whatsapp_clicks == resource.data.get('whatsapp_clicks', 0) + 1 &&
+        request.resource.data.last_lead_click_at == request.time &&
+        request.resource.data.get('buyer_inquiries', resource.data.get('buyer_inquiries', 0)) >= resource.data.get('buyer_inquiries', 0) &&
+        request.resource.data.get('buyer_inquiries', resource.data.get('buyer_inquiries', 0)) <= resource.data.get('buyer_inquiries', 0) + 1;
+    }
+
+    function validCallClickIncrement() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "lead_clicks", "call_clicks", "last_lead_click_at",
+          "buyer_inquiries", "buyer_inquiries_month", "inquiry_month_key", "last_inquiry_at"
+        ]) &&
+        request.resource.data.lead_clicks is int &&
+        request.resource.data.lead_clicks == resource.data.get('lead_clicks', 0) + 1 &&
+        request.resource.data.call_clicks is int &&
+        request.resource.data.call_clicks == resource.data.get('call_clicks', 0) + 1 &&
+        request.resource.data.last_lead_click_at == request.time &&
+        request.resource.data.get('buyer_inquiries', resource.data.get('buyer_inquiries', 0)) >= resource.data.get('buyer_inquiries', 0) &&
+        request.resource.data.get('buyer_inquiries', resource.data.get('buyer_inquiries', 0)) <= resource.data.get('buyer_inquiries', 0) + 1;
+    }
+
+    function validEscrowClickIncrement() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "lead_clicks", "escrow_clicks", "last_lead_click_at"
+        ]) &&
+        request.resource.data.lead_clicks is int &&
+        request.resource.data.lead_clicks == resource.data.get('lead_clicks', 0) + 1 &&
+        request.resource.data.escrow_clicks is int &&
+        request.resource.data.escrow_clicks == resource.data.get('escrow_clicks', 0) + 1 &&
+        request.resource.data.last_lead_click_at == request.time;
+    }
+
+    function validKycSubmission(uid) {
+      return signedIn() &&
+        uid == request.auth.uid &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.nin_hash is string &&
+        request.resource.data.nin_hash.matches('^[a-f0-9]{64}$') &&
+        request.resource.data.nin_last4 is string &&
+        request.resource.data.nin_last4.matches('^[0-9]{4}$') &&
+        request.resource.data.full_name is string &&
+        request.resource.data.full_name.size() >= 3 &&
+        request.resource.data.full_name.size() <= 120 &&
+        request.resource.data.date_of_birth is timestamp &&
+        request.resource.data.date_of_birth.toMillis() <= request.time.toMillis() - 536457600000 &&
+        request.resource.data.age_at_submission is int &&
+        request.resource.data.age_at_submission >= 17 &&
+        request.resource.data.age_at_submission <= 120 &&
+        request.resource.data.kyc_status in ["verified", "pending_review"] &&
+        request.resource.data.verification_method == "spark_dob_age_gate" &&
+        request.resource.data.nimc_verified == false &&
+        request.resource.data.selfie_data_url is string &&
+        request.resource.data.selfie_data_url.size() <= 400000 &&
+        request.resource.data.created_at == request.time &&
+        request.resource.data.updated_at == request.time &&
+        request.resource.data.keys().hasOnly([
+          "uid", "nin_hash", "nin_last4", "full_name", "date_of_birth",
+          "age_at_submission", "selfie_data_url", "kyc_status",
+          "verification_method", "nimc_verified", "created_at", "updated_at"
+        ]);
+    }
+
+    function validSellerKycRecord(uid) {
+      return signedIn() &&
+        uid == request.auth.uid &&
+        exists(/databases/$(database)/documents/kyc_submissions/$(uid)) &&
+        get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.kyc_status == "verified" &&
+        request.resource.data.nin_hash == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.nin_hash &&
+        request.resource.data.verified_full_name == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.full_name &&
+        request.resource.data.verified_dob == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.date_of_birth &&
+        request.resource.data.kyc_status == "verified" &&
+        request.resource.data.is_google_verified == false &&
+        request.resource.data.trust_status == "probation" &&
+        request.resource.data.completed_escrow_count is int &&
+        request.resource.data.completed_escrow_count >= 0 &&
+        request.resource.data.kyc_verified_at == request.time &&
+        request.resource.data.verification_method == "spark_dob_age_gate" &&
+        request.resource.data.nimc_verified == false &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "nin_hash", "verified_full_name", "verified_dob", "kyc_status",
+          "is_google_verified", "trust_status", "completed_escrow_count",
+          "kyc_verified_at", "verification_method", "nimc_verified",
+          "createdAt", "updatedAt"
+        ]);
+    }
+
+    function validPayoutAccountUpdate(uid) {
+      return signedIn() &&
+        uid == request.auth.uid &&
+        resource.data.kyc_status == "verified" &&
+        request.resource.data.kyc_status == "verified" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "payout_bank_code", "payout_account_number",
+          "payout_account_name", "payout_verified_at"
+        ]) &&
+        request.resource.data.payout_bank_code is string &&
+        request.resource.data.payout_bank_code.matches('^[0-9]{3,6}$') &&
+        request.resource.data.payout_account_number is string &&
+        request.resource.data.payout_account_number.matches('^[0-9]{10}$') &&
+        request.resource.data.payout_account_name is string &&
+        request.resource.data.payout_account_name.size() >= 3 &&
+        request.resource.data.payout_account_name.lower() == resource.data.verified_full_name.lower() &&
+        request.resource.data.payout_verified_at == request.time;
+    }
+
+    function verifiedSeller() {
+      return signedIn() &&
+        exists(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.kyc_status == "verified";
+    }
+
+    function cleanProductText(value, minLength, maxLength) {
+      return value is string &&
+        value.size() >= minLength &&
+        value.size() <= maxLength &&
+        !value.lower().matches('.*(pay outside|no escrow|telegram|deposit before delivery|https?://|www[.]|0[789][01][0-9]{8}|234[789][01][0-9]{9}).*');
+    }
+
+    function validProductCreate() {
+      return verifiedSeller() &&
+        request.resource.data.sellerUid == request.auth.uid &&
+        request.resource.data.business_id is string &&
+        businessExists(request.resource.data.business_id) &&
+        (get(/databases/$(database)/documents/businesses/$(request.resource.data.business_id)).data.get('ownerUid', '') == request.auth.uid ||
+         request.resource.data.business_id == request.auth.uid) &&
+        request.resource.data.kyc_status == "verified" &&
+        cleanProductText(request.resource.data.title, 3, 120) &&
+        cleanProductText(request.resource.data.description, 10, 2000) &&
+        request.resource.data.price is int &&
+        request.resource.data.price >= 1000 &&
+        request.resource.data.price <= 50000000 &&
+        request.resource.data.category is string &&
+        request.resource.data.category.size() >= 2 &&
+        request.resource.data.category.size() <= 80 &&
+        request.resource.data.condition in ["Brand New", "UK Used", "Refurbished", "Repair Service"] &&
+        request.resource.data.image_urls is list &&
+        request.resource.data.image_urls.size() >= 1 &&
+        request.resource.data.image_urls.size() <= 6 &&
+        request.resource.data.image_urls[0] is string &&
+        request.resource.data.image_urls[0].size() <= 400000 &&
+        request.resource.data.image_hashes is list &&
+        request.resource.data.image_hashes.size() == request.resource.data.image_urls.size() &&
+        request.resource.data.image_hashes[0] is string &&
+        request.resource.data.image_hashes[0].matches('^[a-f0-9]{8,64}$') &&
+        request.resource.data.in_stock == true &&
+        request.resource.data.status in ["active", "flagged"] &&
+        request.resource.data.moderation_reasons is list &&
+        request.resource.data.moderation_reasons.size() <= 8 &&
+        request.resource.data.business_name is string &&
+        request.resource.data.business_name.size() <= 160 &&
+        request.resource.data.business_city is string &&
+        request.resource.data.business_city.size() <= 80 &&
+        request.resource.data.business_address is string &&
+        request.resource.data.business_address.size() <= 240 &&
+        request.resource.data.business_trust_status in ["probation", "verified", "suspended"] &&
+        request.resource.data.expires_at is timestamp &&
+        request.resource.data.expires_at.toMillis() >= request.time.toMillis() + 2505600000 &&
+        request.resource.data.expires_at.toMillis() <= request.time.toMillis() + 2678400000 &&
+        request.resource.data.created_at == request.time &&
+        request.resource.data.updated_at == request.time &&
+        request.resource.data.keys().hasOnly([
+          "business_id", "sellerUid", "business_name", "business_city",
+          "business_address", "business_trust_status", "kyc_status", "title",
+          "description", "price", "category", "condition", "image_urls",
+          "image_hashes", "in_stock", "status", "moderation_reasons",
+          "expires_at", "created_at", "updated_at"
+        ]);
+    }
+
+    function validProductStockUpdate() {
+      return signedIn() &&
+        resource.data.sellerUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["in_stock", "updated_at"]) &&
+        request.resource.data.in_stock is bool &&
+        request.resource.data.updated_at == request.time;
+    }
+
+    function validProductRenewal() {
+      return signedIn() &&
+        resource.data.sellerUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["expires_at", "updated_at"]) &&
+        request.resource.data.expires_at is timestamp &&
+        request.resource.data.updated_at == request.time &&
+        (request.resource.data.expires_at == resource.data.expires_at + duration.value(30, 'd') ||
+         (resource.data.expires_at < request.time &&
+          request.resource.data.expires_at >= request.time + duration.value(29, 'd') &&
+          request.resource.data.expires_at <= request.time + duration.value(31, 'd')));
+    }
+
+    function validClaimRequestCreate() {
+      return signedIn() &&
+        request.resource.data.claimantUid == request.auth.uid &&
+        request.resource.data.businessId is string &&
+        businessExists(request.resource.data.businessId) &&
+        request.resource.data.businessName is string &&
+        request.resource.data.businessName.size() >= 1 &&
+        request.resource.data.businessName.size() <= 160 &&
+        request.resource.data.claimantEmail is string &&
+        request.resource.data.claimantEmail.size() <= 160 &&
+        validNigerianMobile(request.resource.data.claimantPhone) &&
+        request.resource.data.message is string &&
+        request.resource.data.message.size() <= 400 &&
+        request.resource.data.cacDocumentUrl is string &&
+        request.resource.data.cacDocumentUrl.size() <= 500 &&
+        (request.resource.data.cacDocumentUrl == "" ||
+         request.resource.data.cacDocumentUrl.matches('^https://.*')) &&
+        request.resource.data.status == "pending" &&
+        request.resource.data.verificationStatus == "client_submitted" &&
+        request.resource.data.requiresAdminReview == true &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "businessId", "businessName", "claimantUid", "claimantEmail",
+          "claimantPhone", "message", "cacDocumentUrl", "status",
+          "verificationStatus", "requiresAdminReview", "createdAt"
+        ]);
+    }
+
     match /businesses/{businessId} {
       allow read: if true;
       allow create: if isAdmin() || validOwnerBusiness(businessId);
@@ -312,27 +568,44 @@ service cloud.firestore {
         ownerBadgeClaim() ||
         ownerBadgeExpiryDowngrade() ||
         referralCounterAdjustment() ||
-        reviewAggregateUpdate();
+        reviewAggregateUpdate() ||
+        validCrowdPhoneUpdate() ||
+        validProfileViewIncrement() ||
+        validWhatsappClickIncrement() ||
+        validCallClickIncrement() ||
+        validEscrowClickIncrement();
       allow delete: if isAdmin() ||
         (signedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
     // Public product feed: only active listings are visible to buyers. Sellers
-    // and admins can see their own flagged/rejected items. All writes go through
-    // the createProduct/setProductStock/renewProduct/deleteProduct callables so
-    // the moderation gate cannot be bypassed from the browser.
+    // and admins can see their own flagged items. Sellers write directly to
+    // Firestore on Spark; these rules enforce ownership, price, text, and expiry.
     match /products/{productId} {
       allow read: if resource.data.get('status', '') == "active" ||
         isAdmin() ||
         (signedIn() && resource.data.get('sellerUid', '') == request.auth.uid);
-      allow create, update, delete: if false;
+      allow create: if validProductCreate();
+      allow update: if validProductStockUpdate() || validProductRenewal();
+      allow delete: if isAdmin() ||
+        (signedIn() && resource.data.sellerUid == request.auth.uid);
     }
 
-    // NIN KYC, payout bank, OTP, and claim verification records are written only
-    // with the Admin SDK. Owners may read their own KYC record.
+    // KYC submissions are client-side on Spark. Raw NIN is never stored; the
+    // client keeps a salted SHA-256 hash plus the last four digits for review.
+    match /kyc_submissions/{uid} {
+      allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
+      allow create, update: if validKycSubmission(uid);
+      allow delete: if isAdmin();
+    }
+
+    // Owners can publish their age-gated KYC summary and lock a payout account
+    // whose name matches the verified NIN name.
     match /seller_kyc/{uid} {
       allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
-      allow write: if false;
+      allow create: if validSellerKycRecord(uid);
+      allow update: if validSellerKycRecord(uid) || validPayoutAccountUpdate(uid);
+      allow delete: if isAdmin();
     }
 
     match /claim_otp_requests/{requestId} {
@@ -453,7 +726,7 @@ service cloud.firestore {
       allow create: if eventId.matches('^[A-Za-z0-9_-]{5,200}$') &&
         request.resource.data.businessId is string &&
         businessExists(request.resource.data.businessId) &&
-        request.resource.data.type in ["profile_view", "whatsapp_click", "call_click"] &&
+        request.resource.data.type in ["profile_view", "whatsapp_click", "call_click", "escrow_click"] &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.keys().hasOnly(["businessId", "type", "createdAt"]);
     }
@@ -543,14 +816,12 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Owners of imported (unclaimed) listings ask to take them over. Only the
-    // admin can approve, and approval attaches the listing to the claimant.
+    // Owners of imported (unclaimed) listings ask to take them over. Claimants
+    // submit directly from the browser on Spark; only the admin can approve.
     match /claim_requests/{claimId} {
       allow read: if isAdmin() ||
         (signedIn() && resource.data.get('claimantUid', '') == request.auth.uid);
-      // Claims are created by the Admin SDK after /api/claims/verify has passed
-      // the Google-phone, GPS 500m, and Termii OTP checks.
-      allow create: if false;
+      allow create: if validClaimRequestCreate();
       allow update: if isAdmin() &&
         request.resource.data.status in ["pending", "approved", "dismissed"] &&
         request.resource.data.reviewedAt == request.time &&

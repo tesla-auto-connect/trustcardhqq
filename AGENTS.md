@@ -9,16 +9,10 @@ buyer products feed.
 - `index.html` — single-page UI (directory, auth, dashboard, products feed, modals).
 - `owner.js` — ES module for all client behaviour: auth, directory rendering,
   dashboard, KYC UI, inventory, claims, products feed, Paystack escrow.
-- `functions/index.js` — callable/trigger/schedule exports (badges, engagement,
-  reviews, reports, escrow confirmation, sitemap).
-- `functions/api.js` — REST surface served at `/api/**` (phone capture, KYC,
-  OTP, claims, Cloudinary signature).
-- `functions/products.js` — seller inventory callables and moderation gate.
-- `functions/escrow-payout.js` — escrow release trigger (4% split).
-- `functions/lib/` — phone, KYC, Google Places, moderation, escrow, Termii,
-  Cloudinary, Paystack/Flutterwave helpers.
-- `firestore.rules` — public directory, owner updates, product read-only feed,
-  escrow order creation/release, server-only KYC/claim collections.
+- `functions/` — optional Node domain logic retained for tests and future Blaze
+  deployments. The live app does **not** deploy or call Cloud Functions.
+- `firestore.rules` — public directory, owner updates, client-written products,
+  client KYC submissions, claims, lead counters, and escrow orders.
 
 ## Commands
 
@@ -28,7 +22,6 @@ npm install
 npm test                 # node:test suite (66 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
-firebase deploy --only functions
 firebase deploy --only hosting
 ```
 
@@ -41,10 +34,16 @@ Firebase web SDK config already embedded in `owner.js`.
   `math.floor(itemPrice * 4 / 100)` in `firestore.rules`, and
   `ESCROW_PLATFORM_FEE_PERCENT=4`. Change all three together.
 - Escrow range is NGN 500–5,000,000; buyer pays item + fee, seller receives item.
-- Clients never write `products`, `seller_kyc`, `claim_otp_requests`,
-  `claim_verifications`, or `claim_requests`; those go through Admin SDK paths.
+- The Spark plan is the deployment target: browser code talks straight to
+  Firestore and Paystack; there is no `/api/**` rewrite and no functions deploy.
+- Clients write `products`, `seller_kyc`, `kyc_submissions`, `claim_requests`,
+  and lead counters directly, constrained by `firestore.rules`. Raw NIN is
+  never stored; `kyc_submissions/{uid}` keeps a peppered SHA-256 hash.
+- Product writes require a verified `seller_kyc/{uid}` and a business owned by
+  the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
 - Business counters (`lead_clicks`, `completed_escrow_count`, `trust_status`,
-  `kyc_status`, `is_google_verified`) are server-owned.
+  `kyc_status`, `is_google_verified`) are otherwise trusted/admin-owned. The
+  rules permit +1 lead increments and first-time crowdsourced phone fills only.
 - Seller probation lasts until 3 completed escrow payouts; 3 unique reports in
   7 days auto-suspends the shop and flags its products.
 - Secrets live in `.env` / `.env.local` / `functions/.env` (gitignored). Only
