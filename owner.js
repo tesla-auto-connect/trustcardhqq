@@ -164,8 +164,8 @@ const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu",
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
 const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
-const ESCROW_FEE_RATE = 0.025;
-const ESCROW_PLATFORM_FEE_PERCENT = 2.5;
+const ESCROW_FEE_RATE = 0.03;
+const ESCROW_PLATFORM_FEE_PERCENT = 3;
 const ESCROW_FEE_CAP_NGN = 5000;
 const ESCROW_MIN_ITEM_NGN = 500;
 const ESCROW_MAX_ITEM_NGN = 5000000;
@@ -5330,7 +5330,7 @@ window.switchMarketplaceView = (view) => {
 };
 
 // ---------------------------------------------------------------------------
-// SwiftFind Escrow checkout (Paystack inline, 2.5% platform fee capped at ₦5,000, release PIN)
+// SwiftFind Escrow checkout (Paystack inline, 3% platform fee capped at ₦5,000, release PIN)
 // ---------------------------------------------------------------------------
 
 const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";

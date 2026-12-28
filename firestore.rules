@@ -793,9 +793,9 @@ service cloud.firestore {
     // Buyer-funded escrow. The buyer pays through Paystack, the order is written
     // with a hashed 4-digit release PIN, and only the paying account can release
     // the payout to the shop. Admins record the payout afterwards.
-    // 2.5% platform fee, rounded to the nearest naira and capped at ₦5,000.
+    // 3% platform fee, rounded to the nearest naira and capped at ₦5,000.
     function escrowPlatformFee(amount) {
-      return math.min(5000, math.floor((amount * 25 + 500) / 1000));
+      return math.min(5000, math.floor((amount * 30 + 500) / 1000));
     }
 
     function validEscrowOrderCreate(orderId) {
@@ -894,7 +894,7 @@ service cloud.firestore {
         request.resource.data.itemPriceNgn is int &&
         request.resource.data.itemPriceNgn >= 500 &&
         request.resource.data.itemPriceNgn <= 5000000 &&
-        request.resource.data.feePercent == 2.5 &&
+        request.resource.data.feePercent == 3 &&
         request.resource.data.feeNgn is int &&
         request.resource.data.feeNgn == escrowPlatformFee(request.resource.data.itemPriceNgn) &&
         request.resource.data.sellerNetNgn is int &&

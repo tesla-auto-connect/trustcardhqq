@@ -42,7 +42,7 @@ const paystackTopVerifiedPlanCode = defineString("PAYSTACK_TOP_VERIFIED_PLAN_COD
 const paystackTopVerifiedOneTimeAmount = defineString("PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO", { default: "" });
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-// Escrow defaults: 2.5% of item price, capped at ₦5,000. See lib/escrow.js,
+// Escrow defaults: 3% of item price, capped at ₦5,000. See lib/escrow.js,
 // .env.example and firestore.rules; change them together.
 
 function isValidEmail(value) {

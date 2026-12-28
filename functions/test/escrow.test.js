@@ -8,30 +8,30 @@ const {
   normalizePayoutAccount
 } = require("../lib/escrow");
 
-test("platform fee defaults to two and a half percent", () => {
-  assert.equal(resolvePlatformFeePercent(undefined), 2.5);
-  assert.equal(resolvePlatformFeePercent("2.5"), 2.5);
+test("platform fee defaults to three percent", () => {
+  assert.equal(resolvePlatformFeePercent(undefined), 3);
   assert.equal(resolvePlatformFeePercent("3"), 3);
-  assert.equal(resolvePlatformFeePercent("abc"), 2.5);
-  assert.equal(resolvePlatformFeePercent(-2), 2.5);
+  assert.equal(resolvePlatformFeePercent("4"), 4);
+  assert.equal(resolvePlatformFeePercent("abc"), 3);
+  assert.equal(resolvePlatformFeePercent(-2), 3);
 });
 
 test("escrow split keeps the buyer fee in the admin account", () => {
-  const split = computeEscrowSplit(100000, 2.5);
-  assert.equal(split.platformFeeNgn, 2500);
+  const split = computeEscrowSplit(100000, 3);
+  assert.equal(split.platformFeeNgn, 3000);
   assert.equal(split.sellerNetNgn, 100000);
-  assert.equal(split.buyerTotalNgn, 102500);
-  assert.equal(split.platformFeePercent, 2.5);
+  assert.equal(split.buyerTotalNgn, 103000);
+  assert.equal(split.platformFeePercent, 3);
 });
 
 test("escrow split rounds fractional naira fees", () => {
-  const split = computeEscrowSplit(12345, 2.5);
-  assert.equal(split.platformFeeNgn, 309);
-  assert.equal(split.buyerTotalNgn, 12654);
+  const split = computeEscrowSplit(12345, 3);
+  assert.equal(split.platformFeeNgn, 370);
+  assert.equal(split.buyerTotalNgn, 12715);
 });
 
 test("escrow fee is capped at five thousand naira", () => {
-  const split = computeEscrowSplit(900000, 2.5);
+  const split = computeEscrowSplit(900000, 3);
   assert.equal(split.platformFeeNgn, 5000);
   assert.equal(split.sellerNetNgn, 900000);
   assert.equal(split.buyerTotalNgn, 905000);
@@ -68,10 +68,10 @@ test("payout plans block unverified sellers and missing bank details", () => {
       payout_account_number: "0123456789",
       payout_account_name: "ADA OBI"
     },
-    feePercent: 2.5
+    feePercent: 3
   });
   assert.equal(plan.ok, true);
-  assert.equal(plan.split.platformFeeNgn, 1250);
+  assert.equal(plan.split.platformFeeNgn, 1500);
   assert.equal(plan.account.bankCode, "058");
 });
 

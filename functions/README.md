@@ -78,7 +78,7 @@ Seller KYC and trust records live in `seller_kyc/{uid}` and are written only by
 the Admin SDK.
 
 `payoutEscrowOnRelease` watches `escrow_orders`. When a buyer confirms receipt
-(status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 2.5,
+(status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 3,
 capped at ₦5,000), re-checks the seller's KYC and bank-name lock, transfers the
 net item price to the seller, and records the platform fee in the admin Paystack
 balance (or sends it to `ADMIN_PAYOUT_*` when configured). Three completed escrow
@@ -90,7 +90,7 @@ It requires the seller's 11-digit NIN, live selfie, NIN-slip image and bank
 details; verifies NIMC and the 80% face match; rejects underage sellers and
 duplicate NINs; resolves the NUBAN through Paystack; requires the bank account
 name to match the NIN name; then transfers the net item price and the capped
-2.5% platform fee. On the Spark plan the client writes `payout_requests` for
+3% platform fee. On the Spark plan the client writes `payout_requests` for
 one-click admin release instead, so the platform stays on free Firebase while
 the fund-movement function remains ready for Blaze.
 
@@ -104,7 +104,7 @@ KYC_API_KEY=
 NIN_HASH_SALT=
 PAYMENT_PROVIDER=paystack
 FLUTTERWAVE_SECRET_KEY=
-ESCROW_PLATFORM_FEE_PERCENT=2.5
+ESCROW_PLATFORM_FEE_PERCENT=3
 TERMII_API_KEY=
 TERMII_SENDER_ID=SwiftFind
 CLOUDINARY_CLOUD_NAME=
