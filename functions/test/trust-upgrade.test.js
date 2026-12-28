@@ -747,6 +747,11 @@ test("stale cached listings are re-read from Firestore", () => {
 test("the loaded script is cache-busted and JS is served no-cache", () => {
   const index = readRepoFile("index.html");
   assert.match(index, /<script type="module" src="\/owner\.js\?v=\d+"><\/script>/);
+  // One preload, on the versioned URL: an unversioned preload downloads the
+  // bundle a second time and re-caches the URL the bump was meant to avoid.
+  const preloads = index.match(/<link rel="modulepreload" href="([^"]+)"/g) || [];
+  assert.equal(preloads.length, 1, "index.html must preload the bundle once");
+  assert.match(preloads[0], /\/owner\.js\?v=\d+"/);
   assert.doesNotMatch(index, /app\.js\?v=/, "index.html does not load app.js; owner.js is the live bundle");
 
   const hosting = JSON.parse(readRepoFile("firebase.json"));
