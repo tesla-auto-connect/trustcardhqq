@@ -2,6 +2,11 @@ const DEFAULT_PLATFORM_FEE_PERCENT = 3;
 const MIN_PLATFORM_FEE_NGN = 400;
 const MAX_PLATFORM_FEE_NGN = 5000;
 
+// Orders in these statuses have the buyer's delivery confirmation, so the seller
+// payout may run. DELIVERY_CONFIRMED is the client ledger status; the lowercase
+// value is kept for orders written before the escrow tracking view shipped.
+const RELEASED_ORDER_STATUSES = Object.freeze(["DELIVERY_CONFIRMED", "ready_for_payout"]);
+
 const PAYOUT_STATUS = Object.freeze({
   PENDING: "pending",
   PROCESSING: "processing",
@@ -40,8 +45,8 @@ function computeEscrowSplit(itemPriceNgn, feePercent = DEFAULT_PLATFORM_FEE_PERC
 }
 
 function shouldProcessPayout(before = {}, after = {}) {
-  return after.status === "ready_for_payout"
-    && before.status !== "ready_for_payout"
+  return RELEASED_ORDER_STATUSES.includes(after.status)
+    && !RELEASED_ORDER_STATUSES.includes(before.status)
     && after.payoutStatus !== PAYOUT_STATUS.PAID
     && after.payoutStatus !== PAYOUT_STATUS.PROCESSING;
 }
@@ -58,7 +63,7 @@ function normalizePayoutAccount(kyc = {}) {
 
 function buildPayoutPlan({ order, sellerKyc, feePercent = DEFAULT_PLATFORM_FEE_PERCENT } = {}) {
   if (!order || !order.orderId) return { ok: false, reason: "order_missing" };
-  if (order.status !== "ready_for_payout") return { ok: false, reason: "order_not_released" };
+  if (!RELEASED_ORDER_STATUSES.includes(order.status)) return { ok: false, reason: "order_not_released" };
   if (!sellerKyc || sellerKyc.kyc_status !== "verified") {
     return { ok: false, reason: "seller_kyc_not_verified" };
   }
@@ -72,6 +77,7 @@ module.exports = {
   DEFAULT_PLATFORM_FEE_PERCENT,
   MIN_PLATFORM_FEE_NGN,
   MAX_PLATFORM_FEE_NGN,
+  RELEASED_ORDER_STATUSES,
   PAYOUT_STATUS,
   resolvePlatformFeePercent,
   computeEscrowSplit,

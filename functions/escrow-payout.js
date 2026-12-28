@@ -141,7 +141,7 @@ exports.payoutEscrowOnRelease = onDocumentUpdated("escrow_orders/{orderId}", asy
     }
 
     await ref.set({
-      status: "paid_out",
+      status: "RELEASED",
       paidOutAt: FieldValue.serverTimestamp(),
       payoutStatus: PAYOUT_STATUS.PAID,
       payoutCompletedAt: FieldValue.serverTimestamp(),

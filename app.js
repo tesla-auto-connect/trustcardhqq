@@ -1,6 +1,20 @@
 // 1. Paste your published Google Sheet CSV URL inside the quotes below when ready:
 const GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/16Po2WVTOxR8JWhx4vwjn7kLA2oBv8JXIYz1ivcCgIF4/export?format=csv";
 
+// Buyer-first positioning: verification is a necessity before any transfer, and
+// escrow is the default way to pay a vendor you have never met.
+const BUYER_TRUST_COPY = Object.freeze({
+  headline: "Verify Any Vendor Before You Transfer Money",
+  subheadline: "Don't send funds to strangers—check their SwiftFind Trust Card or lock payment in Escrow. Every listing shows the verified-since date, completed escrow count and live badge status.",
+  primaryCta: "Find a Verified Vendor",
+  escrowCta: "Pay Safely via SwiftFind Escrow",
+  escrowSteps: ["Buyer locks funds", "Vendor delivers", "Funds released"]
+});
+
+const ESCROW_FEE_RATE = 0.03;
+const ESCROW_FEE_MIN_NGN = 400;
+const ESCROW_FEE_CAP_NGN = 5000;
+
 // 2. Set your secret Owner Admin PIN (change "1234" to any PIN you want):
 const ADMIN_PIN = "070627";
 
@@ -126,7 +140,7 @@ function updateDirectorySeo(items) {
       : category
         ? `Verified ${category} | SwiftFind HQ`
         : "Top Verified Businesses & Handwork Worldwide | SwiftFind HQ";
-  const description = `Discover verified ${category ? category.toLowerCase() : "businesses and services"}${city ? ` in ${city}` : " worldwide"} on SwiftFind HQ. Compare local shops and contact businesses directly.`;
+  const description = `Verify any vendor before you transfer money. Discover ${category ? category.toLowerCase() : "businesses and services"}${city ? ` in ${city}` : " worldwide"} on SwiftFind HQ — trust-card status, verified-since dates and escrow protection on every listing.`;
   document.title = title;
   const descriptionMeta = document.querySelector('meta[name="description"]');
   if (descriptionMeta) descriptionMeta.content = description;
@@ -180,6 +194,114 @@ function updateDirectorySeo(items) {
   });
 }
 
+// --- Public trust ledger + escrow fee calculator ---------------------------
+function escrowFeeForNgn(itemPriceNgn) {
+  const price = Math.round(Number(itemPriceNgn));
+  if (!Number.isFinite(price) || price <= 0) return 0;
+  return Math.min(ESCROW_FEE_CAP_NGN, Math.max(ESCROW_FEE_MIN_NGN, Math.round(price * ESCROW_FEE_RATE)));
+}
+
+function escrowTotals(itemPriceNgn) {
+  const itemAmount = Math.max(0, Math.round(Number(itemPriceNgn) || 0));
+  const escrowFee = escrowFeeForNgn(itemAmount);
+  return { itemAmount, escrowFee, totalPaid: itemAmount + escrowFee };
+}
+
+function ledgerMillis(value) {
+  if (value == null) return NaN;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : NaN;
+}
+
+function firstLedgerMillis(source, keys) {
+  for (const key of keys) {
+    const millis = ledgerMillis(source?.[key]);
+    if (Number.isFinite(millis) && millis > 0) return millis;
+  }
+  return NaN;
+}
+
+function appTrustState(item, now = Date.now()) {
+  if (!item) return "unverified";
+  const markers = [item.trust_status, item.listing_status, item.flag_status].map(value => String(value || "").toLowerCase());
+  if (item.account_locked === true || item.suspended === true) return "suspended";
+  if (markers.some(marker => ["suspended", "flagged", "locked"].includes(marker))) return "suspended";
+  return isTopVerifiedActive(item, now) || item.trust_status === "verified" ? "active_verified" : "unverified";
+}
+
+function appTrustLedger(item, now = Date.now()) {
+  const badgeExpiryMs = firstLedgerMillis(item, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
+  const badgeActive = Number.isFinite(badgeExpiryMs) && badgeExpiryMs > now;
+  const state = appTrustState(item, now);
+  const verifiedKeys = ["verifiedSince", "verifiedAt", "tier1VerifiedAt"];
+  return {
+    state,
+    verifiedSinceMs: firstLedgerMillis(item, state === "active_verified" ? [...verifiedKeys, "createdAt"] : verifiedKeys),
+    completedEscrow: Math.max(0, Math.floor(Number(item?.completed_escrow_count ?? item?.completedEscrowCount ?? 0))),
+    badgeActive,
+    badgeDaysLeft: badgeActive ? Math.ceil((badgeExpiryMs - now) / 86400000) : 0,
+    badgeExpiryMs
+  };
+}
+
+function appTrustStrip(item) {
+  const ledger = appTrustLedger(item);
+  const states = {
+    active_verified: ["✅ Active Verified", "background:#dcfce7;color:#166534;border-color:#86efac"],
+    unverified: ["⚠️ Unverified · Proceed with Caution", "background:#fef3c7;color:#92400e;border-color:#fcd34d"],
+    suspended: ["⛔ Suspended / Flagged · Do Not Pay", "background:#fee2e2;color:#991b1b;border-color:#fca5a5"]
+  };
+  const [label, style] = states[ledger.state];
+  const since = Number.isFinite(ledger.verifiedSinceMs)
+    ? new Date(ledger.verifiedSinceMs).toLocaleDateString("en-NG", { month: "short", year: "numeric" })
+    : "";
+  const badgeText = ledger.badgeActive ? `Badge ${ledger.badgeDaysLeft}d left` : "No active badge";
+  return `<div class="trust-strip" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;font-size:0.68rem;font-weight:700;">
+    <span style="border:1px solid;border-radius:999px;padding:2px 8px;${style}">${label}</span>
+    ${since ? `<span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:#475569;">Verified since ${since}</span>` : ""}
+    <span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:#475569;">${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"}</span>
+    <span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:${ledger.badgeActive ? "#047857" : "#64748b"};">${badgeText}</span>
+  </div>`;
+}
+
+function appTrustLedgerBlock(item) {
+  const ledger = appTrustLedger(item);
+  const badgeExpiry = ledger.badgeActive
+    ? `${ledger.badgeDaysLeft} day(s) left (${new Date(ledger.badgeExpiryMs).toLocaleDateString("en-NG")})`
+    : "No active badge";
+  const since = Number.isFinite(ledger.verifiedSinceMs)
+    ? new Date(ledger.verifiedSinceMs).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })
+    : "Not verified yet";
+  return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:10px;margin:12px 0;background:#f8fafc;font-size:0.8rem;">
+    <p style="margin:0 0 6px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#475569;font-size:0.68rem;">Public trust ledger</p>
+    ${appTrustStrip(item)}
+    <div style="display:grid;gap:4px;color:#334155;">
+      <div><strong>Verified since:</strong> ${since}</div>
+      <div><strong>Completed escrow:</strong> ${ledger.completedEscrow}</div>
+      <div><strong>Badge expiry:</strong> ${badgeExpiry}</div>
+    </div>
+  </div>`;
+}
+
+function appEscrowCta(item, businessId) {
+  const suspended = appTrustState(item) === "suspended";
+  return `<button type="button" onclick="openEscrowCheckout('${String(businessId).replace(/'/g, "")}')" ${suspended ? "disabled" : ""}
+    style="display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;font-weight:800;font-size:0.85rem;color:${suspended ? "#94a3b8" : "#fff"};background:${suspended ? "#e2e8f0" : "#059669"};cursor:${suspended ? "not-allowed" : "pointer"};">
+    🛡️ ${suspended ? "Escrow disabled · vendor suspended" : BUYER_TRUST_COPY.escrowCta}
+  </button>`;
+}
+
+function openEscrowCheckout(businessId) {
+  if (typeof window.openEscrowModal === "function") {
+    window.openEscrowModal(businessId);
+    return;
+  }
+  alert("Escrow checkout opens from the live SwiftFind app. Reload the homepage and open this profile there.");
+}
+
 function getCategoryLabel(category) {
   const icons = {
     "Phone & Laptop Repair": "Repair & Tech Lab",
@@ -203,13 +325,13 @@ function renderListings(list) {
   scheduleTopVerifiedExpiryRefresh(sorted);
   updateDirectorySeo(sorted);
 
-  count.textContent = `Showing ${sorted.length} verified provider${sorted.length === 1 ? "" : "s"}`;
+  count.textContent = `Showing ${sorted.length} vendor${sorted.length === 1 ? "" : "s"} · verification status shown on every card`;
 
   if (sorted.length === 0) {
     grid.innerHTML = `<div style="grid-column:1/-1; text-align:center; padding:40px; background:#fff; border-radius:14px; border:1px solid #e2e8f0;">
-      <h3>No matching providers found yet</h3>
-      <p style="color:#64748b; margin:8px 0 18px;">Know a trusted business in this category? Add them free so others can find them.</p>
-      <a href="#for-business" class="btn-nav">+ Add Business Free</a>
+      <h3>No vendor matches this filter yet</h3>
+      <p style="color:#64748b; margin:8px 0 18px;">${BUYER_TRUST_COPY.subheadline}</p>
+      <button type="button" onclick="document.getElementById('searchInput').value='';filterListings();" class="btn-nav">${BUYER_TRUST_COPY.primaryCta}</button>
     </div>`;
     return;
   }
@@ -221,6 +343,7 @@ function renderListings(list) {
       ? `<img src="${item.image}" alt="${item.name}" class="card-img" loading="lazy" />`
       : `<span>${getCategoryLabel(item.category)}</span>`;
     const reviewLink = `/review/${String(item.name || "business").toLowerCase().replace(/&/g, " ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+    const businessId = item.id || String(item.name || "business").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
     return `
       <div class="card ${featured ? "featured" : ""}">
@@ -234,8 +357,10 @@ function renderListings(list) {
             <h3>${item.name}</h3>
             <div class="meta"><span>City: ${item.city}</span><span>Fast Response</span></div>
             <div class="meta"><span>★ ${Number(item.ratingAverage || 0).toFixed(1)} (${Number(item.reviewCount || 0)} reviews)</span></div>
+            ${appTrustStrip(item)}
             <p class="desc">${item.desc}</p>
           </div>
+          ${appEscrowCta(item, businessId)}
           <div class="actions">
             <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>
             <a href="tel:+${item.phone}" class="btn btn-call">Call Now</a>
@@ -277,22 +402,55 @@ function openProfileModal(index) {
   const item = currentlyDisplayed[index];
   if (!item) return;
   const featured = isFeaturedListing(item);
+  const businessId = item.id || String(item.name || "business").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const totals = escrowTotals(Number(item.price) || 0);
 
   document.getElementById("modalTitle").textContent = item.name;
   document.getElementById("modalContent").innerHTML = `
     <span class="cat-tag">${item.category}</span>
     ${featured ? '<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">&#9733; Top Verified</span>' : ""}
+    ${appTrustLedgerBlock(item)}
     <p style="margin:12px 0 16px; color:#334155; font-size:0.95rem;">${item.desc}</p>
     <div class="modal-detail-row"><strong>Location:</strong><span>${item.city}</span></div>
     <div class="modal-detail-row"><strong>Address:</strong><span>${item.address || "Contact via WhatsApp for exact shop pin"}</span></div>
     <div class="modal-detail-row"><strong>Hours:</strong><span>${item.hours || "Mon - Sat: 8:00 AM - 6:00 PM"}</span></div>
     <div class="modal-detail-row"><strong>Direct Line:</strong><span>+${item.phone}</span></div>
+    ${appEscrowCta(item, businessId)}
+    <ol style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;list-style:none;padding:0;margin:0 0 12px;text-align:center;font-size:0.7rem;font-weight:700;color:#065f46;">
+      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">1. ${BUYER_TRUST_COPY.escrowSteps[0]}</li>
+      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">2. ${BUYER_TRUST_COPY.escrowSteps[1]}</li>
+      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">3. ${BUYER_TRUST_COPY.escrowSteps[2]}</li>
+    </ol>
+    <p style="margin:0 0 12px;font-size:0.75rem;color:#475569;">Escrow fee is 3% of the item amount (min ₦400, max ₦5,000). Example: ₦${totals.itemAmount.toLocaleString("en-NG")} item + ₦${totals.escrowFee.toLocaleString("en-NG")} fee = ₦${totals.totalPaid.toLocaleString("en-NG")} total payable.</p>
     <div class="modal-actions">
       <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20your%20profile%20on%20SwiftFind%20Directory." target="_blank" rel="noopener" class="btn btn-wa">Chat on WhatsApp</a>
       <a href="tel:+${item.phone}" class="btn btn-call">Call Directly</a>
     </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;">
+      <button type="button" onclick="shareVendorTrustCard('${businessId.replace(/'/g, "")}')" style="padding:10px;border-radius:10px;border:1px solid #a7f3d0;background:#ecfdf5;color:#065f46;font-weight:800;font-size:0.75rem;">Copy WhatsApp Bio / Invoice Link</button>
+      <button type="button" onclick="downloadVendorTrustCard('${businessId.replace(/'/g, "")}')" style="padding:10px;border-radius:10px;border:1px solid #fcd34d;background:#fffbeb;color:#92400e;font-weight:800;font-size:0.75rem;">Download Trust Card</button>
+    </div>
   `;
   document.getElementById("profileModal").style.display = "flex";
+}
+
+function shareVendorTrustCard(businessId) {
+  if (typeof window.copyBusinessWhatsAppPitch === "function") {
+    window.copyBusinessWhatsAppPitch(businessId);
+    return;
+  }
+  const url = `https://swiftfindhq.com.ng/business/${businessId}`;
+  navigator.clipboard.writeText(`✅ Verified on SwiftFind HQ — verify before you pay: ${url}`)
+    .then(() => alert("WhatsApp bio / invoice link copied."))
+    .catch(() => alert(`Copy this link: ${url}`));
+}
+
+function downloadVendorTrustCard(businessId) {
+  if (typeof window.downloadBusinessTrustCard === "function") {
+    window.downloadBusinessTrustCard(businessId);
+    return;
+  }
+  alert("The downloadable Trust Card is generated in-browser by the live SwiftFind app.");
 }
 
 function closeProfileModal() {

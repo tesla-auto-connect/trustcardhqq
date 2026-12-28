@@ -278,6 +278,208 @@ function renderVerificationBreakdown(business) {
   `;
 }
 
+// ---------------------------------------------------------------------------
+// Public trust ledger: status state, verified-since date, completed escrow
+// count and live badge expiry. These signals are rendered on every search card
+// and profile so buyers can judge a vendor before they transfer money.
+// ---------------------------------------------------------------------------
+
+const TRUST_STATES = Object.freeze({
+  ACTIVE_VERIFIED: "active_verified",
+  UNVERIFIED: "unverified",
+  SUSPENDED: "suspended"
+});
+
+const SUSPENDED_MARKERS = ["suspended", "flagged", "locked"];
+
+function ledgerMillis(value) {
+  if (value == null) return NaN;
+  if (typeof value.toMillis === "function") return value.toMillis();
+  if (typeof value.toDate === "function") return value.toDate().getTime();
+  if (value instanceof Date) return value.getTime();
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : NaN;
+}
+
+function firstLedgerMillis(source, keys) {
+  for (const key of keys) {
+    const millis = ledgerMillis(source?.[key]);
+    if (Number.isFinite(millis) && millis > 0) return millis;
+  }
+  return NaN;
+}
+
+function businessTrustState(business) {
+  if (!business) return TRUST_STATES.UNVERIFIED;
+  if (business.account_locked === true || business.suspended === true) return TRUST_STATES.SUSPENDED;
+  const markers = [business.trust_status, business.listing_status, business.flag_status]
+    .map(value => String(value || "").toLowerCase());
+  if (markers.some(marker => SUSPENDED_MARKERS.includes(marker))) return TRUST_STATES.SUSPENDED;
+  const level = businessVerificationLevel({ ...business, verified: isTopVerifiedActive(business) });
+  if (isTopVerifiedActive(business) || level === "tier_1" || level === "tier_2") {
+    return TRUST_STATES.ACTIVE_VERIFIED;
+  }
+  return business.trust_status === "verified" ? TRUST_STATES.ACTIVE_VERIFIED : TRUST_STATES.UNVERIFIED;
+}
+
+function businessTrustLedger(business, now = Date.now()) {
+  const state = businessTrustState(business);
+  const verifiedKeys = ["verifiedSince", "verified_since", "verifiedAt", "tier1VerifiedAt", "tier1Verified_at"];
+  const verifiedSinceMs = firstLedgerMillis(
+    business,
+    state === TRUST_STATES.ACTIVE_VERIFIED ? [...verifiedKeys, "createdAt"] : verifiedKeys
+  );
+  const badgeExpiryMs = firstLedgerMillis(business, [
+    "verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"
+  ]);
+  const completedEscrow = Math.max(0, Math.floor(Number(
+    business?.completed_escrow_count ?? business?.completedEscrowCount ?? 0
+  )));
+  const badgeActive = Number.isFinite(badgeExpiryMs) && badgeExpiryMs > now;
+  const badgeDaysLeft = badgeActive ? Math.ceil((badgeExpiryMs - now) / 86400000) : 0;
+  return { state, verifiedSinceMs, badgeExpiryMs, badgeActive, badgeDaysLeft, completedEscrow };
+}
+
+function trustStateMeta(state) {
+  if (state === TRUST_STATES.ACTIVE_VERIFIED) {
+    return { label: "Active Verified", icon: "✅", tone: "border-emerald-200 bg-emerald-50 text-emerald-800" };
+  }
+  if (state === TRUST_STATES.SUSPENDED) {
+    return { label: "Suspended / Flagged · Do Not Pay", icon: "⛔", tone: "border-red-300 bg-red-50 text-red-800" };
+  }
+  return { label: "Unverified · Proceed with Caution", icon: "⚠️", tone: "border-amber-300 bg-amber-50 text-amber-900" };
+}
+
+function ledgerMonthLabel(millis) {
+  if (!Number.isFinite(millis) || millis <= 0) return "";
+  return new Date(millis).toLocaleDateString("en-NG", { month: "short", year: "numeric" });
+}
+
+function badgeCountdownLabel(business, now = Date.now()) {
+  const ledger = businessTrustLedger(business, now);
+  if (!ledger.badgeActive) return { text: "No active badge", tone: "text-slate-500" };
+  const days = ledger.badgeDaysLeft;
+  if (days <= 3) return { text: `Badge expires in ${days}d`, tone: "text-amber-700" };
+  return { text: `Badge active · ${days}d left`, tone: "text-emerald-700" };
+}
+
+function renderTrustLedger(business, { compact = false } = {}) {
+  const ledger = businessTrustLedger(business);
+  const meta = trustStateMeta(ledger.state);
+  const verifiedSince = ledgerMonthLabel(ledger.verifiedSinceMs);
+  const escrowText = `${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"} completed`;
+  const badge = badgeCountdownLabel(business);
+  if (compact) {
+    return `<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+      <span class="rounded-full border px-2 py-0.5 ${meta.tone}">${meta.icon} ${escapeHtml(meta.label)}</span>
+      ${verifiedSince ? `<span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">Verified since ${escapeHtml(verifiedSince)}</span>` : ""}
+      <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">${escapeHtml(escrowText)}</span>
+      <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 ${badge.tone}">${escapeHtml(badge.text)}</span>
+    </div>`;
+  }
+  const rows = [
+    { label: "Status", value: `${meta.icon} ${meta.label}` },
+    { label: "Verified since", value: verifiedSince || "Not verified yet" },
+    { label: "Completed escrow", value: escrowText },
+    { label: "Badge expiry", value: ledger.badgeActive ? `${badge.text} (${new Date(ledger.badgeExpiryMs).toLocaleDateString("en-NG")})` : "No active badge" }
+  ];
+  return `
+    <div class="mx-4 mb-3 rounded-xl border ${meta.tone} p-3">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-[11px] font-extrabold uppercase tracking-wide">Public trust ledger</p>
+        <span class="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-extrabold">${escapeHtml(meta.label)}</span>
+      </div>
+      <dl class="mt-2 space-y-1 text-[11px]">
+        ${rows.map(row => `<div class="flex items-start justify-between gap-3"><dt class="font-semibold opacity-80">${escapeHtml(row.label)}</dt><dd class="text-right font-bold">${escapeHtml(row.value)}</dd></div>`).join("")}
+      </dl>
+      ${ledger.state === TRUST_STATES.SUSPENDED
+        ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-red-800">This shop was suspended or flagged after buyer reports. Do not send money outside escrow.</p>'
+        : ledger.state === TRUST_STATES.UNVERIFIED
+          ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-amber-900">Not yet verified by SwiftFind. Pay only through escrow, or inspect the item in person first.</p>'
+          : ""}
+    </div>
+  `;
+}
+
+const PUBLIC_LINK_FIELDS = Object.freeze([
+  { key: "websiteUrl", label: "Website", icon: "🌐" },
+  { key: "instagramUrl", label: "Instagram", icon: "📸" },
+  { key: "facebookUrl", label: "Facebook", icon: "📘" }
+]);
+
+function publicLinkTargets(business) {
+  return PUBLIC_LINK_FIELDS
+    .map(field => ({ ...field, url: String(business?.[field.key] || "").trim() }))
+    .filter(field => isValidHttpsUrl(field.url));
+}
+
+function renderPublicLinks(business) {
+  const links = publicLinkTargets(business);
+  if (!links.length) return "";
+  return `<div class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-bold">
+    ${links.map(link => `<a href="${escapeHtml(link.url)}" target="_blank" rel="noopener noreferrer" class="rounded-lg border border-blue-200 bg-blue-50 px-2 py-1 text-blue-800 hover:bg-blue-100">${link.icon} ${escapeHtml(link.label)}</a>`).join("")}
+  </div>`;
+}
+
+function businessVerificationUrl(business, vendorId = "") {
+  const slug = directorySlug(business?.name) || "profile";
+  const id = vendorId || business?.id || business?.ownerUid || "";
+  return `https://swiftfindhq.com.ng/business/${slug}${id ? `?id=${encodeURIComponent(id)}&ref=${encodeURIComponent(id)}` : ""}`;
+}
+
+function buildWhatsAppTrustPitch(business, url = businessVerificationUrl(business)) {
+  const ledger = businessTrustLedger(business);
+  const meta = trustStateMeta(ledger.state);
+  const since = ledgerMonthLabel(ledger.verifiedSinceMs);
+  return [
+    `✅ Verified on SwiftFind HQ`,
+    `${business?.name || "My business"} — ${business?.category || "Local business"}, ${businessCityLabel(business || {})}`,
+    `${meta.icon} ${meta.label}${since ? ` · verified since ${since}` : ""}`,
+    `🛡️ ${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"} completed safely`,
+    ``,
+    `Verify my Trust Card before you pay: ${url}`,
+    `Pay safely with Escrow — SwiftFind holds the money until you confirm delivery.`,
+    ``,
+    `#SwiftFindHQ #VerifiedVendor`
+  ].join("\n");
+}
+
+async function copyTextToClipboard(text, successTitle, successMessage) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(successTitle, successMessage);
+    return true;
+  } catch (error) {
+    showToast("Could Not Copy", error.message, "error");
+    return false;
+  }
+}
+
+window.copyWhatsAppTrustPitch = async () => {
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const snapshot = await getDoc(await resolveOwnerBusinessRef());
+    if (!snapshot.exists()) {
+      showToast("Publish Your Listing First", "The WhatsApp bio and invoice link appear once your shop is live.", "error");
+      return;
+    }
+    const business = { id: snapshot.id, ...snapshot.data() };
+    const url = businessVerificationUrl(business, snapshot.id);
+    const pitch = buildWhatsAppTrustPitch(business, url);
+    if (!await copyTextToClipboard(pitch, "WhatsApp Bio Copied", "Paste it into your WhatsApp Business bio, product captions or invoices.")) return;
+    const shareButton = document.getElementById("share-live-shop");
+    if (shareButton) {
+      shareButton.href = `https://wa.me/?text=${encodeURIComponent(pitch)}`;
+      shareButton.classList.remove("hidden");
+    }
+  } catch (error) {
+    showToast("Could Not Build Bio", error.message, "error");
+  }
+};
+
 function getEngagementSessionKey(businessId) {
   const storageKey = `swiftfind_inquiry_${businessId}_key`;
   let key = inquirySessionKeys.get(businessId) || "";
@@ -1534,6 +1736,8 @@ async function loadUserDashboard() {
     setDashboardMetric("owner-whatsapp-clicks-count", listing.whatsapp_clicks ?? listing.whatsappClicks);
     setDashboardMetric("owner-call-clicks-count", listing.call_clicks ?? listing.callClicks);
     renderOwnerVerificationLevel(listing);
+    const ledgerPanel = document.getElementById("owner-trust-ledger");
+    if (ledgerPanel) ledgerPanel.innerHTML = renderTrustLedger(listing);
     if (referralCountEl) referralCountEl.textContent = String(referrals);
     const claimableEl = document.getElementById("owner-referral-claimable");
     if (claimableEl) claimableEl.textContent = String(claimableReferrals);
@@ -1592,6 +1796,11 @@ async function loadUserDashboard() {
     document.getElementById("biz-desc").value = b.description || "";
     document.getElementById("biz-cac").value = b.cac || "";
     document.getElementById("biz-shop-video-url").value = b.shopVideoUrl || "";
+    [["biz-website-url", "websiteUrl"], ["biz-instagram-url", "instagramUrl"], ["biz-facebook-url", "facebookUrl"]]
+      .forEach(([elementId, field]) => {
+        const input = document.getElementById(elementId);
+        if (input) input.value = b[field] || "";
+      });
     if (b.photo) {
       uploadedPhotoBase64 = b.photo;
       const img = document.getElementById("photo-preview");
@@ -1707,123 +1916,160 @@ function drawQrToCanvas(context, text, x, y, size) {
   }
 }
 
+function paintTrustCard(business, profileUrl) {
+  const ledger = businessTrustLedger(business);
+  const meta = trustStateMeta(ledger.state);
+  const name = String(business?.name || "Verified Business");
+  const active = isTopVerifiedActive(business);
+  const level = businessVerificationLevel({ ...business, verified: active || business?.verified === true });
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1920;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Your browser could not create the trust card.");
+
+  const background = context.createLinearGradient(0, 0, 1080, 1920);
+  background.addColorStop(0, "#070d1c");
+  background.addColorStop(0.55, "#0b132b");
+  background.addColorStop(1, "#0f3d2e");
+  context.fillStyle = background;
+  context.fillRect(0, 0, 1080, 1920);
+  context.strokeStyle = ledger.state === TRUST_STATES.SUSPENDED ? "#f87171" : "#f4b400";
+  context.lineWidth = 22;
+  roundedRectPath(context, 34, 34, 1012, 1852, 34);
+  context.stroke();
+
+  context.textAlign = "center";
+  context.fillStyle = "#fbbf24";
+  context.font = "800 36px Arial";
+  context.fillText("SWIFTFIND HQ · TRUST CARD", 540, 128);
+  context.fillStyle = "#94a3b8";
+  context.font = "600 22px Arial";
+  context.fillText("VERIFIED BUSINESS DIRECTORY", 540, 170);
+  context.strokeStyle = "rgba(251, 191, 36, 0.45)";
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(260, 206);
+  context.lineTo(820, 206);
+  context.stroke();
+
+  context.fillStyle = "#ffffff";
+  context.font = "800 76px Arial";
+  const nameLines = wrapCanvasLines(context, name, 860, 3);
+  nameLines.forEach((line, index) => context.fillText(line, 540, 300 + index * 88, 860));
+
+  context.fillStyle = "#e2e8f0";
+  context.font = "500 34px Arial";
+  const location = `${business?.hub || business?.city || "Worldwide"} · ${business?.category || "Local Business"}`;
+  const locationLines = wrapCanvasLines(context, location, 900, 2);
+  locationLines.forEach((line, index) => context.fillText(line, 540, 590 + index * 42, 900));
+
+  const pillY = 670;
+  if (active) {
+    const gold = context.createLinearGradient(160, pillY, 920, pillY + 118);
+    gold.addColorStop(0, "#fbbf24");
+    gold.addColorStop(1, "#d97706");
+    context.fillStyle = gold;
+    roundedRectPath(context, 150, pillY, 780, 118, 59);
+    context.fill();
+    context.fillStyle = "#0B132B";
+    context.font = "900 48px Arial";
+    context.fillText("★ GOLD TOP VERIFIED", 540, pillY + 76, 720);
+  } else {
+    context.fillStyle = "#111c33";
+    roundedRectPath(context, 150, pillY, 780, 118, 59);
+    context.fill();
+    context.strokeStyle = ledger.state === TRUST_STATES.SUSPENDED ? "#f87171" : "#f4b400";
+    context.lineWidth = 4;
+    roundedRectPath(context, 150, pillY, 780, 118, 59);
+    context.stroke();
+    context.fillStyle = ledger.state === TRUST_STATES.SUSPENDED ? "#fca5a5" : "#fbbf24";
+    const tierText = meta.label.toUpperCase();
+    context.font = tierText.length > 24 ? "800 30px Arial" : "800 42px Arial";
+    context.fillText(tierText, 540, pillY + 74, 700);
+  }
+
+  const sinceLabel = ledgerMonthLabel(ledger.verifiedSinceMs);
+  const ledgerRows = [
+    `Status: ${meta.label}`,
+    `Verified since: ${sinceLabel || "not verified yet"}`,
+    `Completed escrow: ${ledger.completedEscrow} deal${ledger.completedEscrow === 1 ? "" : "s"}`,
+    ledger.badgeActive ? `Badge expiry: ${ledger.badgeDaysLeft} day(s) left` : "Badge expiry: no active badge",
+    `Verification level: ${verificationLevelLabel(level)}`
+  ];
+  context.textAlign = "left";
+  context.fillStyle = "#cbd5e1";
+  context.font = "600 27px Arial";
+  ledgerRows.forEach((row, index) => context.fillText(row, 170, 865 + index * 40, 740));
+
+  context.textAlign = "center";
+  context.fillStyle = "#ffffff";
+  roundedRectPath(context, 230, 1090, 620, 620, 44);
+  context.fill();
+  drawQrToCanvas(context, profileUrl, 290, 1150, 500);
+
+  context.fillStyle = "#ffffff";
+  context.font = "800 36px Arial";
+  context.fillText("Scan to verify before you pay", 540, 1770, 860);
+  context.fillStyle = "#cbd5e1";
+  context.font = "500 22px Arial";
+  context.fillText(profileUrl, 540, 1810, 930);
+  context.fillStyle = "#fbbf24";
+  context.font = "800 24px Arial";
+  context.fillText("Funds are held in Escrow until delivery is confirmed", 540, 1856, 900);
+
+  return canvas;
+}
+
+function downloadTrustCard(canvas, business) {
+  const download = document.createElement("a");
+  download.download = `${directorySlug(business?.name) || "business"}-swiftfind-trust-card.png`;
+  download.href = canvas.toDataURL("image/png");
+  download.click();
+}
+
 window.downloadVerifiedStatusCard = async () => {
   if (!currentUser || !dashboardListingId) {
-    showToast("Publish Your Listing First", "The status card is available after your business profile is live.", "error");
+    showToast("Publish Your Listing First", "The trust card is available after your business profile is live.", "error");
     return;
   }
   try {
-    const snapshot = await getDoc(doc(db, "businesses", currentUser.uid));
+    const snapshot = await getDoc(await resolveOwnerBusinessRef());
     if (!snapshot.exists()) throw new Error("Your published business profile could not be found.");
-    const business = snapshot.data();
-    const name = String(business.name || "Verified Business");
-    const active = isTopVerifiedActive(business);
-    const level = businessVerificationLevel({ ...business, verified: active || business.verified === true });
-    const vendorId = encodeURIComponent(currentUser.uid);
-    const profileUrl = `https://swiftfindhq.com.ng/business/${directorySlug(name) || "profile"}?id=${vendorId}&ref=${vendorId}`;
-    const canvas = document.createElement("canvas");
-    canvas.width = 1080;
-    canvas.height = 1920;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Your browser could not create the status card.");
-
-    const background = context.createLinearGradient(0, 0, 1080, 1920);
-    background.addColorStop(0, "#070d1c");
-    background.addColorStop(0.55, "#0b132b");
-    background.addColorStop(1, "#14213d");
-    context.fillStyle = background;
-    context.fillRect(0, 0, 1080, 1920);
-    context.strokeStyle = "#f4b400";
-    context.lineWidth = 22;
-    roundedRectPath(context, 34, 34, 1012, 1852, 34);
-    context.stroke();
-
-    context.textAlign = "center";
-    context.fillStyle = "#fbbf24";
-    context.font = "800 38px Arial";
-    context.fillText("SWIFTFIND HQ", 540, 130);
-    context.fillStyle = "#94a3b8";
-    context.font = "600 22px Arial";
-    context.fillText("VERIFIED BUSINESS DIRECTORY", 540, 172);
-    context.strokeStyle = "rgba(251, 191, 36, 0.45)";
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(260, 208);
-    context.lineTo(820, 208);
-    context.stroke();
-
-    context.fillStyle = "#ffffff";
-    context.font = "800 82px Arial";
-    const nameLines = wrapCanvasLines(context, name, 860, 3);
-    nameLines.forEach((line, index) => context.fillText(line, 540, 330 + index * 94, 860));
-
-    context.fillStyle = "#e2e8f0";
-    context.font = "500 38px Arial";
-    const location = `${business.hub || business.city || "Worldwide"} · ${business.category || "Local Business"}`;
-    const locationLines = wrapCanvasLines(context, location, 900, 2);
-    locationLines.forEach((line, index) => context.fillText(line, 540, 640 + index * 46, 900));
-
-    const pillY = 730;
-    if (active) {
-      const gold = context.createLinearGradient(160, pillY, 920, pillY + 120);
-      gold.addColorStop(0, "#fbbf24");
-      gold.addColorStop(1, "#d97706");
-      context.fillStyle = gold;
-      roundedRectPath(context, 150, pillY, 780, 118, 59);
-      context.fill();
-      context.fillStyle = "#0B132B";
-      context.font = "900 52px Arial";
-      context.fillText("★ GOLD TOP VERIFIED", 540, pillY + 76, 720);
-    } else {
-      context.fillStyle = "#111c33";
-      roundedRectPath(context, 150, pillY, 780, 118, 59);
-      context.fill();
-      context.strokeStyle = "#f4b400";
-      context.lineWidth = 4;
-      roundedRectPath(context, 150, pillY, 780, 118, 59);
-      context.stroke();
-      context.fillStyle = "#fbbf24";
-      const tierText = verificationLevelLabel(level).toUpperCase();
-      context.font = tierText.length > 24 ? "800 32px Arial" : "800 44px Arial";
-      context.fillText(tierText, 540, pillY + 74, 700);
-    }
-
-    context.fillStyle = "#cbd5e1";
-    context.font = "600 28px Arial";
-    context.fillText(`Verification Level: ${verificationLevelLabel(level)}`, 540, 905, 840);
-
-    context.fillStyle = "#ffffff";
-    roundedRectPath(context, 220, 960, 640, 640, 44);
-    context.fill();
-    drawQrToCanvas(context, profileUrl, 280, 1020, 520);
-
-    context.fillStyle = "#ffffff";
-    context.font = "800 40px Arial";
-    context.fillText("Scan to view shop & chat", 540, 1675, 860);
-    context.fillStyle = "#cbd5e1";
-    context.font = "500 24px Arial";
-    context.fillText(profileUrl, 540, 1720, 930);
-
-    context.strokeStyle = "rgba(148, 163, 184, 0.35)";
-    context.lineWidth = 2;
-    context.beginPath();
-    context.moveTo(220, 1765);
-    context.lineTo(860, 1765);
-    context.stroke();
-
-    context.fillStyle = "#fbbf24";
-    context.font = "800 28px Arial";
-    context.fillText("15 verified referrals = 1 free 30-day badge", 540, 1820, 860);
-    context.fillStyle = "#94a3b8";
-    context.font = "600 24px Arial";
-    context.fillText("swiftfindhq.com.ng", 540, 1860, 700);
-
-    const download = document.createElement("a");
-    download.download = `${directorySlug(name) || "business"}-swiftfind-status.png`;
-    download.href = canvas.toDataURL("image/png");
-    download.click();
+    const business = { id: snapshot.id, ...snapshot.data() };
+    downloadTrustCard(paintTrustCard(business, businessVerificationUrl(business, snapshot.id)), business);
+    showToast("Trust Card Downloaded", "Share it on WhatsApp status, invoices or product captions.");
   } catch (error) {
-    showToast("Could Not Create Status Card", error.message, "error");
+    showToast("Could Not Create Trust Card", error.message, "error");
+  }
+};
+
+window.downloadBusinessTrustCard = async (businessId) => {
+  try {
+    let business = findDirectoryBusiness(businessId);
+    if (!business && businessId) {
+      const snapshot = await getDoc(doc(db, "businesses", String(businessId)));
+      if (snapshot.exists()) business = { id: snapshot.id, ...snapshot.data() };
+    }
+    if (!business) throw new Error("This shop is still loading. Refresh and try again.");
+    downloadTrustCard(paintTrustCard(business, businessVerificationUrl(business, business.id)), business);
+    showToast("Trust Card Downloaded", "This trust card carries the live verification link.");
+  } catch (error) {
+    showToast("Could Not Create Trust Card", error.message, "error");
+  }
+};
+
+window.copyBusinessWhatsAppPitch = async (businessId) => {
+  try {
+    const business = findDirectoryBusiness(businessId);
+    if (!business) throw new Error("This shop is still loading. Refresh and try again.");
+    await copyTextToClipboard(
+      buildWhatsAppTrustPitch(business, businessVerificationUrl(business, business.id)),
+      "WhatsApp Bio Copied",
+      "Share the vendor's verified Trust Card link on WhatsApp."
+    );
+  } catch (error) {
+    showToast("Could Not Build Bio", error.message, "error");
   }
 };
 
@@ -1998,6 +2244,16 @@ window.saveAndPublishBusiness = async (e) => {
       }
       if (parsedVideoUrl.protocol !== "https:") throw new Error("Shop photo/video links must use HTTPS.");
     }
+    const publicLinkValues = {
+      websiteUrl: document.getElementById("biz-website-url")?.value.trim() || "",
+      instagramUrl: document.getElementById("biz-instagram-url")?.value.trim() || "",
+      facebookUrl: document.getElementById("biz-facebook-url")?.value.trim() || ""
+    };
+    for (const [field, value] of Object.entries(publicLinkValues)) {
+      if (value && !isValidHttpsUrl(value)) {
+        throw new Error(`${field.replace(/Url$/, "")} link must be a valid HTTPS URL.`);
+      }
+    }
     const docRef = currentUser.email === "swiftfindhq@gmail.com"
       ? doc(collection(db, "businesses"))
       : await resolveOwnerBusinessRef();
@@ -2024,6 +2280,7 @@ window.saveAndPublishBusiness = async (e) => {
       description: document.getElementById("biz-desc").value.trim(),
       cac,
       shopVideoUrl,
+      ...publicLinkValues,
       slug: directorySlug(bizName),
       photo: uploadedPhotoBase64,
       ownerEmail: currentUser.email || "",
@@ -2889,6 +3146,8 @@ window.renderLiveDirectory = () => {
       ? `<span class="text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}</span> <span class="text-slate-500">(${Number(b.reviewCount || 0)} reviews)</span>`
       : `<span class="text-slate-500">No reviews yet</span>`;
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
+    const trustState = businessTrustState(b);
+    const escrowDisabled = trustState === TRUST_STATES.SUSPENDED;
     return `
     <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${b.verified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
@@ -2905,16 +3164,21 @@ window.renderLiveDirectory = () => {
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!b.ownerUid ? "Claim This Business" : "Own this shop? Claim &amp; Verify"}</button>`
           : ""}
         <p class="mt-1 text-xs">${rating}</p>
+        ${renderTrustLedger(b, { compact: true })}
         <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${escapeHtml(b.description)}</p>
         ${/^https:\/\//i.test(String(b.shopVideoUrl || "")) ? `<a href="${escapeHtml(b.shopVideoUrl)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">View live shop photo/video</a>` : ""}
+        ${renderPublicLinks(b)}
         <div class="mt-3 space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
           <div><strong>${escapeHtml(b.hub)}:</strong> <a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline decoration-dotted hover:text-blue-900">${escapeHtml(b.address)}</a></div>
           <div>${escapeHtml(b.hours)}</div>
         </div>
       </div>
-      ${isProfileRoute ? renderVerificationBreakdown(b) : ""}
+      ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}` : ""}
       <div class="px-4 pb-2">
-        <button type="button" data-escrow-business-id="${escapeHtml(b.id || "")}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-100">🛡️ Pay Safely via SwiftFind Escrow</button>
+        ${escrowDisabled
+          ? `<button type="button" disabled class="w-full rounded-xl bg-slate-200 py-2.5 text-[11px] font-extrabold text-slate-500">Escrow disabled · vendor suspended or flagged</button>`
+          : `<button type="button" data-escrow-business-id="${escapeHtml(b.id || "")}" class="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700">🛡️ Pay Safely via SwiftFind Escrow</button>`}
+        ${isProfileRoute ? `<ol class="mt-2 grid grid-cols-3 gap-1 text-center text-[9px] font-bold text-emerald-900"><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">1. Buyer locks funds</li><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">2. Vendor delivers</li><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">3. Funds released</li></ol>` : ""}
       </div>
       <div class="px-4 pb-4 grid grid-cols-3 gap-2">
             <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
@@ -3264,6 +3528,42 @@ window.handleDashboardDeepLink = () => {
 };
 
 if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
+// Self-serve badge renewal: the paid Paystack reference is written first, then
+// firestore.rules checks that reference against paystack_subscriptions before
+// the owner is allowed to flip the badge fields, so no admin step is needed.
+async function activateSelfServeBadge(paidReference) {
+  const businessRef = await resolveOwnerBusinessRef();
+  const snapshot = await getDoc(businessRef);
+  if (!snapshot.exists()) throw new Error("Your business profile could not be found for badge activation.");
+  const business = snapshot.data();
+  const now = Date.now();
+  const currentExpiry = firstLedgerMillis(business, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
+  const base = Number.isFinite(currentExpiry) ? Math.max(now, currentExpiry) : now;
+  const expiresAt = Timestamp.fromMillis(base + TOP_VERIFIED_DAYS_MS);
+  const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
+  await updateDoc(businessRef, {
+    isTopVerified: true,
+    verified: true,
+    verifiedBadge: true,
+    tier1Verified: true,
+    verifiedSince: business.verifiedSince || business.verifiedAt || Timestamp.fromMillis(now),
+    verifiedAt: Timestamp.fromMillis(now),
+    verifiedUntil: expiresAt,
+    verifiedExpiresAt: expiresAt,
+    badgeExpiresAt: expiresAt,
+    badge_expires_at: expiresAt,
+    verification_level: tier2 ? "tier_2" : "tier_1",
+    verificationLevel: tier2 ? "tier_2" : "tier_1",
+    top_verified: true,
+    verifiedTier: "top_verified",
+    topVerifiedPaymentReference: paidReference,
+    topVerifiedPaymentStatus: "paid",
+    topVerifiedPaymentAt: serverTimestamp(),
+    paystackSubscriptionStatus: "active",
+    updatedAt: serverTimestamp()
+  });
+}
+
 async function saveTopVerifiedSubscription(response, fallbackReference) {
   const paidReference = String(response?.reference || response?.trxref || fallbackReference || "").trim();
   if (!paidReference) throw new Error("Paystack did not return a payment reference.");
@@ -3303,6 +3603,7 @@ async function saveTopVerifiedSubscription(response, fallbackReference) {
   } catch (error) {
     console.warn("Subscription saved, but the dashboard payment status could not be updated:", error);
   }
+  await activateSelfServeBadge(paidReference);
   return paidReference;
 }
 
@@ -3324,9 +3625,9 @@ window.openVerifyModal = async () => {
     }
     return;
   }
-  if (business.topVerifiedPaymentStatus === "paid_pending_review") {
+  if (business.topVerifiedPaymentStatus === "paid_pending_review" && isTopVerifiedActive(business)) {
     if (feedback) {
-      feedback.textContent = "Your Top Verified payment is already recorded and awaiting admin activation. Do not pay again.";
+      feedback.textContent = "Your Top Verified badge is already live for the paid period. Do not pay again until it expires.";
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
       feedback.classList.remove("hidden");
     }
@@ -3368,8 +3669,8 @@ window.startTopVerifiedCheckout = async () => {
   }
   if (!await ensureTierOneEligibility()) return;
   const business = await loadOwnListing();
-  if (business?.topVerifiedPaymentStatus === "paid_pending_review") {
-    showToast("Payment Already Received", "Your Top Verified payment is awaiting admin activation. Do not pay again.", "warning");
+  if (business?.topVerifiedPaymentStatus === "paid_pending_review" && isTopVerifiedActive(business)) {
+    showToast("Badge Already Active", "Your Top Verified badge is live for the paid period. Renew when it expires.", "warning");
     return;
   }
   const button = document.getElementById("paystack-checkout-btn");
@@ -3395,7 +3696,7 @@ window.startTopVerifiedCheckout = async () => {
         paymentCompleted = true;
         try {
           const paidReference = await saveTopVerifiedSubscription(response, reference);
-          showToast("Payment Received", `Subscription ${paidReference} is saved. Your Gold ★ Top Verified badge is pending admin activation.`, "success");
+          showToast("Badge Activated", `Payment ${paidReference} is saved and your Gold ★ Top Verified badge is live for 30 days.`, "success");
           window.closeVerifyModal();
           await loadUserDashboard();
           window.renderLiveDirectory();
@@ -4686,7 +4987,7 @@ async function refreshSellerPayouts() {
     const requestsByOrder = new Map(requestsSnap.docs.map(item => [item.id, { id: item.id, ...item.data() }]));
     sellerPayoutOrders = ordersSnap.docs
       .map(item => ({ id: item.id, ...item.data() }))
-      .filter(order => order.status === "ready_for_payout")
+      .filter(order => normalizeEscrowStatus(order.status) === ESCROW_STATUS.DELIVERY_CONFIRMED)
       .sort((a, b) => timestampMillis(b.buyerConfirmedAt) - timestampMillis(a.buyerConfirmedAt))
       .map(order => ({ ...order, payoutRequest: requestsByOrder.get(order.id) || null }));
     renderSellerPayouts();
@@ -4703,8 +5004,8 @@ function renderSellerPayouts() {
     return;
   }
   container.innerHTML = sellerPayoutOrders.map((order) => {
-    const item = Math.round(Number(order.itemPriceNgn || 0));
-    const fee = escrowFeeFor(item);
+    const item = Math.round(Number(order.itemAmount ?? order.itemPriceNgn ?? 0));
+    const fee = Number(order.escrowFee ?? order.feeNgn ?? escrowFeeFor(item));
     const request = order.payoutRequest;
     const action = request
       ? `<span class="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-extrabold text-slate-600">${escapeHtml(payoutRequestStatusLabel(request.status))}</span>`
@@ -5264,6 +5565,7 @@ window.renderProductsFeed = () => {
           <h3 class="text-sm font-extrabold text-slate-900 leading-snug">${escapeHtml(product.title)}</h3>
           <p class="text-lg font-extrabold text-slate-900">${formatNaira(product.price)}</p>
           <p class="text-[11px] text-slate-500">${escapeHtml(sellerName)} · ${escapeHtml(product.business_city || "Nigeria")}</p>
+          ${business ? renderTrustLedger(business, { compact: true }) : ""}
           ${escrowOnly ? '<p class="rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">New seller · Escrow only until 3 completed sales</p>' : ""}
           <div class="mt-auto grid grid-cols-1 gap-2 pt-1">
             <button type="button" data-product-escrow="${escapeHtml(product.id)}" class="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700">Pay via Escrow</button>
@@ -5338,6 +5640,24 @@ const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
 let escrowBusiness = null;
 let escrowProduct = null;
 
+// Canonical escrow ledger statuses. Legacy orders written before this upgrade
+// used lowercase values, so reads normalise them instead of failing.
+const ESCROW_STATUS = Object.freeze({
+  HELD: "HELD_IN_ESCROW",
+  DELIVERY_CONFIRMED: "DELIVERY_CONFIRMED",
+  RELEASED: "RELEASED"
+});
+
+const ESCROW_LEGACY_STATUS = Object.freeze({
+  paid_in_escrow: ESCROW_STATUS.HELD,
+  ready_for_payout: ESCROW_STATUS.DELIVERY_CONFIRMED,
+  paid_out: ESCROW_STATUS.RELEASED
+});
+
+function normalizeEscrowStatus(status) {
+  return ESCROW_LEGACY_STATUS[status] || status || "";
+}
+
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value)));
   return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
@@ -5405,6 +5725,10 @@ window.openEscrowModal = (businessId, options = {}) => {
     showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
     return;
   }
+  if (businessTrustState(business) === TRUST_STATES.SUSPENDED) {
+    showToast("Vendor Suspended", "Escrow is disabled for suspended or flagged vendors. Report the listing instead.", "error");
+    return;
+  }
   escrowBusiness = business;
   escrowProduct = options.product || null;
   const nameEl = document.getElementById("escrow-business-name");
@@ -5418,8 +5742,12 @@ window.openEscrowModal = (businessId, options = {}) => {
   }
   const emailInput = document.getElementById("escrow-buyer-email");
   if (emailInput && !emailInput.value) emailInput.value = currentUser?.email || "";
+  const buyerNameInput = document.getElementById("escrow-buyer-name");
+  if (buyerNameInput && !buyerNameInput.value) buyerNameInput.value = currentUser?.displayName || "";
   const priceInput = document.getElementById("escrow-item-price");
   if (priceInput) priceInput.value = escrowProduct ? String(escrowProduct.price) : "";
+  const trackingEl = document.getElementById("escrow-tracking-id");
+  if (trackingEl) trackingEl.textContent = "";
   const feedback = document.getElementById("escrow-feedback");
   if (feedback) feedback.classList.add("hidden");
   const pinPanel = document.getElementById("escrow-pin-panel");
@@ -5435,6 +5763,22 @@ window.openEscrowModal = (businessId, options = {}) => {
 
 window.closeEscrowModal = () => {
   document.getElementById("escrow-modal")?.classList.add("hidden");
+};
+
+window.openEscrowExplainer = () => {
+  document.getElementById("escrow-explainer-modal")?.classList.remove("hidden");
+};
+
+window.closeEscrowExplainer = () => {
+  document.getElementById("escrow-explainer-modal")?.classList.add("hidden");
+};
+
+window.startBuyerSafetySearch = () => {
+  window.showView("home");
+  switchMarketplaceView("directory");
+  const search = document.getElementById("search-input");
+  search?.scrollIntoView({ behavior: "smooth", block: "center" });
+  search?.focus();
 };
 
 window.showEscrowConfirm = () => {
@@ -5474,9 +5818,13 @@ function updateEscrowSummary() {
   if (totalEl) totalEl.textContent = naira(price + fee);
 }
 
+// Inline oninput handlers live outside the module scope, so the summary updater
+// has to be reachable from the markup.
+window.updateEscrowSummary = updateEscrowSummary;
+
 window.startEscrowCheckout = async () => {
   if (!currentUser) {
-    showToast("Sign In Required", "Escrow orders are tied to your account so only you can release the money.", "error");
+    showToast("Sign In Required", "Escrow orders are tied to your account so only you can confirm delivery.", "error");
     window.openAuth(true);
     return;
   }
@@ -5485,41 +5833,59 @@ window.startEscrowCheckout = async () => {
     showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
     return;
   }
-  const priceInput = document.getElementById("escrow-item-price");
-  const emailInput = document.getElementById("escrow-buyer-email");
-  const itemPrice = Math.round(Number(priceInput?.value || 0));
-  const email = String(emailInput?.value || currentUser.email || "").trim();
-  if (!Number.isFinite(itemPrice) || itemPrice < ESCROW_MIN_ITEM_NGN) {
-    setEscrowFeedback(`Enter the agreed item price of at least ₦${ESCROW_MIN_ITEM_NGN.toLocaleString("en-NG")}.`);
+  if (businessTrustState(business) === TRUST_STATES.SUSPENDED) {
+    setEscrowFeedback("This vendor is suspended or flagged. Escrow checkout is disabled.");
     return;
   }
-  if (itemPrice > ESCROW_MAX_ITEM_NGN) {
+  const priceInput = document.getElementById("escrow-item-price");
+  const emailInput = document.getElementById("escrow-buyer-email");
+  const buyerName = String(document.getElementById("escrow-buyer-name")?.value || "").trim();
+  const deliveryDetails = String(document.getElementById("escrow-delivery-details")?.value || "").trim();
+  const itemAmount = Math.round(Number(priceInput?.value || 0));
+  const email = String(emailInput?.value || currentUser.email || "").trim();
+  if (!Number.isFinite(itemAmount) || itemAmount < ESCROW_MIN_ITEM_NGN) {
+    setEscrowFeedback(`Enter the agreed item amount of at least ₦${ESCROW_MIN_ITEM_NGN.toLocaleString("en-NG")}.`);
+    return;
+  }
+  if (itemAmount > ESCROW_MAX_ITEM_NGN) {
     setEscrowFeedback(`Escrow is capped at ₦${ESCROW_MAX_ITEM_NGN.toLocaleString("en-NG")} per order. Contact support for larger deals.`);
+    return;
+  }
+  if (buyerName.length < 2 || buyerName.length > 120) {
+    setEscrowFeedback("Enter the buyer's full name (2-120 characters).");
     return;
   }
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     setEscrowFeedback("Enter a valid email address for your Paystack receipt.");
     return;
   }
+  if (deliveryDetails.length < 5 || deliveryDetails.length > 600) {
+    setEscrowFeedback("Add delivery details: what was agreed, where it goes, and the delivery deadline.");
+    return;
+  }
 
-  const feeNgn = escrowFeeFor(itemPrice);
-  const totalNgn = itemPrice + feeNgn;
+  const escrowFee = escrowFeeFor(itemAmount);
+  const totalPaid = itemAmount + escrowFee;
   const orderRef = doc(collection(db, "escrow_orders"));
+  const trackingId = orderRef.id;
   const reference = createPaystackReference("ESCROW");
   setEscrowFeedback("Opening Paystack checkout…", "success");
 
   try {
     openPaystackCheckout({
       email,
-      amountKobo: totalNgn * 100,
+      amountKobo: totalPaid * 100,
       reference,
       metadata: {
         type: "escrow_order",
         businessId: business.id,
+        vendorId: business.id,
         businessName: business.name || "",
-        itemPriceNgn: itemPrice,
-        feeNgn,
-        orderId: orderRef.id
+        itemAmountNgn: itemAmount,
+        escrowFeeNgn: escrowFee,
+        totalPaidNgn: totalPaid,
+        orderId: orderRef.id,
+        trackingId
       },
       onSuccess: async (response) => {
         const paidReference = String(response?.reference || response?.trxref || reference).trim();
@@ -5527,25 +5893,34 @@ window.startEscrowCheckout = async () => {
         const pinHash = await sha256Hex(`${orderRef.id}:${pin}`);
         await setDoc(orderRef, {
           orderId: orderRef.id,
+          trackingId,
+          vendorId: business.id,
           businessId: business.id,
           businessName: business.name || "",
           businessCity: businessCityLabel(business),
           ...(escrowProduct ? { itemTitle: escrowProduct.title, productId: escrowProduct.id } : {}),
           buyerUid: currentUser.uid,
+          buyerName,
           buyerEmail: email,
-          itemPriceNgn: itemPrice,
-          feeNgn,
-          totalNgn,
+          itemAmount,
+          escrowFee,
+          totalPaid,
+          itemPriceNgn: itemAmount,
+          feeNgn: escrowFee,
+          totalNgn: totalPaid,
           currency: "NGN",
+          deliveryDetails,
           paystackReference: paidReference,
-          status: "paid_in_escrow",
+          status: ESCROW_STATUS.HELD,
           pinHash,
           createdAt: serverTimestamp(),
           paidAt: serverTimestamp()
         });
-        rememberPendingEscrow({ orderId: orderRef.id, businessId: business.id, pin, itemPrice, feeNgn, totalNgn });
+        rememberPendingEscrow({ orderId: orderRef.id, businessId: business.id, pin, itemPrice: itemAmount, feeNgn: escrowFee, totalNgn: totalPaid });
         const pinEl = document.getElementById("escrow-pin-value");
         if (pinEl) pinEl.textContent = pin;
+        const trackingEl = document.getElementById("escrow-tracking-id");
+        if (trackingEl) trackingEl.textContent = trackingId;
         const refEl = document.getElementById("escrow-order-reference");
         if (refEl) refEl.textContent = orderRef.id;
         document.getElementById("escrow-pay-panel")?.classList.add("hidden");
@@ -5583,63 +5958,221 @@ window.confirmEscrowRelease = async () => {
       return;
     }
     const order = snapshot.data();
+    const status = normalizeEscrowStatus(order.status);
     if (order.buyerUid !== currentUser.uid) {
       setEscrowFeedback("This order belongs to a different account.");
       return;
     }
-    if (order.status === "ready_for_payout") {
-      setEscrowFeedback("This order is already released. The shop will be paid out shortly.", "success");
+    if (status === ESCROW_STATUS.DELIVERY_CONFIRMED) {
+      setEscrowFeedback("Delivery is already confirmed. SwiftFind will release the payout to the shop.", "success");
       return;
     }
-    if (order.status !== "paid_in_escrow") {
-      setEscrowFeedback(`This order is ${String(order.status || "not releasable").replace(/_/g, " ")}.`);
+    if (status === ESCROW_STATUS.RELEASED) {
+      setEscrowFeedback("This order is already released and the shop has been paid.", "success");
       return;
     }
-    const candidateHash = await sha256Hex(`${orderId}:${pin}`);
-    if (candidateHash !== order.pinHash) {
-      setEscrowFeedback("That PIN does not match this order. Check your receipt and try again.");
+    if (status !== ESCROW_STATUS.HELD) {
+      setEscrowFeedback(`This order is ${escrowStatusLabel(order.status)}.`);
       return;
+    }
+    if (order.pinHash) {
+      const candidateHash = await sha256Hex(`${orderId}:${pin}`);
+      if (candidateHash !== order.pinHash) {
+        setEscrowFeedback("That PIN does not match this order. Check your receipt and try again.");
+        return;
+      }
     }
     await updateDoc(orderRef, {
-      status: "ready_for_payout",
-      buyerConfirmedAt: serverTimestamp(),
-      releasedAt: serverTimestamp()
+      status: ESCROW_STATUS.DELIVERY_CONFIRMED,
+      buyerConfirmedAt: serverTimestamp()
     });
     clearPendingEscrow();
-    setEscrowFeedback("Confirmed. The shop will be paid out by Swift Find.", "success");
+    setEscrowFeedback("Delivery confirmed. The shop will be paid out by SwiftFind.", "success");
     document.getElementById("escrow-confirm-panel")?.classList.add("hidden");
   } catch (error) {
-    setEscrowFeedback(error.message || "Could not release this order. Please try again.");
+    setEscrowFeedback(error.message || "Could not confirm this order. Please try again.");
   }
 };
 
 function escrowStatusLabel(status) {
-  const labels = {
-    paid_in_escrow: "Paid · in escrow",
-    ready_for_payout: "Buyer confirmed · payout due",
-    paid_out: "Paid out to shop"
-  };
-  return labels[status] || status || "unknown";
+  return {
+    [ESCROW_STATUS.HELD]: "HELD_IN_ESCROW · money held",
+    [ESCROW_STATUS.DELIVERY_CONFIRMED]: "DELIVERY_CONFIRMED · payout due",
+    [ESCROW_STATUS.RELEASED]: "RELEASED · paid to vendor"
+  }[normalizeEscrowStatus(status)] || status || "unknown";
 }
+
+function escrowStatusPill(status) {
+  const normalized = normalizeEscrowStatus(status);
+  if (normalized === ESCROW_STATUS.RELEASED) return "bg-slate-100 text-slate-700";
+  if (normalized === ESCROW_STATUS.DELIVERY_CONFIRMED) return "bg-emerald-100 text-emerald-800";
+  return "bg-amber-100 text-amber-800";
+}
+
+window.openEscrowTracking = (orderId = "") => {
+  const input = document.getElementById("escrow-track-id");
+  const normalized = String(orderId || "").trim();
+  if (input && normalized) input.value = normalized;
+  const feedback = document.getElementById("escrow-track-feedback");
+  if (feedback) feedback.classList.add("hidden");
+  document.getElementById("escrow-track-modal")?.classList.remove("hidden");
+  if (normalized) window.lookupEscrowOrder();
+};
+
+window.closeEscrowTracking = () => {
+  document.getElementById("escrow-track-modal")?.classList.add("hidden");
+};
+
+function renderEscrowTracking(order) {
+  const container = document.getElementById("escrow-track-result");
+  if (!container) return;
+  const status = normalizeEscrowStatus(order.status);
+  const itemAmount = Number(order.itemAmount ?? order.itemPriceNgn ?? 0);
+  const escrowFee = Number(order.escrowFee ?? order.feeNgn ?? escrowFeeFor(itemAmount));
+  const totalPaid = Number(order.totalPaid ?? order.totalNgn ?? itemAmount + escrowFee);
+  const createdLabel = Number.isFinite(timestampMillis(order.createdAt))
+    ? new Date(timestampMillis(order.createdAt)).toLocaleString("en-NG")
+    : "Just now";
+  const steps = [
+    { key: ESCROW_STATUS.HELD, label: "Buyer locked funds" },
+    { key: ESCROW_STATUS.DELIVERY_CONFIRMED, label: "Delivery confirmed" },
+    { key: ESCROW_STATUS.RELEASED, label: "Funds released to vendor" }
+  ];
+  const orderIndex = steps.findIndex(step => step.key === status);
+  container.innerHTML = `
+    <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-xs font-extrabold text-slate-900">${escapeHtml(order.businessName || "Escrow order")}</p>
+        <span class="rounded-full px-2 py-0.5 text-[10px] font-extrabold ${escrowStatusPill(order.status)}">${escapeHtml(escrowStatusLabel(order.status))}</span>
+      </div>
+      <p class="mt-1 break-all text-[10px] text-slate-500">Tracking ID ${escapeHtml(order.trackingId || order.orderId || order.id)} · Paystack ${escapeHtml(order.paystackReference || "n/a")}</p>
+      <p class="mt-1 text-[10px] text-slate-500">Paid ${escapeHtml(createdLabel)}</p>
+      <dl class="mt-2 space-y-1 text-[11px] text-slate-700">
+        <div class="flex justify-between"><dt>Item amount</dt><dd class="font-bold">${formatNaira(itemAmount)}</dd></div>
+        <div class="flex justify-between"><dt>Escrow fee</dt><dd class="font-bold">${formatNaira(escrowFee)}</dd></div>
+        <div class="flex justify-between border-t border-slate-200 pt-1"><dt>Total paid</dt><dd class="font-extrabold">${formatNaira(totalPaid)}</dd></div>
+      </dl>
+      ${order.deliveryDetails ? `<p class="mt-2 text-[11px] text-slate-600"><span class="font-bold">Delivery:</span> ${escapeHtml(order.deliveryDetails)}</p>` : ""}
+      <ol class="mt-2 space-y-1 text-[10px] font-bold">
+        ${steps.map((step, index) => `<li class="${index <= orderIndex ? "text-emerald-700" : "text-slate-400"}">${index <= orderIndex ? "✅" : "○"} ${escapeHtml(step.label)}</li>`).join("")}
+      </ol>
+      ${status === ESCROW_STATUS.HELD
+        ? `<button type="button" onclick="confirmEscrowDelivery('${escapeHtml(order.id)}')" class="mt-3 w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700">Confirm Delivery</button>
+           <p class="mt-1 text-center text-[10px] text-slate-500">Only tap this after the item or service has been delivered as agreed.</p>`
+        : status === ESCROW_STATUS.DELIVERY_CONFIRMED
+          ? '<p class="mt-3 rounded-lg bg-emerald-50 px-2 py-1.5 text-center text-[10px] font-bold text-emerald-800">Delivery confirmed. SwiftFind is releasing the payout to the vendor.</p>'
+          : '<p class="mt-3 rounded-lg bg-slate-100 px-2 py-1.5 text-center text-[10px] font-bold text-slate-700">Payout released. This escrow order is closed.</p>'}
+    </div>
+  `;
+}
+
+window.lookupEscrowOrder = async () => {
+  const orderId = String(document.getElementById("escrow-track-id")?.value || "").trim();
+  const feedback = document.getElementById("escrow-track-feedback");
+  const showFeedback = (message, tone = "error") => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.className = `mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold ${
+      tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
+    }`;
+    feedback.classList.remove("hidden");
+  };
+  if (!/^[A-Za-z0-9]{10,60}$/.test(orderId)) {
+    showFeedback("Enter the escrow tracking ID from your receipt.");
+    return;
+  }
+  if (!currentUser) {
+    showFeedback("Sign in with the account that paid for this order.");
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const snapshot = await getDoc(doc(db, "escrow_orders", orderId));
+    if (!snapshot.exists()) {
+      showFeedback("No escrow order found with that tracking ID.");
+      return;
+    }
+    const order = { id: snapshot.id, ...snapshot.data() };
+    if (isAuthorizedAdmin(currentUser) || order.buyerUid === currentUser.uid) {
+      renderEscrowTracking(order);
+      showFeedback("Order loaded.", "success");
+    } else {
+      showFeedback("This escrow order belongs to a different buyer account.");
+    }
+  } catch (error) {
+    showFeedback(error.message || "Could not load this escrow order.");
+  }
+};
+
+window.confirmEscrowDelivery = async (orderId) => {
+  const feedback = document.getElementById("escrow-track-feedback");
+  const showFeedback = (message, tone = "error") => {
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.className = `mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold ${
+      tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
+    }`;
+    feedback.classList.remove("hidden");
+  };
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const orderRef = doc(db, "escrow_orders", orderId);
+    const snapshot = await getDoc(orderRef);
+    if (!snapshot.exists()) {
+      showFeedback("No escrow order found with that tracking ID.");
+      return;
+    }
+    const order = snapshot.data();
+    if (order.buyerUid !== currentUser.uid) {
+      showFeedback("Only the buyer who paid can confirm delivery.");
+      return;
+    }
+    const status = normalizeEscrowStatus(order.status);
+    if (status !== ESCROW_STATUS.HELD) {
+      showFeedback(`This order is ${escrowStatusLabel(order.status)}.`, status === ESCROW_STATUS.RELEASED ? "success" : "error");
+      return;
+    }
+    await updateDoc(orderRef, {
+      status: ESCROW_STATUS.DELIVERY_CONFIRMED,
+      buyerConfirmedAt: serverTimestamp()
+    });
+    clearPendingEscrow();
+    renderEscrowTracking({ id: orderId, ...order, status: ESCROW_STATUS.DELIVERY_CONFIRMED });
+    showFeedback("Delivery confirmed. SwiftFind will release the payout to the vendor.", "success");
+    window.renderLiveDirectory();
+  } catch (error) {
+    showFeedback(error.message || "Could not confirm delivery for this order.");
+  }
+};
 
 window.renderAdminEscrowPayouts = async function () {
   if (!isAuthorizedAdmin(currentUser)) return;
   const container = document.getElementById("admin-escrow-payouts");
   if (!container) return;
   try {
-    const [snapshot, requestsSnap] = await Promise.all([
+    const [snapshot, requestsSnap, kycSnap] = await Promise.all([
       getDocs(query(
         collection(db, "escrow_orders"),
-        where("status", "in", ["ready_for_payout", "paid_in_escrow"]),
+        where("status", "in", [
+          ESCROW_STATUS.HELD,
+          ESCROW_STATUS.DELIVERY_CONFIRMED,
+          "paid_in_escrow",
+          "ready_for_payout"
+        ]),
         limit(40)
       )),
       getDocs(query(
         collection(db, "payout_requests"),
         where("status", "==", "pending_admin_release"),
         limit(100)
-      )).catch(() => ({ docs: [] }))
+      )).catch(() => ({ docs: [] })),
+      getDocs(collection(db, "seller_kyc")).catch(() => ({ docs: [] }))
     ]);
     const payoutRequests = new Map(requestsSnap.docs.map(item => [item.id, item.data()]));
+    const kycBySeller = new Map(kycSnap.docs.map(item => [item.id, item.data()]));
     const orders = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
       .sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
     if (!orders.length) {
@@ -5648,17 +6181,27 @@ window.renderAdminEscrowPayouts = async function () {
     }
     container.innerHTML = orders.map((order) => {
       const request = payoutRequests.get(order.id);
+      const kyc = kycBySeller.get(order.buyerUid) || kycBySeller.get(order.vendorId) || kycBySeller.get(order.businessId);
+      const bankCode = request?.bank_code || kyc?.payout_bank_code || "";
+      const accountNumber = String(request?.account_number || kyc?.payout_account_number || "");
+      const accountName = request?.account_name || kyc?.payout_account_name || request?.verified_full_name || kyc?.verified_full_name || "";
+      const bankLabel = bankCode && accountNumber
+        ? `Payout bank: ${escapeHtml(bankCode)} ****${escapeHtml(accountNumber.slice(-4))} · ${escapeHtml(accountName || "name on file")}`
+        : "Vendor payout bank details missing — complete the payout gate first.";
+      const status = normalizeEscrowStatus(order.status);
       return `
       <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div class="min-w-0">
           <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(order.businessName || "Shop")} · ${escapeHtml(order.businessCity || "")}</div>
-          <div class="text-[11px] text-slate-500">Item ₦${Number(order.itemPriceNgn || 0).toLocaleString("en-NG")} · fee ₦${Number(order.feeNgn || 0).toLocaleString("en-NG")} · ${escapeHtml(escrowStatusLabel(order.status))}</div>
-          ${request ? `<div class="text-[10px] text-emerald-700">Payout gate: ${escapeHtml(request.verified_full_name || "")} · ${escapeHtml(request.bank_code || "")} ****${escapeHtml(String(request.account_number || "").slice(-4))} · NIN slip + selfie on file</div>` : '<div class="text-[10px] text-amber-700">Seller payout gate not submitted yet.</div>'}
-          <div class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · ${escapeHtml(order.buyerEmail || "")}</div>
+          <div class="text-[11px] text-slate-500">Item ${formatNaira(order.itemAmount ?? order.itemPriceNgn)} · fee ${formatNaira(order.escrowFee ?? order.feeNgn)} · total ${formatNaira(order.totalPaid ?? order.totalNgn)}</div>
+          <div class="text-[10px] font-bold ${escrowStatusPill(order.status)} inline-block rounded-full px-2 py-0.5">${escapeHtml(escrowStatusLabel(order.status))}</div>
+          <div class="text-[10px] ${bankCode ? "text-emerald-700" : "text-amber-700"}">${bankLabel}</div>
+          <div class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · buyer ${escapeHtml(order.buyerEmail || "")} · ref ${escapeHtml(order.paystackReference || "")}</div>
+          ${request ? '<div class="text-[10px] text-emerald-700">NIN slip + selfie on file for this payout.</div>' : ""}
         </div>
-        ${order.status === "ready_for_payout"
-          ? `<button type="button" onclick="markEscrowPaidOut('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Release Payout</button>`
-          : `<span class="text-[10px] font-bold text-amber-700">Awaiting buyer PIN</span>`}
+        ${status === ESCROW_STATUS.DELIVERY_CONFIRMED
+          ? `<button type="button" onclick="markEscrowReleased('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Mark Released</button>`
+          : `<span class="text-[10px] font-bold text-amber-700">Awaiting buyer delivery confirmation</span>`}
       </div>`;
     }).join("");
   } catch (error) {
@@ -5666,12 +6209,16 @@ window.renderAdminEscrowPayouts = async function () {
   }
 };
 
-window.markEscrowPaidOut = async (orderId) => {
+window.markEscrowReleased = async (orderId) => {
   if (!isAuthorizedAdmin(currentUser)) return;
   try {
-    await updateDoc(doc(db, "escrow_orders", orderId), {
-      status: "paid_out",
-      paidOutAt: serverTimestamp()
+    const orderRef = doc(db, "escrow_orders", orderId);
+    const snapshot = await getDoc(orderRef);
+    if (!snapshot.exists()) throw new Error("This escrow order no longer exists.");
+    const order = snapshot.data();
+    await updateDoc(orderRef, {
+      status: ESCROW_STATUS.RELEASED,
+      releasedAt: serverTimestamp()
     });
     const requestRef = doc(db, "payout_requests", orderId);
     const requestSnap = await getDoc(requestRef);
@@ -5680,21 +6227,31 @@ window.markEscrowPaidOut = async (orderId) => {
         status: "released",
         reviewedAt: serverTimestamp(),
         paidAt: serverTimestamp(),
-        adminNote: "Released from SwiftFind admin escrow center"
+        adminNote: "Released from the SwiftFind escrow release center"
       });
     }
-    showToast("Payout Released", "The seller payout was recorded and marked released.");
+    if (order.businessId) {
+      const businessRef = doc(db, "businesses", order.businessId);
+      const businessSnap = await getDoc(businessRef);
+      if (businessSnap.exists()) {
+        const business = businessSnap.data();
+        const completed = Number(business.completed_escrow_count || 0) + 1;
+        await updateDoc(businessRef, {
+          completed_escrow_count: completed,
+          trust_status: completed >= 3 ? "verified" : (business.trust_status || "probation"),
+          last_completed_escrow_at: serverTimestamp()
+        });
+      }
+    }
+    showToast("Payout Released", "The seller payout was recorded, marked RELEASED and the public escrow ledger was updated.");
     window.renderAdminEscrowPayouts();
+    window.renderLiveDirectory();
   } catch (error) {
     showToast("Could Not Release Payout", error.message, "error");
   }
 };
 
-// ---------------------------------------------------------------------------
-// Claim requests for imported (unclaimed) listings
-// ---------------------------------------------------------------------------
-
-const CLAIM_REQUEST_KEY = "swiftfind_claim_request";
+window.markEscrowPaidOut = window.markEscrowReleased;
 
 function readPendingClaim() {
   try {

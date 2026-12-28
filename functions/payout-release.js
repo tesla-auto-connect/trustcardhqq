@@ -86,8 +86,8 @@ exports.verifyNinAndReleasePayout = onCall({ cors: true }, async (request) => {
   const orderSnap = await orderRef.get();
   if (!orderSnap.exists) throw new HttpsError("not-found", "Escrow order not found.");
   const order = { ...orderSnap.data(), orderId };
-  if (order.status === "paid_out") throw new HttpsError("already-exists", "This escrow order is already paid out.");
-  if (order.status !== "ready_for_payout") {
+  if (["paid_out", "RELEASED"].includes(order.status)) throw new HttpsError("already-exists", "This escrow order is already paid out.");
+  if (!["ready_for_payout", "DELIVERY_CONFIRMED"].includes(order.status)) {
     throw new HttpsError("failed-precondition", "The buyer must confirm receipt before payout.");
   }
 
@@ -275,7 +275,7 @@ exports.verifyNinAndReleasePayout = onCall({ cors: true }, async (request) => {
     await Promise.all([
       store.collection("payout_requests").doc(orderId).set(payoutRecord, { merge: true }),
       orderRef.set({
-        status: "paid_out",
+        status: "RELEASED",
         paidOutAt: FieldValue.serverTimestamp(),
         payoutStatus: "paid",
         payoutCompletedAt: FieldValue.serverTimestamp(),

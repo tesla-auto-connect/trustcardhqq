@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (75 tests)
+npm test                 # node:test suite (82 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -44,8 +44,25 @@ Firebase web SDK config already embedded in `owner.js`.
 ## Invariants
 
 - Escrow fee is 3% with a ₦400 minimum and ₦5,000 cap: `ESCROW_FEE_RATE = 0.03` in
-  `owner.js`, the capped fee function in `firestore.rules`, and
-  `ESCROW_PLATFORM_FEE_PERCENT=3`. Change all together.
+  `owner.js` (and `app.js` legacy renderer), the capped fee function in
+  `firestore.rules`, and `ESCROW_PLATFORM_FEE_PERCENT=3`. Change all together.
+- Escrow ledger statuses are `HELD_IN_ESCROW` → `DELIVERY_CONFIRMED` → `RELEASED`
+  (`ESCROW_STATUS` in `owner.js`). Legacy lowercase orders
+  (`paid_in_escrow`/`ready_for_payout`/`paid_out`) are normalised on read by
+  `normalizeEscrowStatus` and still accepted by `firestore.rules` and
+  `functions/lib/escrow.js` (`RELEASED_ORDER_STATUSES`).
+- The buyer pays item + fee through Paystack Inline; `escrow_orders/{id}` stores
+  `trackingId`, `buyerName`, `buyerEmail`, `deliveryDetails`, `paystackReference`,
+  `pinHash`, `itemAmount`/`escrowFee`/`totalPaid` (plus `itemPriceNgn`/`feeNgn`/`totalNgn`).
+  Only the paying uid may set `DELIVERY_CONFIRMED`; only the admin may set `RELEASED`.
+- Vendors are self-serve: public profile links (`websiteUrl`, `instagramUrl`,
+  `facebookUrl`) save straight to the profile, and a successful ₦5,000 Paystack
+  payment lets the owner activate/renew their own 30-day badge via
+  `ownerSelfServeBadgeRenewal()` (verified against `paystack_subscriptions`).
+  Admin release and shop suspension stay admin-only.
+- Every card and profile shows the public trust ledger: status
+  (Active Verified / Unverified · Proceed with Caution / Suspended · Do Not Pay),
+  verified-since date, completed escrow count and badge countdown.
 - Escrow range is NGN 500–5,000,000; buyer pays item + fee, seller receives item.
 - The 3% fee is rounded to the nearest naira, with a ₦400 minimum and ₦5,000
   cap, in client, Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
@@ -74,3 +91,7 @@ Firebase web SDK config already embedded in `owner.js`.
 - Seller escrow-sales queries use the automatic single-field `businessId`
   index and filter `status` client-side, so no deploy-time composite index is
   required.
+- The vendor share kit (`copyWhatsAppTrustPitch`, `downloadVerifiedStatusCard`,
+  `downloadBusinessTrustCard`) builds the WhatsApp bio and the 1080×1920 Trust
+  Card in-browser with canvas + `/vendor/qrcode.js`; links use
+  `https://swiftfindhq.com.ng/business/<slug>?id=<id>`.
