@@ -631,7 +631,7 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   assert.match(sync, /firebaseBusinesses = merge\(firebaseBusinesses\)/);
   assert.match(sync, /additionalBusinesses = merge\(additionalBusinesses\)/);
   assert.match(sync, /sharedBusiness = \{ \.\.\.sharedBusiness, \.\.\.data, id: businessId \}/);
-  assert.match(sync, /if \(!touched\) return;/, "an unloaded listing must not wipe the cache");
+  assert.match(sync, /if \(!touched\) return false;/, "an unloaded listing must not wipe the cache");
   assert.match(sync, /window\.saveSwiftFindCache\?\.\(firebaseBusinesses\)/);
   assert.match(sync, /window\.renderLiveDirectory\(\)/);
 
@@ -680,4 +680,83 @@ test("the rules let a badge write publish the trust marker", () => {
   // Owners still cannot self-assign the marker through a plain profile edit.
   const profile = rules.slice(rules.indexOf("function ownerProfileUpdate"), rules.indexOf("function ownerBadgeClaim"));
   assert.doesNotMatch(profile.split("hasOnly([")[1] || "", /trust_status/, "profile edits must not set trust_status");
+});
+
+// A cached card is only a first paint. Entries that predate the badge fields, or
+// that claim a badge from an old cache, must be re-read from Firestore.
+test("stale cached listings are re-read from Firestore", () => {
+  const owner = readRepoFile("owner.js");
+  const names = [
+    "ledgerMillis", "DIRECTORY_CACHE_MAX_AGE_MS", "DIRECTORY_REVALIDATE_LIMIT",
+    "revalidatedListingIds", "cachedListingNeedsRefresh"
+  ];
+  const sandbox = { console };
+  vm.createContext(sandbox);
+  vm.runInContext(names.map(name => extractDeclaration(owner, name)).join("\n\n"), sandbox);
+  const now = Date.now();
+  const needsRefresh = item => sandbox.cachedListingNeedsRefresh(item, now);
+
+  assert.equal(needsRefresh({ id: "osm-way-1", name: "Sims" }), true, "no trust_status means an old import");
+  assert.equal(needsRefresh({ id: "osm-way-2", trust_status: "probation" }), true, "no updatedAt means an unknown age");
+  assert.equal(
+    needsRefresh({ id: "osm-way-3", trust_status: "probation", updatedAt: 1234 }),
+    false,
+    "a plain unverified import is stable and must not cost a read"
+  );
+  assert.equal(
+    needsRefresh({ id: "osm-way-4", trust_status: "verified", updatedAt: now, isTopVerified: true, verifiedUntil: now + 86400000 }),
+    false,
+    "a badge claim from a fresh cache is trusted"
+  );
+  assert.equal(
+    sandbox.cachedListingNeedsRefresh({ id: "osm-way-5", trust_status: "verified", updatedAt: now, isTopVerified: true }, NaN),
+    true,
+    "a badge claim with no cache timestamp is re-read"
+  );
+  assert.equal(
+    sandbox.cachedListingNeedsRefresh({ id: "osm-way-6", trust_status: "verified", updatedAt: now, isTopVerified: true }, now - 3600000),
+    true,
+    "a badge claim from a cache older than the max age is re-read"
+  );
+  // A JSON Timestamp counts as a real updatedAt, and each listing is asked once.
+  const cachedDoc = { id: "osm-way-7", trust_status: "verified", updatedAt: { seconds: 1000 }, isTopVerified: true };
+  assert.equal(sandbox.cachedListingNeedsRefresh(cachedDoc, now), false, "a JSON updatedAt counts as a real timestamp");
+  assert.equal(sandbox.cachedListingNeedsRefresh(cachedDoc, Number.NaN), true);
+  vm.runInContext('revalidatedListingIds.add("osm-way-7")', sandbox);
+  assert.equal(sandbox.cachedListingNeedsRefresh(cachedDoc, Number.NaN), false, "a listing is revalidated once per session");
+
+  // Wiring: the cache path revalidates, and the patches are batched into one render.
+  assert.match(owner, /revalidateCachedListings\(cacheSnapshot\.data, cacheSnapshot\.savedAt\)/);
+  const revalidate = owner.slice(owner.indexOf("async function revalidateCachedListings"), owner.indexOf("function syncDirectoryListing"));
+  assert.match(revalidate, /slice\(0, DIRECTORY_REVALIDATE_LIMIT\)/, "the refresh is bounded");
+  assert.match(revalidate, /syncDirectoryListing\(businessId, \{ id: businessId, \.\.\.snapshot\.data\(\) \}, \{ render: false \}\)/);
+  assert.match(revalidate, /if \(changed\) \{\s*window\.saveSwiftFindCache\?\.\(firebaseBusinesses\);\s*window\.renderLiveDirectory\(\);/);
+  assert.match(owner, /window\.getSwiftFindCacheSnapshot = function/);
+  assert.match(owner, /window\.reloadDirectoryListingById = async \(businessId\) =>/);
+
+  // The cache is read during module init, so its revalidation state must be
+  // declared above that call site or the consts are still in their TDZ.
+  const seedCall = owner.indexOf("revalidateCachedListings(cacheSnapshot.data");
+  assert.ok(seedCall > 0);
+  for (const name of ["DIRECTORY_CACHE_MAX_AGE_MS", "DIRECTORY_REVALIDATE_LIMIT", "revalidatedListingIds"]) {
+    const declaration = owner.indexOf(`const ${name} =`);
+    assert.ok(declaration > 0 && declaration < seedCall, `${name} must be declared before the cache seed runs`);
+  }
+});
+
+test("the loaded script is cache-busted and JS is served no-cache", () => {
+  const index = readRepoFile("index.html");
+  assert.match(index, /<script type="module" src="\/owner\.js\?v=\d+"><\/script>/);
+  assert.doesNotMatch(index, /app\.js\?v=/, "index.html does not load app.js; owner.js is the live bundle");
+
+  const hosting = JSON.parse(readRepoFile("firebase.json"));
+  const header = hosting.hosting.headers.find(entry => entry.source === "**/*.@(js|html)");
+  assert.ok(header, "hosting must set a cache header for scripts and pages");
+  assert.equal(header.headers[0].key, "Cache-Control");
+  assert.equal(header.headers[0].value, "no-cache", "mobile browsers must revalidate instead of serving a stale script");
+
+  const app = readRepoFile("app.js");
+  assert.match(app, /function appCachedListingNeedsRefresh\(item, cacheSavedAt\)/);
+  assert.match(app, /function revalidateAppListings\(list, cacheSavedAt\)/);
+  assert.match(app, /revalidateAppListings\(businesses, Number\.NaN\)/);
 });

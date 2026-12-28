@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (95 tests)
+npm test                 # node:test suite (97 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -136,6 +136,19 @@ Firebase web SDK config already embedded in `owner.js`.
   directory only subscribes to the first page ordered by `isTopVerified`, so a
   listing outside it would otherwise keep a stale cached copy. Revoke and expiry
   write `trust_status: "unverified"`.
+- The directory cache is a first paint, not the truth. `cachedListingNeedsRefresh()`
+  re-reads an entry from Firestore when it has no `trust_status` (pre-badge
+  import), no `updatedAt`, or claims a badge from a cache older than
+  `DIRECTORY_CACHE_MAX_AGE_MS` (10 min). `revalidateCachedListings()` is bounded
+  to `DIRECTORY_REVALIDATE_LIMIT` (6) reads, patches with `{ render: false }` and
+  renders once; each id is asked once per session. Its state consts must stay
+  above the cache seed at module init or they are still in their TDZ.
+  `window.reloadDirectoryListingById(id)` is the public "refresh this card" call
+  (app.js uses it via `revalidateAppListings()`).
+- Hosting serves `**/*.@(js|html)` with `Cache-Control: no-cache` and
+  `index.html` loads `/owner.js?v=N`, so a bumped script reaches mobile browsers
+  instead of a stale copy. `app.js` is a legacy sheet renderer that no page
+  loads; it has no `<script>` tag to version.
 - Directory listings are cached in `localStorage` as JSON, so a Firestore
   Timestamp comes back as `{ seconds, nanoseconds }`. `ledgerMillis()` in
   `owner.js` and `app.js` understands that shape; anything that compares

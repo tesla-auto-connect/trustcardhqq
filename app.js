@@ -270,6 +270,35 @@ function appTrustState(item, now = Date.now()) {
   return isTopVerifiedActive(item, now) || appVerifiedLevel(item) ? "active_verified" : "unverified";
 }
 
+const APP_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+const APP_REVALIDATE_LIMIT = 6;
+
+// A cached card is only trusted while it can still be vouched for: entries from
+// before the badge fields existed (no trust_status), entries with no updatedAt,
+// and badge claims from a cache older than APP_CACHE_MAX_AGE_MS get re-read.
+function appCachedListingNeedsRefresh(item, cacheSavedAt) {
+  if (!item?.id) return false;
+  if (!item.trust_status) return true;
+  if (!Number.isFinite(ledgerMillis(item.updatedAt))) return true;
+  const claimsBadge = item.isTopVerified === true || item.top_verified === true ||
+    item.verified === true || item.verifiedBadge === true || item.tier1Verified === true ||
+    ["tier_1", "tier_2"].includes(String(item.verification_level || item.verificationLevel || ""));
+  if (!claimsBadge) return false;
+  return !Number.isFinite(cacheSavedAt) || Date.now() - cacheSavedAt > APP_CACHE_MAX_AGE_MS;
+}
+
+// app.js holds no Firestore client; owner.js exposes the fetch. Asking it for a
+// fresh document patches the listing and re-renders the directory.
+function revalidateAppListings(list, cacheSavedAt) {
+  if (typeof window.reloadDirectoryListingById !== "function") return 0;
+  const ids = (list || [])
+    .filter(item => appCachedListingNeedsRefresh(item, cacheSavedAt))
+    .slice(0, APP_REVALIDATE_LIMIT)
+    .map(item => item.id);
+  ids.forEach(id => window.reloadDirectoryListingById(id));
+  return ids.length;
+}
+
 function appTrustLedger(item, now = Date.now()) {
   const badgeExpiryMs = firstLedgerMillis(item, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
   const badgeActive = Number.isFinite(badgeExpiryMs) && badgeExpiryMs > now;
@@ -584,6 +613,7 @@ async function loadFromGoogleSheet() {
     } catch (e) {}
   }
   renderListings(businesses);
+  revalidateAppListings(businesses, Number.NaN);
 
   // 2. Fetch latest Google Sheet rows in the background
   if (!GOOGLE_SHEET_CSV_URL) return;

@@ -133,6 +133,9 @@ let isLoadingMoreBusinesses = false;
 let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
+const DIRECTORY_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
+const DIRECTORY_REVALIDATE_LIMIT = 6;
+const revalidatedListingIds = new Set();
 let sharedBusiness = null;
 let highlightedShopId = new URLSearchParams(window.location.search).get("biz")
   || new URLSearchParams(window.location.search).get("id")
@@ -1454,11 +1457,17 @@ initializeDirectoryRouting();
     };
 
     window.getSwiftFindCache = function () {
+      const snapshot = window.getSwiftFindCacheSnapshot();
+      return snapshot ? snapshot.data : null;
+    };
+
+    window.getSwiftFindCacheSnapshot = function () {
       try {
         const raw = localStorage.getItem(CACHE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return removeLargeBase64(parsed.data);
+        if (!parsed || !Array.isArray(parsed.data)) return null;
+        return { data: removeLargeBase64(parsed.data), savedAt: Number(parsed.time) || NaN };
       } catch (e) {
         return null;
       }
@@ -1479,10 +1488,12 @@ initializeDirectoryRouting();
     }
   }
 
-  const cachedBusinesses = window.getSwiftFindCache();
-  if (cachedBusinesses && cachedBusinesses.length > 0) {
-    firebaseBusinesses = cachedBusinesses;
+  const cacheSnapshot = window.getSwiftFindCacheSnapshot();
+  if (cacheSnapshot && cacheSnapshot.data.length > 0) {
+    firebaseBusinesses = cacheSnapshot.data;
     triggerDirectoryRender();
+    revalidateCachedListings(cacheSnapshot.data, cacheSnapshot.savedAt)
+      .catch(err => console.warn("Cached listings could not be revalidated:", err));
   }
 
   const startDirectorySync = () => {
@@ -3495,11 +3506,48 @@ function stopAdminControlCenter() {
   document.getElementById("admin-control-center")?.classList.add("hidden");
 }
 
+// The cache is a first paint, not the truth. An entry is re-read from Firestore
+// when it was written before the badge fields existed (no trust_status), when it
+// never recorded updatedAt, or when it claims a badge from a cache older than
+// DIRECTORY_CACHE_MAX_AGE_MS.
+function cachedListingNeedsRefresh(item, cacheSavedAt) {
+  if (!item?.id || revalidatedListingIds.has(item.id)) return false;
+  if (!item.trust_status) return true;
+  if (!Number.isFinite(ledgerMillis(item.updatedAt))) return true;
+  const claimsBadge = item.isTopVerified === true || item.top_verified === true ||
+    item.verified === true || item.verifiedBadge === true || item.tier1Verified === true ||
+    ["tier_1", "tier_2"].includes(String(item.verification_level || item.verificationLevel || ""));
+  if (!claimsBadge) return false;
+  return !Number.isFinite(cacheSavedAt) || Date.now() - cacheSavedAt > DIRECTORY_CACHE_MAX_AGE_MS;
+}
+
+async function revalidateCachedListings(listings, cacheSavedAt) {
+  const candidates = (listings || [])
+    .filter(item => cachedListingNeedsRefresh(item, cacheSavedAt))
+    .slice(0, DIRECTORY_REVALIDATE_LIMIT);
+  if (!candidates.length) return 0;
+  candidates.forEach(item => revalidatedListingIds.add(item.id));
+  const snapshots = await Promise.all(candidates.map(item =>
+    getDoc(doc(db, "businesses", item.id)).catch(() => null)
+  ));
+  let changed = 0;
+  snapshots.forEach((snapshot, index) => {
+    if (!snapshot?.exists?.()) return;
+    const businessId = candidates[index].id;
+    if (syncDirectoryListing(businessId, { id: businessId, ...snapshot.data() }, { render: false })) changed += 1;
+  });
+  if (changed) {
+    window.saveSwiftFindCache?.(firebaseBusinesses);
+    window.renderLiveDirectory();
+  }
+  return changed;
+}
+
 // A badge write must flip the public card straight away. The directory only
 // subscribes to the first page ordered by isTopVerified, so a listing outside
 // that page would otherwise keep its stale cached copy until a full reload.
-function syncDirectoryListing(businessId, data) {
-  if (!businessId || !data) return;
+function syncDirectoryListing(businessId, data, { render = true } = {}) {
+  if (!businessId || !data) return false;
   let touched = false;
   const merge = list => list.map(item => {
     if ((item?.id ?? item?.docId) !== businessId) return item;
@@ -3514,9 +3562,12 @@ function syncDirectoryListing(businessId, data) {
   }
   // Never rewrite the cache for a listing that is not loaded yet: an empty write
   // would wipe the listings the next page load renders from.
-  if (!touched) return;
-  window.saveSwiftFindCache?.(firebaseBusinesses);
-  window.renderLiveDirectory();
+  if (!touched) return false;
+  if (render) {
+    window.saveSwiftFindCache?.(firebaseBusinesses);
+    window.renderLiveDirectory();
+  }
+  return true;
 }
 
 async function reloadDirectoryListing(businessRef) {
@@ -3527,6 +3578,19 @@ async function reloadDirectoryListing(businessRef) {
     console.warn("Could not refresh the directory listing after the badge change:", error);
   }
 }
+
+window.reloadDirectoryListingById = async (businessId) => {
+  if (!businessId) return false;
+  revalidatedListingIds.add(businessId);
+  try {
+    const fresh = await getDoc(doc(db, "businesses", businessId));
+    if (!fresh.exists()) return false;
+    return syncDirectoryListing(businessId, { id: businessId, ...fresh.data() });
+  } catch (error) {
+    console.warn("Could not refresh listing", businessId, error);
+    return false;
+  }
+};
 
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
@@ -4125,7 +4189,9 @@ async function adminGrantVerifiedBadge(target) {
       ? target
       : await resolveOwnerBusinessRef();
   const snapshot = await getDoc(businessRef);
-  if (!snapshot.exists()) throw new Error("That business profile could not be found.");
+  if (!snapshot.exists()) {
+    throw new Error(`No business document at businesses/${businessRef.id}. Claim the listing card in the directory, or verify from the control center, so the badge lands on the document buyers see.`);
+  }
   const business = snapshot.data();
   const now = Date.now();
   const type = verificationTypeOf(business);
