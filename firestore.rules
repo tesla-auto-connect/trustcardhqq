@@ -59,7 +59,7 @@ service cloud.firestore {
       return request.resource.data.get('verification_type', '') in ["cac", "informal"] &&
         request.resource.data.get('whatsapp', '').matches('^234(70|80|81|90|91)[0-9]{8}$') &&
         shopProofOnFile(request.resource.data) &&
-        (request.resource.data.get('verification_type') == "cac"
+        (request.resource.data.get('verification_type', '') == "cac"
           ? cacNumberShape(request.resource.data.get('cac', '')) &&
             request.resource.data.get('cacVerified', false) == true
           : request.resource.data.get('address', '').size() >= 10 &&
