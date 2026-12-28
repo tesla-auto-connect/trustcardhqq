@@ -17,6 +17,39 @@ const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
 const ADMIN_EMAIL = "swiftfindhq@gmail.com";
+// Firebase Auth surfaces messages like "Firebase: Error (auth/invalid-credential)."
+// Users get these instead; unknown codes fall back to a generic line so a raw
+// message never reaches the screen.
+const AUTH_ERROR_MESSAGES = Object.freeze({
+  "auth/invalid-credential": "Incorrect email or password. Please try again or use Forgot Password.",
+  "auth/invalid-login-credentials": "Incorrect email or password. Please try again or use Forgot Password.",
+  "auth/wrong-password": "Incorrect email or password. Please try again or use Forgot Password.",
+  "auth/user-not-found": "No account found with this email.",
+  "auth/email-already-in-use": "This email is already registered. Please log in.",
+  "auth/too-many-requests": "Too many failed attempts. Please try again shortly.",
+  "auth/weak-password": "Use at least 6 characters for your password.",
+  "auth/invalid-email": "That email address does not look right. Check it and try again.",
+  "auth/missing-email": "Enter your email address first.",
+  "auth/missing-password": "Enter your password.",
+  "auth/network-request-failed": "No connection. Check your internet and try again.",
+  "auth/user-disabled": "This account has been disabled. Contact support.",
+  "auth/operation-not-allowed": "Email sign-in is turned off right now. Contact support.",
+  "auth/requires-recent-login": "Please log in again to continue."
+});
+
+// v9+ errors carry error.code; older shapes only embed "(auth/x)" in the message.
+function authErrorCode(error) {
+  const code = String(error?.code || "");
+  if (code) return code.startsWith("auth/") ? code : `auth/${code}`;
+  const match = /\(([a-z][a-z-]*\/[a-z0-9-]+)\)/i.exec(String(error?.message || ""));
+  return match ? match[1].toLowerCase() : "";
+}
+
+function authErrorMessage(error, fallback = "Something went wrong. Please try again.") {
+  const code = authErrorCode(error);
+  if (!AUTH_ERROR_MESSAGES[code]) console.warn("Unhandled auth error:", code || error);
+  return AUTH_ERROR_MESSAGES[code] || fallback;
+}
 const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 const NIN_HASH_PEPPER = "swiftfind-spark-v1";
 const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
@@ -1645,7 +1678,7 @@ function initializeFirebaseAuth() {
     });
   }).catch((err) => {
     console.error("Could not configure persistent sign-in:", err);
-    showToast("Sign-In Setup Error", err.message, "error");
+    showToast("Sign-In Setup Error", authErrorMessage(err, "Could not prepare sign-in. Reload the page and try again."), "error");
   });
 }
 
@@ -1743,7 +1776,7 @@ window.sendPasswordReset = async () => {
     feedback.textContent = "Reset link sent! Check your inbox or spam folder.";
     feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
   } catch (err) {
-    feedback.textContent = err.message || "Could not send a reset link. Check the email and try again.";
+    feedback.textContent = authErrorMessage(err, "Could not send a reset link. Check the email and try again.");
     feedback.className = "text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
   }
   feedback.classList.remove("hidden");
@@ -1774,7 +1807,13 @@ window.handleEmailAuth = async (e) => {
     }
     window.showView("dashboard");
   } catch (err) {
-    showToast("Authentication Error", err.message, "error");
+    showToast(
+      signingUp ? "Could Not Create Account" : "Could Not Log In",
+      authErrorMessage(err, signingUp
+        ? "Could not create your account. Please try again."
+        : "Could not log you in. Please try again."),
+      "error"
+    );
   } finally {
     if (submitButton) {
       submitButton.disabled = false;

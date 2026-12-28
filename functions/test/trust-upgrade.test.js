@@ -887,3 +887,55 @@ test("every storage key in owner.js is declared before it is used", () => {
   const claimUse = owner.indexOf("currentClaim?.businessId");
   assert.ok(claimDeclaration > 0 && claimDeclaration < claimUse, "currentClaim must be declared above its first reader");
 });
+
+// Firebase Auth throws messages like "Firebase: Error (auth/invalid-credential)."
+// Users must never see those, on login, signup or password reset.
+test("auth errors are translated into plain language", () => {
+  const owner = readRepoFile("owner.js");
+  const sandbox = { console: { warn: () => {} } };
+  vm.createContext(sandbox);
+  vm.runInContext(
+    ["AUTH_ERROR_MESSAGES", "authErrorCode", "authErrorMessage"]
+      .map(name => extractDeclaration(owner, name))
+      .join("\n\n"),
+    sandbox
+  );
+  const message = (error, fallback) => sandbox.authErrorMessage(error, fallback);
+
+  const incorrect = "Incorrect email or password. Please try again or use Forgot Password.";
+  assert.equal(message({ code: "auth/invalid-credential" }), incorrect);
+  assert.equal(message({ code: "auth/wrong-password" }), incorrect);
+  assert.equal(message({ code: "auth/invalid-login-credentials" }), incorrect);
+  // Older SDKs only put the code inside the message.
+  assert.equal(message({ message: "Firebase: Error (auth/invalid-credential)." }), incorrect);
+  assert.equal(message({ message: "Firebase: Error (auth/wrong-password)." }), incorrect);
+  assert.equal(message({ code: "auth/user-not-found" }), "No account found with this email.");
+  assert.equal(message({ code: "auth/email-already-in-use" }), "This email is already registered. Please log in.");
+  assert.equal(message({ code: "auth/too-many-requests" }), "Too many failed attempts. Please try again shortly.");
+  assert.equal(message({ code: "auth/weak-password" }), "Use at least 6 characters for your password.");
+
+  // Unknown and malformed errors fall back to the caller's line, never the raw text.
+  const raw = "Firebase: Error (auth/some-new-code).";
+  assert.equal(message({ message: raw }), "Something went wrong. Please try again.");
+  assert.equal(message({ code: "auth/some-new-code" }, "Try again."), "Try again.");
+  assert.equal(message({ code: "SOME_CODE" }), "Something went wrong. Please try again.");
+  assert.equal(message(new Error("Firebase: Error (auth/internal-error).")), "Something went wrong. Please try again.");
+  for (const error of [{ code: "auth/some-new-code" }, { message: raw }, null, undefined]) {
+    const text = message(error);
+    assert.doesNotMatch(text, /Firebase|auth\//, "raw auth text must not reach the screen");
+  }
+
+  // Wiring: the three user-facing auth paths use the formatter.
+  const reset = owner.slice(owner.indexOf("window.sendPasswordReset"), owner.indexOf("window.toggleAuthMode"));
+  assert.match(reset, /authErrorMessage\(err, "Could not send a reset link/);
+  assert.doesNotMatch(reset, /err\.message/);
+
+  const login = owner.slice(owner.indexOf("window.handleEmailAuth"), owner.indexOf("window.logoutUser"));
+  assert.match(login, /showToast\(\s*signingUp \? "Could Not Create Account" : "Could Not Log In",\s*authErrorMessage\(err/);
+  assert.doesNotMatch(login, /err\.message/);
+
+  const authInitStart = owner.indexOf("function initializeFirebaseAuth");
+  const persistence = owner.slice(authInitStart, owner.indexOf('if (document.readyState === "loading")', authInitStart));
+  assert.match(persistence, /authErrorMessage\(err, "Could not prepare sign-in/);
+  assert.doesNotMatch(persistence, /err\.message/);
+});
