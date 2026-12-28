@@ -1,0 +1,41 @@
+name: Import Nigerian businesses
+
+on:
+  workflow_dispatch:
+    inputs:
+      max_per_area:
+        description: Maximum new or enriched listings per area
+        required: false
+        default: "80"
+  schedule:
+    - cron: "15 3 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Install Firebase Admin SDK
+        run: npm --prefix functions ci
+
+      - name: Import and enrich Nigerian businesses
+        env:
+          MAX_PER_AREA: ${{ github.event.inputs.max_per_area || '80' }}
+          OSM_DELAY_MS: "4000"
+        run: node scripts/import-nigeria-businesses.js --max-per-area="$MAX_PER_AREA"

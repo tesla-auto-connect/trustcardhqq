@@ -13,6 +13,11 @@ buyer products feed.
   deployments. The live app does **not** deploy or call Cloud Functions.
 - `firestore.rules` — public directory, owner updates, client-written products,
   client KYC submissions, claims, lead counters, and escrow orders.
+- `scripts/import-nigeria-businesses.js` — free OpenStreetMap/Overpass importer
+  for phone-bearing Nigerian businesses. Enriches phone-less listings and
+  creates deduplicated `osm-*` businesses.
+- `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
+  using the `FIREBASE_SERVICE_ACCOUNT` secret.
 
 ## Commands
 
@@ -23,6 +28,8 @@ npm test                 # node:test suite (66 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
+node scripts/import-nigeria-businesses.js --dry-run
+node scripts/import-nigeria-businesses.js --max-per-area=80
 ```
 
 Local UI: `python3 -m http.server 12001` in the repo root. The app expects the
