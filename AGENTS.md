@@ -145,10 +145,13 @@ Firebase web SDK config already embedded in `owner.js`.
   above the cache seed at module init or they are still in their TDZ.
   `window.reloadDirectoryListingById(id)` is the public "refresh this card" call
   (app.js uses it via `revalidateAppListings()`).
-- Hosting serves `**/*.@(js|html)` with `Cache-Control: no-cache` and
-  `index.html` loads `/owner.js?v=N`, so a bumped script reaches mobile browsers
-  instead of a stale copy. `app.js` is a legacy sheet renderer that no page
-  loads; it has no `<script>` tag to version.
+- `swiftfindhq.com.ng` is served by **GitHub Pages** (CNAME), not Firebase
+  Hosting, so the `?v=` query on `/owner.js?v=N` in `index.html` is the only
+  cache-busting lever on the live domain — bump it in the same commit as any
+  `owner.js` change, and keep the `modulepreload` link in step. The `firebase.json`
+  `Cache-Control: no-cache` rules for `.js`/`.html` only affect the Firebase host
+  (`swiftfind-cacc3.web.app`); Pages ignores that config. `app.js` is a legacy
+  sheet renderer that no page loads, so it has no `<script>` tag to version.
 - Directory listings are cached in `localStorage` as JSON, so a Firestore
   Timestamp comes back as `{ seconds, nanoseconds }`. `ledgerMillis()` in
   `owner.js` and `app.js` understands that shape; anything that compares

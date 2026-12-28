@@ -22,15 +22,6 @@
     ],
     "headers": [
       {
-        "source": "**",
-        "headers": [
-          {
-            "key": "X-Swiftfind-Config",
-            "value": "probe"
-          }
-        ]
-      },
-      {
         "source": "**/*.html",
         "headers": [
           {

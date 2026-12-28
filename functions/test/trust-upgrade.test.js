@@ -750,8 +750,9 @@ test("the loaded script is cache-busted and JS is served no-cache", () => {
   assert.doesNotMatch(index, /app\.js\?v=/, "index.html does not load app.js; owner.js is the live bundle");
 
   const hosting = JSON.parse(readRepoFile("firebase.json"));
-  // `**/*.js` does not match root-level files on Firebase Hosting, so both
-  // depths are listed explicitly.
+  // The live domain is GitHub Pages, so the query bump is what actually reaches
+  // phones; these header rules cover the Firebase host. `**/*.js` does not match
+  // root-level files there, so both depths are listed explicitly.
   for (const source of ["*.js", "**/*.js", "*.html", "**/*.html"]) {
     const header = hosting.hosting.headers.find(entry => entry.source === source);
     assert.ok(header, `hosting must set a cache header for ${source}`);
