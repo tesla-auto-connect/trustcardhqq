@@ -36,7 +36,7 @@ jobs:
         run: npm --prefix functions test
 
       - name: Deploy Firestore rules
-        run: firebase deploy --only firestore:rules,firestore:indexes --project swiftfind-cacc3 --non-interactive
+        run: firebase deploy --only firestore:rules --project swiftfind-cacc3 --non-interactive
 
       - name: Deploy Hosting
         run: firebase deploy --only hosting --project swiftfind-cacc3 --non-interactive

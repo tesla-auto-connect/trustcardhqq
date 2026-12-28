@@ -63,5 +63,6 @@ Firebase web SDK config already embedded in `owner.js`.
   7 days auto-suspends the shop and flags its products.
 - Secrets live in `.env` / `.env.local` / `functions/.env` (gitignored). Only
   `.env.example` files are committed.
-- `firestore.indexes.json` holds the composite index for seller escrow-sales
-  queries (`businessId` + `status`); deploy it with rules.
+- Seller escrow-sales queries use the automatic single-field `businessId`
+  index and filter `status` client-side, so no deploy-time composite index is
+  required.

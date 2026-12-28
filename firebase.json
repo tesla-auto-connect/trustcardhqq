@@ -1,7 +1,6 @@
 {
   "firestore": {
-    "rules": "firestore.rules",
-    "indexes": "firestore.indexes.json"
+    "rules": "firestore.rules"
   },
   "hosting": {
     "public": ".",
@@ -10,7 +9,6 @@
       "**/.*",
       "**/node_modules/**",
       "firestore.rules",
-      "firestore.indexes.json",
       "functions/**",
       "scripts/auto_import_osm_shops.mjs",
       ".github/**",

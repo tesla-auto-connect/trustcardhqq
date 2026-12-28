@@ -148,7 +148,7 @@ test("escrow fee and limits stay in lockstep with firestore.rules", () => {
   assert.match(ownerSource, /^const ESCROW_MAX_ITEM_NGN = 5000000;$/m);
   assert.match(rulesSource, /function escrowPlatformFee\(amount\)/);
   assert.match(rulesSource, /feeNgn == escrowPlatformFee\(request\.resource\.data\.itemPriceNgn\)/);
-  assert.match(rulesSource, /> 5000/);
+  assert.match(rulesSource, /math\.min\(5000,/);
   assert.match(rulesSource, /itemPriceNgn >= 500/);
   assert.match(rulesSource, /itemPriceNgn <= 5000000/);
   assert.match(readRepoFile("functions/.env.example"), /^ESCROW_PLATFORM_FEE_PERCENT=2\.5$/m);

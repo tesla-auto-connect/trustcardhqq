@@ -795,9 +795,7 @@ service cloud.firestore {
     // the payout to the shop. Admins record the payout afterwards.
     // 2.5% platform fee, rounded to the nearest naira and capped at ₦5,000.
     function escrowPlatformFee(amount) {
-      return math.floor((amount * 25 + 500) / 1000) > 5000
-        ? 5000
-        : math.floor((amount * 25 + 500) / 1000);
+      return math.min(5000, math.floor((amount * 25 + 500) / 1000));
     }
 
     function validEscrowOrderCreate(orderId) {

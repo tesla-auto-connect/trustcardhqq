@@ -4757,8 +4757,7 @@ async function refreshSellerPayouts() {
       getDocs(query(
         collection(db, "escrow_orders"),
         where("businessId", "==", businessId),
-        where("status", "==", "ready_for_payout"),
-        limit(50)
+        limit(80)
       )),
       getDocs(query(
         collection(db, "payout_requests"),
@@ -4769,6 +4768,7 @@ async function refreshSellerPayouts() {
     const requestsByOrder = new Map(requestsSnap.docs.map(item => [item.id, { id: item.id, ...item.data() }]));
     sellerPayoutOrders = ordersSnap.docs
       .map(item => ({ id: item.id, ...item.data() }))
+      .filter(order => order.status === "ready_for_payout")
       .sort((a, b) => timestampMillis(b.buyerConfirmedAt) - timestampMillis(a.buyerConfirmedAt))
       .map(order => ({ ...order, payoutRequest: requestsByOrder.get(order.id) || null }));
     renderSellerPayouts();

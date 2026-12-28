@@ -37,7 +37,7 @@ The CLI prints `Loaded environment variables from .env` when the file is read.
 For a full app deploy, use:
 
 ```sh
-firebase deploy --only functions,hosting,firestore:rules,firestore:indexes --project swiftfind-cacc3
+firebase deploy --only functions,hosting,firestore:rules --project swiftfind-cacc3
 ```
 
 Configure the Paystack webhook to call
