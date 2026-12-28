@@ -35,14 +35,14 @@ jobs:
       - name: Install functions dependencies
         run: npm --prefix functions ci
 
-      - name: Enable Cloud Build and Artifact Registry APIs
-        run: gcloud services enable cloudbuild.googleapis.com artifactregistry.googleapis.com --project swiftfind-cacc3
-
       - name: Deploy Firestore rules
         run: firebase deploy --only firestore:rules --project swiftfind-cacc3 --non-interactive
 
       - name: Deploy Hosting
         run: firebase deploy --only hosting --project swiftfind-cacc3 --non-interactive
+
+      - name: Enable Cloud Build and Artifact Registry APIs
+        run: gcloud services enable cloudbuild.googleapis.com artifactregistry.googleapis.com --project swiftfind-cacc3
 
       - name: Deploy Cloud Functions
         run: firebase deploy --only functions --project swiftfind-cacc3 --non-interactive
