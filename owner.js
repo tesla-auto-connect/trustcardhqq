@@ -178,6 +178,11 @@ const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
 const PAYSTACK_LIVE_KEY_PATTERN = /^pk_live_[0-9a-f]{40}$/i;
 const PAYSTACK_TOP_VERIFIED_PLAN_CODE = "PLN_29oahp08lwqfnue";
 const PENDING_SERVICE_ORDER_KEY = "swiftfind_pending_service_order";
+const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
+// Set before auth so a visitor who signs in mid-claim lands back on the listing
+// they picked; readPendingClaim()/clearPendingClaim() are the only readers.
+const CLAIM_REQUEST_KEY = "swiftfind_pending_claim";
+let currentClaim = null;
 const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
   "Physical Shop Verification": { amountNaira: 20000 },
   "Custom .com.ng Website": { amountNaira: 35000 },
@@ -5215,7 +5220,6 @@ let feedProducts = [];
 let feedLoaded = false;
 let myInventory = [];
 let sellerKyc = null;
-let currentClaim = null;
 
 function setInlineFeedback(elementId, message, tone = "error") {
   const element = document.getElementById(elementId);
@@ -6310,7 +6314,6 @@ window.switchMarketplaceView = (view) => {
 // SwiftFind Escrow checkout (Paystack inline, 3% platform fee, min ₦400, max ₦5,000, release PIN)
 // ---------------------------------------------------------------------------
 
-const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
 let escrowBusiness = null;
 let escrowProduct = null;
 

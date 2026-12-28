@@ -204,6 +204,14 @@ function balancedBlock(source, startIndex) {
   throw new Error("unbalanced block");
 }
 
+function extractWindowHandler(source, name) {
+  const marker = `window.${name} = `;
+  const start = source.indexOf(marker);
+  if (start < 0) throw new Error(`could not extract window.${name} from owner.js`);
+  const bodyStart = source.indexOf("{", start);
+  return `${source.slice(start, bodyStart + balancedBlock(source, bodyStart).length)};`;
+}
+
 function objectKeys(block) {
   return [...block.matchAll(/^\s{2,}([A-Za-z_][A-Za-z0-9_]*):/gm)].map(m => m[1]);
 }
@@ -769,4 +777,113 @@ test("the loaded script is cache-busted and JS is served no-cache", () => {
   assert.match(app, /function appCachedListingNeedsRefresh\(item, cacheSavedAt\)/);
   assert.match(app, /function revalidateAppListings\(list, cacheSavedAt\)/);
   assert.match(app, /revalidateAppListings\(businesses, Number\.NaN\)/);
+});
+
+// "Claim This Business" on an imported OpenStreetMap listing used to throw
+// "CLAIM_REQUEST_KEY is not defined" before the claim was even stored, because
+// the key was never declared. This runs the real claim path for Sims.
+test("claiming an OpenStreetMap listing stores the pending claim", async () => {
+  const owner = readRepoFile("owner.js");
+  const names = [
+    "CLAIM_REQUEST_KEY", "currentClaim", "sanitizeNigerianPhone", "isValidNigerianMobile",
+    "NIGERIAN_MOBILE_PREFIXES", "readPendingClaim", "clearPendingClaim",
+    "submitClaimRequest"
+  ];
+  const stored = new Map();
+  const toasts = [];
+  const added = [];
+  const views = [];
+  const auth = [];
+  let existingDocs = [];
+  const sandbox = {
+    console,
+    window: {
+      openAuth: flag => auth.push(flag),
+      showView: view => views.push(view),
+      setTimeout: () => 0
+    },
+    document: { getElementById: () => null },
+    localStorage: {
+      getItem: key => (stored.has(key) ? stored.get(key) : null),
+      setItem: (key, value) => stored.set(key, String(value)),
+      removeItem: key => stored.delete(key)
+    },
+    setTimeout: () => 0,
+    showToast: (title, message, tone) => toasts.push({ title, message, tone }),
+    attachClaimPreviewListeners: () => {},
+    updateClaimTrustPreview: () => {},
+    currentUser: null,
+    db: {},
+    collection: (...args) => ({ type: "collection", args }),
+    where: (...args) => ({ type: "where", args }),
+    limit: count => ({ type: "limit", count }),
+    query: (...args) => ({ type: "query", args }),
+    getDocs: async () => ({ docs: existingDocs }),
+    addDoc: async (ref, payload) => {
+      added.push({ ref, payload });
+      return { id: "claim-1" };
+    },
+    serverTimestamp: () => "SERVER_TIMESTAMP"
+  };
+  vm.createContext(sandbox);
+  vm.runInContext([
+    ...names.map(name => extractDeclaration(owner, name)),
+    extractWindowHandler(owner, "startBusinessClaim")
+  ].join("\n\n"), sandbox);
+
+  const businessId = "osm-way-496851833";
+  await vm.runInContext(`window.startBusinessClaim("${businessId}", "Sims", "Ikeja", "Phone & Laptop Repairs")`, sandbox);
+
+  assert.deepEqual(toasts, [], "claiming must not raise an error toast");
+  assert.deepEqual(auth, [true], "a signed-out visitor is sent to auth, not an error");
+  assert.ok(stored.has("swiftfind_pending_claim"), "the claim is stored under a declared key");
+  const pending = JSON.parse(stored.get("swiftfind_pending_claim"));
+  assert.equal(pending.businessId, businessId);
+  assert.equal(pending.name, "Sims");
+  assert.deepEqual({ ...sandbox.readPendingClaim() }, pending);
+
+  // Signed in: the visitor lands on the dashboard with the claim still pending.
+  sandbox.currentUser = { uid: "buyer-1", email: "buyer@example.com" };
+  await vm.runInContext(`window.startBusinessClaim("${businessId}", "Sims", "Ikeja", "Phone & Laptop Repairs")`, sandbox);
+  assert.deepEqual(views, ["dashboard"]);
+
+  await sandbox.submitClaimRequest({ businessId, name: "Sims", claimantPhone: "0705 109 3233" });
+  assert.equal(added.length, 1);
+  assert.equal(added[0].ref.args[1], "claim_requests");
+  assert.equal(added[0].payload.businessId, businessId);
+  assert.equal(added[0].payload.businessName, "Sims");
+  assert.equal(added[0].payload.claimantUid, "buyer-1");
+  assert.equal(added[0].payload.claimantPhone, "2347051093233", "the phone is normalised before it is written");
+  assert.equal(added[0].payload.status, "pending");
+  assert.equal(added[0].payload.verificationStatus, "client_submitted");
+  assert.equal(added[0].payload.requiresAdminReview, true);
+  assert.equal(added[0].payload.createdAt, "SERVER_TIMESTAMP");
+
+  existingDocs = [{ data: () => ({ businessId, status: "pending" }) }];
+  await assert.rejects(
+    sandbox.submitClaimRequest({ businessId, name: "Sims", claimantPhone: "07051093233" }),
+    /already have a pending claim/
+  );
+  assert.equal(added.length, 1, "a duplicate claim is not written");
+
+  sandbox.clearPendingClaim();
+  assert.equal(stored.has("swiftfind_pending_claim"), false);
+});
+
+test("every storage key in owner.js is declared before it is used", () => {
+  const owner = readRepoFile("owner.js");
+  const used = new Set([...owner.matchAll(/\b([A-Z][A-Z0-9_]*_KEY)\b/g)].map(match => match[1]));
+  assert.ok(used.has("CLAIM_REQUEST_KEY"));
+  for (const key of used) {
+    const declaration = new RegExp(`^\\s*const ${key} = "[^"]+";`, "m").exec(owner);
+    assert.ok(declaration, `${key} must be declared as a string constant`);
+    const declarationEnd = declaration.index + declaration[0].length;
+    const firstUse = owner.indexOf(key, declarationEnd);
+    assert.ok(firstUse > declarationEnd, `${key} must be declared before the code that reads it`);
+  }
+  // The claim flow reads currentClaim from claimPreviewBusiness(), which sits
+  // thousands of lines above the dashboard block it used to be declared in.
+  const claimDeclaration = owner.indexOf("let currentClaim = null;");
+  const claimUse = owner.indexOf("currentClaim?.businessId");
+  assert.ok(claimDeclaration > 0 && claimDeclaration < claimUse, "currentClaim must be declared above its first reader");
 });

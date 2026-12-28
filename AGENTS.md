@@ -30,7 +30,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (97 tests)
+npm test                 # node:test suite (99 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -136,6 +136,12 @@ Firebase web SDK config already embedded in `owner.js`.
   directory only subscribes to the first page ordered by `isTopVerified`, so a
   listing outside it would otherwise keep a stale cached copy. Revoke and expiry
   write `trust_status: "unverified"`.
+- Every `localStorage` key is a `*_KEY` string const declared at the top of
+  `owner.js` (before any function reads it). A missing declaration only surfaces
+  when a user clicks — `CLAIM_REQUEST_KEY` shipped undefined once and "Claim This
+  Business" failed with "Could not save claim details". The suite asserts each
+  `*_KEY` is declared above its first reader and runs the claim path for
+  `osm-way-496851833`.
 - The directory cache is a first paint, not the truth. `cachedListingNeedsRefresh()`
   re-reads an entry from Firestore when it has no `trust_status` (pre-badge
   import), no `updatedAt`, or claims a badge from a cache older than
