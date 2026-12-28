@@ -2,6 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   hashNin,
+  fakeNinReason,
+  assertPlausibleNin,
   calculateAge,
   isAdult,
   namesMatch,
@@ -24,6 +26,16 @@ test("NIN hashes are salted sha-256 and never reversible", () => {
 test("hashing requires an 11-digit NIN and a salt", () => {
   assert.throws(() => hashNin("12345", "salt"), KycProviderError);
   assert.throws(() => hashNin("12345678901", ""), KycProviderError);
+});
+
+test("fake NIN patterns are rejected before NIMC lookup", () => {
+  assert.match(fakeNinReason("01234567890"), /cannot start with 0/);
+  assert.match(fakeNinReason("11111111111"), /too few unique digits|Repeated/);
+  assert.match(fakeNinReason("12345678901"), /Sequential/);
+  assert.match(fakeNinReason("98765432109"), /Sequential/);
+  assert.equal(fakeNinReason("58492017364"), "");
+  assert.equal(assertPlausibleNin("58492017364"), "58492017364");
+  assert.throws(() => assertPlausibleNin("12345678901"), KycProviderError);
 });
 
 test("age is calculated exactly as of today", () => {

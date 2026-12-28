@@ -31,6 +31,7 @@ const { buildSitemapXml } = require("./sitemap");
 const { apiHandler } = require("./api");
 const productCallables = require("./products");
 const { payoutEscrowOnRelease } = require("./escrow-payout");
+const { verifyNinAndReleasePayout } = require("./payout-release");
 const { shouldAutoSuspend, AUTO_SUSPEND_WINDOW_MS } = require("./lib/moderation");
 
 initializeApp();
@@ -41,6 +42,8 @@ const paystackTopVerifiedPlanCode = defineString("PAYSTACK_TOP_VERIFIED_PLAN_COD
 const paystackTopVerifiedOneTimeAmount = defineString("PAYSTACK_TOP_VERIFIED_ONE_TIME_AMOUNT_KOBO", { default: "" });
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Escrow defaults: 2.5% of item price, capped at ₦5,000. See lib/escrow.js,
+// .env.example and firestore.rules; change them together.
 
 function isValidEmail(value) {
   return typeof value === "string" && EMAIL_REGEX.test(value.trim());
@@ -1593,3 +1596,4 @@ exports.deleteProduct = productCallables.deleteProduct;
 // Buyer confirmation flips the order to ready_for_payout; this trigger then
 // splits the platform fee into the admin account and pays the verified seller.
 exports.payoutEscrowOnRelease = payoutEscrowOnRelease;
+exports.verifyNinAndReleasePayout = verifyNinAndReleasePayout;

@@ -37,7 +37,7 @@ The CLI prints `Loaded environment variables from .env` when the file is read.
 For a full app deploy, use:
 
 ```sh
-firebase deploy --only functions,hosting,firestore:rules --project swiftfind-cacc3
+firebase deploy --only functions,hosting,firestore:rules,firestore:indexes --project swiftfind-cacc3
 ```
 
 Configure the Paystack webhook to call
@@ -63,7 +63,7 @@ its input server-side; protected routes require a Firebase ID token in
 | Endpoint | Purpose |
 | --- | --- |
 | `POST /api/listings/phone` | Crowdsourced shop phone capture. Sanitizes Nigerian numbers, cross-checks Google Places, and refuses to overwrite a different existing number. |
-| `POST /api/kyc/verify-nin` | Salted SHA-256 NIN hash, Dojah NIMC lookup, selfie face match (>= 80%), duplicate-NIN rejection, and the strict 17+ age gate. |
+| `POST /api/kyc/verify-nin` | Salted SHA-256 NIN hash, Dojah NIMC lookup, NIN-slip upload, selfie face match (>= 80%), duplicate-NIN rejection, fake-pattern screening, and the strict 17+ age gate. |
 | `POST /api/kyc/payout-account` | Resolves the NUBAN through Paystack (or Flutterwave) and locks the payout name to the verified NIN name. |
 | `POST /api/kyc/request-otp` / `verify-otp` | Termii 6-digit OTP for business claims. |
 | `POST /api/claims/verify` | Google official-phone impersonation check plus 500 m GPS radius (or CAC document for admin review). |
@@ -78,12 +78,21 @@ Seller KYC and trust records live in `seller_kyc/{uid}` and are written only by
 the Admin SDK.
 
 `payoutEscrowOnRelease` watches `escrow_orders`. When a buyer confirms receipt
-(status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 4),
-re-checks the seller's KYC and bank-name lock, transfers the net item price to
-the seller, and records the platform fee in the admin Paystack balance (or sends
-it to `ADMIN_PAYOUT_*` when configured). Three completed escrow sales move a
-seller from `probation` to `verified`; three unique reports in seven days
-auto-suspend a shop and flag its products.
+(status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 2.5,
+capped at ₦5,000), re-checks the seller's KYC and bank-name lock, transfers the
+net item price to the seller, and records the platform fee in the admin Paystack
+balance (or sends it to `ADMIN_PAYOUT_*` when configured). Three completed escrow
+sales move a seller from `probation` to `verified`; three unique reports in seven
+days auto-suspend a shop and flag its products.
+
+The Blaze-only callable `verifyNinAndReleasePayout` is the strict release gate.
+It requires the seller's 11-digit NIN, live selfie, NIN-slip image and bank
+details; verifies NIMC and the 80% face match; rejects underage sellers and
+duplicate NINs; resolves the NUBAN through Paystack; requires the bank account
+name to match the NIN name; then transfers the net item price and the capped
+2.5% platform fee. On the Spark plan the client writes `payout_requests` for
+one-click admin release instead, so the platform stays on free Firebase while
+the fund-movement function remains ready for Blaze.
 
 Add the new secrets to `functions/.env` before deploying:
 
@@ -95,7 +104,7 @@ KYC_API_KEY=
 NIN_HASH_SALT=
 PAYMENT_PROVIDER=paystack
 FLUTTERWAVE_SECRET_KEY=
-ESCROW_PLATFORM_FEE_PERCENT=4
+ESCROW_PLATFORM_FEE_PERCENT=2.5
 TERMII_API_KEY=
 TERMII_SENDER_ID=SwiftFind
 CLOUDINARY_CLOUD_NAME=

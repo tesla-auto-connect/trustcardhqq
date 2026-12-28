@@ -1,5 +1,5 @@
 const { createHash } = require("node:crypto");
-const { FieldValue, getFirestore } = require("firebase-admin/firestore");
+const { FieldValue, Timestamp, getFirestore } = require("firebase-admin/firestore");
 const { getAuth } = require("firebase-admin/auth");
 const { logger } = require("firebase-functions");
 
@@ -9,8 +9,10 @@ const {
 } = require("./lib/phone");
 const {
   isValidNin,
+  assertPlausibleNin,
   hashNin,
   calculateAge,
+  parseDateOfBirth,
   namesMatch,
   verifyNinWithProvider,
   KycProviderError,
@@ -181,12 +183,23 @@ async function handleListingPhone(request, response) {
 async function handleVerifyNin(request, response) {
   const user = await requireAuth(request);
   const body = parseBody(request);
-  const nin = String(body.nin ?? "").replace(/\D/g, "");
+  let nin;
+  try {
+    nin = assertPlausibleNin(body.nin);
+  } catch (error) {
+    if (error instanceof KycProviderError) throw new ApiError(400, error.code, error.message);
+    throw error;
+  }
   if (!isValidNin(nin)) throw new ApiError(400, "invalid_nin", "Enter a valid 11-digit NIN.");
   const selfieImage = String(body.selfie_image ?? "").trim();
   if (!selfieImage) throw new ApiError(400, "missing_selfie", "Upload a live selfie for the biometric match.");
   if (selfieImage.length > MAX_IMAGE_DATA_URL_LENGTH) {
     throw new ApiError(413, "selfie_too_large", "The selfie is too large. Retake a smaller photo.");
+  }
+  const ninSlipImage = String(body.nin_slip_image ?? "").trim();
+  if (!ninSlipImage) throw new ApiError(400, "missing_nin_slip", "Upload a photo of your official NIMC NIN slip or government ID.");
+  if (ninSlipImage.length > MAX_IMAGE_DATA_URL_LENGTH) {
+    throw new ApiError(413, "nin_slip_too_large", "The NIN slip photo is too large. Use a compressed image.");
   }
 
   const salt = process.env.NIN_HASH_SALT || "";
@@ -195,9 +208,14 @@ async function handleVerifyNin(request, response) {
 
   const store = db();
   const kycRef = store.collection("seller_kyc").doc(user.uid);
-  const duplicate = await store.collection("seller_kyc").where("nin_hash", "==", ninHash).limit(5).get();
+  const registryRef = store.collection("nin_registry").doc(ninHash);
+  const [duplicate, registrySnap] = await Promise.all([
+    store.collection("seller_kyc").where("nin_hash", "==", ninHash).limit(5).get(),
+    registryRef.get()
+  ]);
   const duplicateOfOtherAccount = duplicate.docs.some(docSnap => docSnap.id !== user.uid);
-  if (duplicateOfOtherAccount) {
+  const registryOwnedByOther = registrySnap.exists && registrySnap.data().uid !== user.uid;
+  if (duplicateOfOtherAccount || registryOwnedByOther) {
     throw new ApiError(409, "duplicate_nin", "This NIN is already verified on another Swift Find account.");
   }
 
@@ -264,12 +282,16 @@ async function handleVerifyNin(request, response) {
     throw new ApiError(403, "rejected_underage", UNDERAGE_MESSAGE, { kyc_status: KYC_STATUS.REJECTED_UNDERAGE });
   }
 
+  const dobTimestamp = Timestamp.fromDate(parseDateOfBirth(verification.dateOfBirth) || new Date(verification.dateOfBirth));
   const record = {
     nin_hash: ninHash,
     verified_full_name: verification.fullName,
-    verified_dob: String(verification.dateOfBirth),
+    verified_dob: dobTimestamp,
     calculated_age: age,
     face_match_score: verification.faceMatchScore,
+    nin_slip_data_url: ninSlipImage,
+    nin_pattern_ok: true,
+    nin_registry_reserved: true,
     kyc_status: KYC_STATUS.VERIFIED,
     trust_status: TRUST_STATUS.PROBATION,
     is_google_verified: false,
@@ -277,6 +299,24 @@ async function handleVerifyNin(request, response) {
     kyc_verified_at: FieldValue.serverTimestamp()
   };
   await kycRef.set(record, { merge: true });
+  await registryRef.set({ uid: user.uid, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+  await store.collection("kyc_submissions").doc(user.uid).set({
+    uid: user.uid,
+    nin_hash: ninHash,
+    nin_last4: nin.slice(-4),
+    full_name: verification.fullName,
+    date_of_birth: dobTimestamp,
+    age_at_submission: age,
+    selfie_data_url: selfieImage,
+    nin_slip_data_url: ninSlipImage,
+    nin_pattern_ok: true,
+    nin_registry_reserved: true,
+    kyc_status: KYC_STATUS.VERIFIED,
+    verification_method: "nimc_provider",
+    nimc_verified: true,
+    created_at: FieldValue.serverTimestamp(),
+    updated_at: FieldValue.serverTimestamp()
+  }, { merge: true });
 
   const businessRefs = await findOwnerBusinessRefs(user.uid);
   if (businessRefs.length) {

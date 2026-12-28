@@ -107,8 +107,8 @@ window.showToast = function (title, message = "", type = "success") {
 
 const CATEGORIES = [
   "Auto Spare Parts & Accessories", "Auto Mechanic & Rewire", "Electricals & Solar Installation",
-  "Building Materials & Plumbing", "Phone & Laptop Repairs", "Fashion Designer & Tailor",
-  "Hair Salon & Barbing", "Catering & Event Planning", "Welding & Metal Fabrication",
+  "Building Materials & Plumbing", "Phone & Laptop Repairs", "Electronics & Gadgets", "Fashion Designer & Tailor",
+  "Hair Salon & Barbing", "Catering & Event Planning", "Restaurants & Food", "Welding & Metal Fabrication",
   "Carpentry & Furniture Making", "Aluminum & Glass Works", "POP & Interior Decoration",
   "Logistics, Dispatch & Haulage", "Generator Repair & Servicing", "AC & Refrigerator Technician",
   "Printing Press & Branding", "POS & Mobile Money Agent", "Pharmacy & Patent Medicine",
@@ -164,8 +164,9 @@ const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu",
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
 const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
-const ESCROW_FEE_RATE = 0.04;
-const ESCROW_PLATFORM_FEE_PERCENT = 4;
+const ESCROW_FEE_RATE = 0.025;
+const ESCROW_PLATFORM_FEE_PERCENT = 2.5;
+const ESCROW_FEE_CAP_NGN = 5000;
 const ESCROW_MIN_ITEM_NGN = 500;
 const ESCROW_MAX_ITEM_NGN = 5000000;
 const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
@@ -1317,11 +1318,11 @@ function initializeFirebaseAuth() {
       }
       if (!nav) return;
       if (user) {
-        nav.innerHTML = '<button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
+        nav.innerHTML = '<button type="button" onclick="openGuideManual(\'about\')" class="text-white text-xs font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button><button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
       } else {
-        nav.innerHTML = '<button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
+        nav.innerHTML = '<button type="button" onclick="openGuideManual(\'about\')" class="text-white text-xs font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button><button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
       }
     });
   }).catch((err) => {
@@ -1361,6 +1362,29 @@ window.showView = (v) => {
     loadProductsFeed();
   }
   if (v === "dashboard" && currentUser) loadUserDashboard();
+};
+
+window.openGuideManual = (tab = "about") => {
+  window.switchGuideTab(tab);
+  document.getElementById("guide-manual-modal")?.classList.remove("hidden");
+};
+
+window.closeGuideManual = () => {
+  document.getElementById("guide-manual-modal")?.classList.add("hidden");
+};
+
+window.switchGuideTab = (tab) => {
+  const active = ["about", "buyers", "sellers", "trust"].includes(tab) ? tab : "about";
+  document.querySelectorAll("[data-guide-panel]").forEach((panel) => {
+    panel.classList.toggle("hidden", panel.dataset.guidePanel !== active);
+  });
+  document.querySelectorAll("[data-guide-tab]").forEach((button) => {
+    const isActive = button.dataset.guideTab === active;
+    button.className = `guide-tab shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold ${
+      isActive ? "bg-emerald-600 text-white" : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+    }`;
+    button.setAttribute("aria-selected", isActive ? "true" : "false");
+  });
 };
 
 window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
@@ -1488,6 +1512,7 @@ function renderOwnerVerificationLevel(listing) {
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
   const ownerRef = await resolveOwnerBusinessRef();
+  const snap = await getDoc(ownerRef);
   if (ownerListingUnsubscribe) ownerListingUnsubscribe();
   ownerListingUnsubscribe = onSnapshot(ownerRef, (listingSnap) => {
     if (!listingSnap.exists()) return;
@@ -1578,7 +1603,7 @@ async function loadUserDashboard() {
     document.getElementById("referral-reward-panel")?.classList.add("hidden");
   }
   setupClaimVerification(claimRequest);
-  loadKycState();
+  loadKycState().then(() => refreshSellerPayouts());
 }
 
 window.startBusinessClaim = (businessId, name, hub, category) => {
@@ -4440,9 +4465,43 @@ function calculateAge(dateOfBirth) {
   return age;
 }
 
+function fakeNinReason(value) {
+  const nin = String(value || "").replace(/\D/g, "");
+  if (!/^\d{11}$/.test(nin)) return "Enter a valid 11-digit NIN.";
+  if (nin.startsWith("0")) return "A Nigerian NIN cannot start with 0.";
+  const digits = nin.split("").map(Number);
+  if (new Set(nin).size < 5) return "That NIN uses too few unique digits.";
+  if (digits.every(digit => digit === digits[0])) return "Repeated-digit NINs are not accepted.";
+  const ascending = digits.every((digit, index) => index === 0 || digit === (digits[index - 1] + 1) % 10);
+  const descending = digits.every((digit, index) => index === 0 || digit === (digits[index - 1] + 9) % 10);
+  if (ascending || descending) return "Sequential NIN patterns are not accepted.";
+  return "";
+}
+
+function assertPlausibleNin(value) {
+  const reason = fakeNinReason(value);
+  if (reason) throw new Error(reason);
+  return String(value || "").replace(/\D/g, "");
+}
+
 async function hashNin(nin) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${NIN_HASH_PEPPER}:${nin}`));
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function reserveNinHash(ninHash, existingHash = "") {
+  if (existingHash === ninHash || sellerKyc?.nin_hash === ninHash) return;
+  try {
+    await setDoc(doc(db, "nin_registry", ninHash), {
+      uid: currentUser.uid,
+      createdAt: serverTimestamp()
+    });
+  } catch (error) {
+    if (error?.code === "permission-denied") {
+      throw new Error("This NIN is already verified on another Swift Find account.");
+    }
+    throw error;
+  }
 }
 
 function normalizedName(value) {
@@ -4516,17 +4575,66 @@ window.previewSelfie = async (event) => {
   preview.classList.remove("hidden");
 };
 
+async function persistSparkKyc({ nin, fullName, dateOfBirth, selfieFile, ninSlipFile }) {
+  const selfie = await compressImageFile(selfieFile, 480, 0.6);
+  const ninSlip = await compressImageFile(ninSlipFile, 720, 0.55);
+  const ninHash = await hashNin(nin);
+  const submissionRef = doc(db, "kyc_submissions", currentUser.uid);
+  const sellerRef = doc(db, "seller_kyc", currentUser.uid);
+  const [submissionSnap, sellerSnap] = await Promise.all([getDoc(submissionRef), getDoc(sellerRef)]);
+  const previousSubmission = submissionSnap.exists() ? submissionSnap.data() : null;
+  const previousSeller = sellerSnap.exists() ? sellerSnap.data() : null;
+  await reserveNinHash(ninHash, previousSeller?.nin_hash || previousSubmission?.nin_hash || "");
+  const age = calculateAge(dateOfBirth);
+  await setDoc(submissionRef, {
+    uid: currentUser.uid,
+    nin_hash: ninHash,
+    nin_last4: nin.slice(-4),
+    full_name: fullName,
+    date_of_birth: Timestamp.fromDate(dateOfBirth),
+    age_at_submission: age,
+    selfie_data_url: selfie,
+    nin_slip_data_url: ninSlip,
+    nin_pattern_ok: true,
+    nin_registry_reserved: true,
+    kyc_status: "verified",
+    verification_method: "spark_dob_age_gate",
+    nimc_verified: false,
+    created_at: previousSubmission?.created_at || serverTimestamp(),
+    updated_at: serverTimestamp()
+  });
+  await setDoc(sellerRef, {
+    nin_hash: ninHash,
+    verified_full_name: fullName,
+    verified_dob: Timestamp.fromDate(dateOfBirth),
+    nin_slip_data_url: ninSlip,
+    kyc_status: "verified",
+    is_google_verified: false,
+    trust_status: "probation",
+    completed_escrow_count: Number(previousSeller?.completed_escrow_count || 0),
+    kyc_verified_at: serverTimestamp(),
+    verification_method: "spark_dob_age_gate",
+    nimc_verified: false,
+    nin_pattern_ok: true,
+    nin_registry_reserved: true,
+    createdAt: previousSeller?.createdAt || serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  return { ninHash, fullName, dateOfBirth, selfie, ninSlip, age };
+}
+
 window.submitNinVerification = async (event) => {
   event.preventDefault();
   if (!currentUser) {
     window.openAuth(false);
     return;
   }
-  const nin = String(document.getElementById("kyc-nin")?.value || "").replace(/\D/g, "");
+  const rawNin = String(document.getElementById("kyc-nin")?.value || "").replace(/\D/g, "");
   const fullName = String(document.getElementById("kyc-full-name")?.value || "").trim().replace(/\s+/g, " ");
   const dobValue = String(document.getElementById("kyc-dob")?.value || "");
-  if (!/^\d{11}$/.test(nin)) {
-    setInlineFeedback("kyc-feedback", "Enter your 11-digit NIN.");
+  const ninError = fakeNinReason(rawNin);
+  if (ninError) {
+    setInlineFeedback("kyc-feedback", ninError);
     return;
   }
   if (fullName.length < 3 || !/^[A-Za-z][A-Za-z .'-]{2,119}$/.test(fullName)) {
@@ -4547,48 +4655,34 @@ window.submitNinVerification = async (event) => {
     setInlineFeedback("kyc-feedback", "Registration denied: Sellers on Swift Find must be at least 17 years old.");
     return;
   }
-  const file = document.getElementById("kyc-selfie")?.files?.[0];
-  if (!file) {
+  if (sellerKyc?.kyc_status === "verified") {
+    setInlineFeedback("kyc-feedback", "Your NIN identity is already verified. Use Request Payout on a confirmed escrow sale.", "success");
+    return;
+  }
+  const selfieFile = document.getElementById("kyc-selfie")?.files?.[0];
+  const ninSlipFile = document.getElementById("kyc-nin-slip")?.files?.[0];
+  if (!selfieFile) {
     setInlineFeedback("kyc-feedback", "Upload a live selfie for your KYC record.");
+    return;
+  }
+  if (!ninSlipFile) {
+    setInlineFeedback("kyc-feedback", "Upload a photo of your official NIMC NIN slip or government ID.");
     return;
   }
   const button = document.getElementById("kyc-submit-btn");
   if (button) button.disabled = true;
-  setInlineFeedback("kyc-feedback", "Saving your KYC submission…", "success");
+  setInlineFeedback("kyc-feedback", "Saving your NIN identity and NIMC slip…", "success");
   try {
-    const selfie = await compressImageFile(file, 480, 0.6);
-    const ninHash = await hashNin(nin);
-    const submissionRef = doc(db, "kyc_submissions", currentUser.uid);
-    await setDoc(submissionRef, {
-      uid: currentUser.uid,
-      nin_hash: ninHash,
-      nin_last4: nin.slice(-4),
-      full_name: fullName,
-      date_of_birth: Timestamp.fromDate(dateOfBirth),
-      age_at_submission: age,
-      selfie_data_url: selfie,
-      kyc_status: "verified",
-      verification_method: "spark_dob_age_gate",
-      nimc_verified: false,
-      created_at: serverTimestamp(),
-      updated_at: serverTimestamp()
+    const identity = await persistSparkKyc({
+      nin: rawNin,
+      fullName,
+      dateOfBirth,
+      selfieFile,
+      ninSlipFile
     });
-    await setDoc(doc(db, "seller_kyc", currentUser.uid), {
-      nin_hash: ninHash,
-      verified_full_name: fullName,
-      verified_dob: Timestamp.fromDate(dateOfBirth),
-      kyc_status: "verified",
-      is_google_verified: false,
-      trust_status: "probation",
-      completed_escrow_count: 0,
-      kyc_verified_at: serverTimestamp(),
-      verification_method: "spark_dob_age_gate",
-      nimc_verified: false,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-    setInlineFeedback("kyc-feedback", `Age gate passed for ${fullName}. KYC saved; NIMC review is manual on Spark.`, "success");
+    setInlineFeedback("kyc-feedback", `Age gate passed for ${identity.fullName}. NIN slip, selfie and NIN hash saved for review.`, "success");
     await loadKycState();
+    await refreshSellerPayouts();
   } catch (error) {
     setInlineFeedback("kyc-feedback", error.message || "Could not save your KYC submission.");
   } finally {
@@ -4628,6 +4722,292 @@ window.savePayoutAccount = async (event) => {
     await loadKycState();
   } catch (error) {
     setInlineFeedback("payout-feedback", error.message || "Could not save that bank account.");
+  }
+};
+
+let sellerPayoutOrders = [];
+let activePayoutOrder = null;
+
+function payoutRequestStatusLabel(status) {
+  return {
+    pending_admin_release: "Pending admin release",
+    approved: "Approved",
+    released: "Released",
+    rejected: "Rejected"
+  }[status] || status || "";
+}
+
+function setPayoutGateFeedback(message, tone = "error") {
+  setInlineFeedback("payout-gate-feedback", message, tone);
+}
+
+window.closePayoutGate = () => {
+  document.getElementById("payout-gate-modal")?.classList.add("hidden");
+  activePayoutOrder = null;
+};
+
+async function refreshSellerPayouts() {
+  if (!currentUser) return;
+  const container = document.getElementById("seller-payout-orders");
+  if (!container) return;
+  try {
+    const ownerRef = await resolveOwnerBusinessRef();
+    const businessId = ownerRef.id;
+    const [ordersSnap, requestsSnap] = await Promise.all([
+      getDocs(query(
+        collection(db, "escrow_orders"),
+        where("businessId", "==", businessId),
+        where("status", "==", "ready_for_payout"),
+        limit(50)
+      )),
+      getDocs(query(
+        collection(db, "payout_requests"),
+        where("sellerUid", "==", currentUser.uid),
+        limit(50)
+      ))
+    ]);
+    const requestsByOrder = new Map(requestsSnap.docs.map(item => [item.id, { id: item.id, ...item.data() }]));
+    sellerPayoutOrders = ordersSnap.docs
+      .map(item => ({ id: item.id, ...item.data() }))
+      .sort((a, b) => timestampMillis(b.buyerConfirmedAt) - timestampMillis(a.buyerConfirmedAt))
+      .map(order => ({ ...order, payoutRequest: requestsByOrder.get(order.id) || null }));
+    renderSellerPayouts();
+  } catch (error) {
+    container.innerHTML = `<p class="text-xs text-rose-600">Could not load escrow sales: ${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderSellerPayouts() {
+  const container = document.getElementById("seller-payout-orders");
+  if (!container) return;
+  if (!sellerPayoutOrders.length) {
+    container.innerHTML = '<p class="text-xs text-slate-500">No buyer-confirmed escrow sales yet. When a buyer confirms receipt, the order appears here for payout.</p>';
+    return;
+  }
+  container.innerHTML = sellerPayoutOrders.map((order) => {
+    const item = Math.round(Number(order.itemPriceNgn || 0));
+    const fee = escrowFeeFor(item);
+    const request = order.payoutRequest;
+    const action = request
+      ? `<span class="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-extrabold text-slate-600">${escapeHtml(payoutRequestStatusLabel(request.status))}</span>`
+      : `<button type="button" onclick="openPayoutGate('${escapeHtml(order.id)}')" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-800">Request Payout</button>`;
+    return `
+      <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+        <div class="min-w-0">
+          <p class="truncate text-xs font-extrabold text-slate-900">${escapeHtml(order.itemTitle || order.businessName || "Escrow sale")}</p>
+          <p class="text-[11px] text-slate-500">Item ${formatNaira(item)} · fee ${formatNaira(fee)} · payout ${formatNaira(item)}</p>
+          <p class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · buyer confirmed</p>
+        </div>
+        ${action}
+      </div>`;
+  }).join("");
+}
+
+function payoutGateUsesVerifiedIdentity(kyc, submission) {
+  return Boolean(
+    kyc?.kyc_status === "verified"
+    && kyc.nin_hash
+    && kyc.verified_full_name
+    && submission?.selfie_data_url
+    && submission?.nin_slip_data_url
+  );
+}
+
+window.openPayoutGate = async (orderId) => {
+  const order = sellerPayoutOrders.find(item => item.id === orderId);
+  if (!order || !currentUser) return;
+  activePayoutOrder = order;
+  try {
+    const [kycSnap, submissionSnap] = await Promise.all([
+      getDoc(doc(db, "seller_kyc", currentUser.uid)),
+      getDoc(doc(db, "kyc_submissions", currentUser.uid))
+    ]);
+    const kyc = kycSnap.exists() ? kycSnap.data() : null;
+    const submission = submissionSnap.exists() ? submissionSnap.data() : null;
+    const bankComplete = Boolean(kyc?.payout_bank_code && kyc?.payout_account_number && kyc?.payout_account_name);
+    if (payoutGateUsesVerifiedIdentity(kyc, submission) && bankComplete) {
+      await createPayoutRequest(order, {
+        ninHash: kyc.nin_hash,
+        fullName: kyc.verified_full_name,
+        verifiedDob: kyc.verified_dob,
+        selfie: submission.selfie_data_url,
+        ninSlip: submission.nin_slip_data_url
+      }, {
+        bankCode: kyc.payout_bank_code,
+        accountNumber: kyc.payout_account_number,
+        accountName: kyc.payout_account_name
+      });
+      return;
+    }
+
+    const usesVerified = payoutGateUsesVerifiedIdentity(kyc, submission);
+    document.getElementById("payout-order-id").value = order.id;
+    document.getElementById("payout-order-summary").textContent = `${order.itemTitle || order.businessName || "Escrow sale"} · ${formatNaira(order.itemPriceNgn)}`;
+    document.getElementById("payout-summary-item").textContent = formatNaira(order.itemPriceNgn);
+    document.getElementById("payout-summary-fee").textContent = formatNaira(escrowFeeFor(order.itemPriceNgn));
+    document.getElementById("payout-summary-net").textContent = formatNaira(order.itemPriceNgn);
+    document.getElementById("payout-full-name").value = kyc?.verified_full_name || "";
+    document.getElementById("payout-dob").value = kyc?.verified_dob?.toDate
+      ? kyc.verified_dob.toDate().toISOString().slice(0, 10)
+      : "";
+    document.getElementById("payout-identity-fields").classList.toggle("hidden", usesVerified);
+    document.getElementById("payout-verified-note").classList.toggle("hidden", !usesVerified);
+    document.getElementById("payout-gate-bank-code").value = kyc?.payout_bank_code || "";
+    document.getElementById("payout-gate-account-number").value = kyc?.payout_account_number || "";
+    document.getElementById("payout-gate-account-name").value = kyc?.payout_account_name || kyc?.verified_full_name || "";
+    document.getElementById("payout-nin").value = "";
+    document.getElementById("payout-selfie").value = "";
+    document.getElementById("payout-nin-slip").value = "";
+    document.getElementById("payout-gate-feedback").classList.add("hidden");
+    document.getElementById("payout-gate-modal").classList.remove("hidden");
+  } catch (error) {
+    showToast("Payout Gate Error", error.message, "error");
+  }
+};
+
+async function createPayoutRequest(order, identity, bank) {
+  if (!currentUser) return;
+  const requestRef = doc(db, "payout_requests", order.id);
+  const existing = await getDoc(requestRef);
+  if (existing.exists()) {
+    showToast("Payout Already Requested", `Status: ${payoutRequestStatusLabel(existing.data().status)}.`, "success");
+    window.closePayoutGate();
+    await refreshSellerPayouts();
+    return;
+  }
+  const itemPriceNgn = Math.round(Number(order.itemPriceNgn || 0));
+  const feeNgn = escrowFeeFor(itemPriceNgn);
+  let verifiedDob = identity.verifiedDob;
+  if (!verifiedDob?.toDate) {
+    const dobDate = identity.dateOfBirth || (verifiedDob ? new Date(verifiedDob) : null);
+    if (!(dobDate instanceof Date) || Number.isNaN(dobDate.getTime())) {
+      throw new Error("Your verified date of birth is missing. Re-run the payout identity gate.");
+    }
+    verifiedDob = Timestamp.fromDate(dobDate);
+  }
+  await setDoc(requestRef, {
+    orderId: order.id,
+    businessId: order.businessId,
+    businessName: order.businessName || "",
+    buyerUid: order.buyerUid || "",
+    sellerUid: currentUser.uid,
+    itemPriceNgn,
+    feePercent: ESCROW_PLATFORM_FEE_PERCENT,
+    feeNgn,
+    sellerNetNgn: itemPriceNgn,
+    totalNgn: itemPriceNgn + feeNgn,
+    bank_code: bank.bankCode,
+    account_number: bank.accountNumber,
+    account_name: bank.accountName,
+    nin_hash: identity.ninHash,
+    verified_full_name: identity.fullName,
+    verified_dob: verifiedDob,
+    selfie_data_url: identity.selfie,
+    nin_slip_data_url: identity.ninSlip,
+    nimc_verified: false,
+    verification_method: "spark_payout_gate",
+    status: "pending_admin_release",
+    createdAt: serverTimestamp(),
+    requestedAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  window.closePayoutGate();
+  showToast("Payout Requested", `Admin release queued. Fee ${formatNaira(feeNgn)} · payout ${formatNaira(itemPriceNgn)}.`, "success");
+  await refreshSellerPayouts();
+}
+
+window.submitPayoutGate = async (event) => {
+  event.preventDefault();
+  if (!currentUser || !activePayoutOrder) return;
+  const order = activePayoutOrder;
+  const button = document.getElementById("payout-gate-submit");
+  if (button) button.disabled = true;
+  setPayoutGateFeedback("Checking payout identity…", "success");
+  try {
+    const [kycSnap, submissionSnap] = await Promise.all([
+      getDoc(doc(db, "seller_kyc", currentUser.uid)),
+      getDoc(doc(db, "kyc_submissions", currentUser.uid))
+    ]);
+    const kyc = kycSnap.exists() ? kycSnap.data() : null;
+    const submission = submissionSnap.exists() ? submissionSnap.data() : null;
+    const identityHidden = document.getElementById("payout-identity-fields").classList.contains("hidden");
+    let identity;
+    if (identityHidden && payoutGateUsesVerifiedIdentity(kyc, submission)) {
+      identity = {
+        ninHash: kyc.nin_hash,
+        fullName: kyc.verified_full_name,
+        verifiedDob: kyc.verified_dob,
+        selfie: submission.selfie_data_url,
+        ninSlip: submission.nin_slip_data_url
+      };
+    } else {
+      const nin = assertPlausibleNin(document.getElementById("payout-nin")?.value || "");
+      const fullName = String(document.getElementById("payout-full-name")?.value || "").trim().replace(/\s+/g, " ");
+      const dobValue = String(document.getElementById("payout-dob")?.value || "");
+      if (fullName.length < 3) throw new Error("Enter your full legal name as it appears on your NIN.");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dobValue)) throw new Error("Enter your date of birth.");
+      const dateOfBirth = new Date(`${dobValue}T00:00:00Z`);
+      if (Number.isNaN(dateOfBirth.getTime()) || dateOfBirth > new Date()) throw new Error("Enter a valid date of birth.");
+      if (calculateAge(dateOfBirth) < 17) {
+        throw new Error("Registration denied: Sellers on Swift Find must be at least 17 years old.");
+      }
+      const selfieFile = document.getElementById("payout-selfie")?.files?.[0];
+      const slipFile = document.getElementById("payout-nin-slip")?.files?.[0];
+      if (!selfieFile) throw new Error("Upload a live selfie for the payout gate.");
+      if (!slipFile) throw new Error("Upload your official NIMC NIN slip or government ID.");
+
+      if (kyc?.kyc_status === "verified" && kyc.nin_hash) {
+        const ninHash = await hashNin(nin);
+        if (ninHash !== kyc.nin_hash) throw new Error("That NIN does not match the identity already verified on this account.");
+        const selfie = await compressImageFile(selfieFile, 480, 0.6);
+        const ninSlip = await compressImageFile(slipFile, 720, 0.55);
+        const age = calculateAge(kyc.verified_dob?.toDate ? kyc.verified_dob.toDate() : dateOfBirth);
+        await setDoc(doc(db, "kyc_submissions", currentUser.uid), {
+          uid: currentUser.uid,
+          nin_hash: kyc.nin_hash,
+          nin_last4: nin.slice(-4),
+          full_name: kyc.verified_full_name,
+          date_of_birth: kyc.verified_dob,
+          age_at_submission: age,
+          selfie_data_url: selfie,
+          nin_slip_data_url: ninSlip,
+          nin_pattern_ok: true,
+          nin_registry_reserved: true,
+          kyc_status: "verified",
+          verification_method: "spark_dob_age_gate",
+          nimc_verified: false,
+          created_at: submission?.created_at || serverTimestamp(),
+          updated_at: serverTimestamp()
+        });
+        const verifiedDob = kyc.verified_dob?.toDate ? kyc.verified_dob : Timestamp.fromDate(dateOfBirth);
+        identity = { ninHash: kyc.nin_hash, fullName: kyc.verified_full_name, verifiedDob, dateOfBirth, selfie, ninSlip };
+      } else {
+        identity = await persistSparkKyc({ nin, fullName, dateOfBirth, selfieFile, ninSlipFile });
+        identity.verifiedDob = Timestamp.fromDate(dateOfBirth);
+      }
+      await loadKycState();
+    }
+
+    const bankCode = String(document.getElementById("payout-gate-bank-code")?.value || "").trim();
+    const accountNumber = String(document.getElementById("payout-gate-account-number")?.value || "").replace(/\D/g, "");
+    const accountName = String(document.getElementById("payout-gate-account-name")?.value || "").trim().replace(/\s+/g, " ");
+    if (!/^\d{3,6}$/.test(bankCode) || !/^\d{10}$/.test(accountNumber) || accountName.length < 3) {
+      throw new Error("Select your bank, enter a 10-digit NUBAN, and type the account name.");
+    }
+    if (normalizedName(accountName) !== normalizedName(identity.fullName)) {
+      throw new Error("The bank account name must match your verified NIN name.");
+    }
+    await updateDoc(doc(db, "seller_kyc", currentUser.uid), {
+      payout_bank_code: bankCode,
+      payout_account_number: accountNumber,
+      payout_account_name: accountName,
+      payout_verified_at: serverTimestamp()
+    });
+    await createPayoutRequest(order, identity, { bankCode, accountNumber, accountName });
+  } catch (error) {
+    setPayoutGateFeedback(error.message || "Could not request this payout.");
+  } finally {
+    if (button) button.disabled = false;
   }
 };
 
@@ -5033,7 +5413,7 @@ window.switchMarketplaceView = (view) => {
 };
 
 // ---------------------------------------------------------------------------
-// SwiftFind Escrow checkout (Paystack inline, 4% platform fee, release PIN)
+// SwiftFind Escrow checkout (Paystack inline, 2.5% platform fee capped at ₦5,000, release PIN)
 // ---------------------------------------------------------------------------
 
 const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
@@ -5052,8 +5432,8 @@ function generateEscrowPin() {
 }
 
 function escrowFeeFor(itemPriceNgn) {
-  // Floor keeps the client in lockstep with math.floor(itemPrice * 4 / 100) in firestore.rules.
-  return Math.floor(Number(itemPriceNgn) * ESCROW_FEE_RATE);
+  const price = Math.max(0, Math.round(Number(itemPriceNgn) || 0));
+  return Math.min(Math.round(price * ESCROW_FEE_RATE), ESCROW_FEE_CAP_NGN);
 }
 
 function rememberPendingEscrow(order) {
@@ -5163,7 +5543,7 @@ function setEscrowFeedback(message, tone = "error") {
 
 function updateEscrowSummary() {
   const feeLabel = document.getElementById("escrow-fee-label");
-  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}%)`;
+  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}% · max ₦${ESCROW_FEE_CAP_NGN.toLocaleString("en-NG")})`;
   const input = document.getElementById("escrow-item-price");
   const itemEl = document.getElementById("escrow-summary-item");
   const feeEl = document.getElementById("escrow-summary-fee");
@@ -5329,29 +5709,40 @@ window.renderAdminEscrowPayouts = async function () {
   const container = document.getElementById("admin-escrow-payouts");
   if (!container) return;
   try {
-    const snapshot = await getDocs(query(
-      collection(db, "escrow_orders"),
-      where("status", "in", ["ready_for_payout", "paid_in_escrow"]),
-      limit(40)
-    ));
+    const [snapshot, requestsSnap] = await Promise.all([
+      getDocs(query(
+        collection(db, "escrow_orders"),
+        where("status", "in", ["ready_for_payout", "paid_in_escrow"]),
+        limit(40)
+      )),
+      getDocs(query(
+        collection(db, "payout_requests"),
+        where("status", "==", "pending_admin_release"),
+        limit(100)
+      )).catch(() => ({ docs: [] }))
+    ]);
+    const payoutRequests = new Map(requestsSnap.docs.map(item => [item.id, item.data()]));
     const orders = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
       .sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
     if (!orders.length) {
       container.innerHTML = `<p class="text-xs text-slate-500 py-2">No escrow orders are waiting for payout.</p>`;
       return;
     }
-    container.innerHTML = orders.map((order) => `
+    container.innerHTML = orders.map((order) => {
+      const request = payoutRequests.get(order.id);
+      return `
       <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div class="min-w-0">
           <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(order.businessName || "Shop")} · ${escapeHtml(order.businessCity || "")}</div>
           <div class="text-[11px] text-slate-500">Item ₦${Number(order.itemPriceNgn || 0).toLocaleString("en-NG")} · fee ₦${Number(order.feeNgn || 0).toLocaleString("en-NG")} · ${escapeHtml(escrowStatusLabel(order.status))}</div>
+          ${request ? `<div class="text-[10px] text-emerald-700">Payout gate: ${escapeHtml(request.verified_full_name || "")} · ${escapeHtml(request.bank_code || "")} ****${escapeHtml(String(request.account_number || "").slice(-4))} · NIN slip + selfie on file</div>` : '<div class="text-[10px] text-amber-700">Seller payout gate not submitted yet.</div>'}
           <div class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · ${escapeHtml(order.buyerEmail || "")}</div>
         </div>
         ${order.status === "ready_for_payout"
-          ? `<button type="button" onclick="markEscrowPaidOut('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Mark Paid Out</button>`
+          ? `<button type="button" onclick="markEscrowPaidOut('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Release Payout</button>`
           : `<span class="text-[10px] font-bold text-amber-700">Awaiting buyer PIN</span>`}
-      </div>
-    `).join("");
+      </div>`;
+    }).join("");
   } catch (error) {
     container.innerHTML = `<p class="text-xs text-rose-600">Could not load escrow orders: ${escapeHtml(error.message)}</p>`;
   }
@@ -5364,10 +5755,20 @@ window.markEscrowPaidOut = async (orderId) => {
       status: "paid_out",
       paidOutAt: serverTimestamp()
     });
-    showToast("Payout Recorded", "The shop has been marked as paid.");
+    const requestRef = doc(db, "payout_requests", orderId);
+    const requestSnap = await getDoc(requestRef);
+    if (requestSnap.exists()) {
+      await updateDoc(requestRef, {
+        status: "released",
+        reviewedAt: serverTimestamp(),
+        paidAt: serverTimestamp(),
+        adminNote: "Released from SwiftFind admin escrow center"
+      });
+    }
+    showToast("Payout Released", "The seller payout was recorded and marked released.");
     window.renderAdminEscrowPayouts();
   } catch (error) {
-    showToast("Could Not Record Payout", error.message, "error");
+    showToast("Could Not Release Payout", error.message, "error");
   }
 };
 

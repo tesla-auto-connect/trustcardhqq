@@ -33,6 +33,25 @@ function isValidNin(value) {
   return /^\d{11}$/.test(sanitizeNin(value));
 }
 
+function fakeNinReason(value) {
+  const nin = sanitizeNin(value);
+  if (!/^\d{11}$/.test(nin)) return "Enter a valid 11-digit NIN.";
+  if (nin.startsWith("0")) return "A Nigerian NIN cannot start with 0.";
+  const digits = nin.split("").map(Number);
+  if (new Set(nin).size < 5) return "That NIN uses too few unique digits.";
+  if (digits.every(digit => digit === digits[0])) return "Repeated-digit NINs are not accepted.";
+  const ascending = digits.every((digit, index) => index === 0 || digit === (digits[index - 1] + 1) % 10);
+  const descending = digits.every((digit, index) => index === 0 || digit === (digits[index - 1] + 9) % 10);
+  if (ascending || descending) return "Sequential NIN patterns are not accepted.";
+  return "";
+}
+
+function assertPlausibleNin(value) {
+  const reason = fakeNinReason(value);
+  if (reason) throw new KycProviderError("fake_nin", reason);
+  return sanitizeNin(value);
+}
+
 function hashNin(nin, salt) {
   const cleanNin = sanitizeNin(nin);
   if (cleanNin.length !== 11) throw new KycProviderError("invalid_nin", "Enter a valid 11-digit NIN.");
@@ -218,6 +237,8 @@ module.exports = {
   KycProviderError,
   sanitizeNin,
   isValidNin,
+  fakeNinReason,
+  assertPlausibleNin,
   hashNin,
   parseDateOfBirth,
   calculateAge,

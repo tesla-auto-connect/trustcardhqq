@@ -2,8 +2,8 @@ const SITE_ORIGIN = "https://swiftfindhq.com.ng";
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
 const DIRECTORY_CATEGORIES = [
   "Auto Spare Parts & Accessories", "Auto Mechanic & Rewire", "Electricals & Solar Installation",
-  "Building Materials & Plumbing", "Phone & Laptop Repairs", "Fashion Designer & Tailor",
-  "Hair Salon & Barbing", "Catering & Event Planning", "Welding & Metal Fabrication",
+  "Building Materials & Plumbing", "Phone & Laptop Repairs", "Electronics & Gadgets", "Fashion Designer & Tailor",
+  "Hair Salon & Barbing", "Catering & Event Planning", "Restaurants & Food", "Welding & Metal Fabrication",
   "Carpentry & Furniture Making", "Aluminum & Glass Works", "POP & Interior Decoration",
   "Logistics, Dispatch & Haulage", "Generator Repair & Servicing", "AC & Refrigerator Technician",
   "Printing Press & Branding", "POS & Mobile Money Agent", "Pharmacy & Patent Medicine",

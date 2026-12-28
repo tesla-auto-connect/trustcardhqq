@@ -118,7 +118,7 @@ exports.payoutEscrowOnRelease = onDocumentUpdated("escrow_orders/{orderId}", asy
       reference: `ESCROW_PAYOUT_${orderId}`.slice(0, 90)
     });
 
-    const platformFeeNgn = Number.isInteger(Number(order.feeNgn)) ? Number(order.feeNgn) : plan.split.platformFeeNgn;
+    const platformFeeNgn = plan.split.platformFeeNgn;
     let platformFeeTransfer = null;
     let platformFeeRetained = true;
     const adminBank = String(process.env.ADMIN_PAYOUT_BANK_CODE || "").trim();
@@ -145,7 +145,7 @@ exports.payoutEscrowOnRelease = onDocumentUpdated("escrow_orders/{orderId}", asy
       paidOutAt: FieldValue.serverTimestamp(),
       payoutStatus: PAYOUT_STATUS.PAID,
       payoutCompletedAt: FieldValue.serverTimestamp(),
-      platformFeePercent: feePercent,
+      platformFeePercent: plan.split.platformFeePercent,
       platformFeeNgn,
       sellerPayoutNgn: plan.split.sellerNetNgn,
       sellerRecipientCode: sellerRecipient.recipient_code,

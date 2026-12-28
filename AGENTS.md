@@ -6,7 +6,8 @@ buyer products feed.
 
 ## Layout
 
-- `index.html` — single-page UI (directory, auth, dashboard, products feed, modals).
+- `index.html` — single-page UI (directory, auth, dashboard, products feed,
+  Guide Manual tabs, escrow, KYC and payout-gate modals).
 - `owner.js` — ES module for all client behaviour: auth, directory rendering,
   dashboard, KYC UI, inventory, claims, products feed, Paystack escrow.
 - `functions/` — optional Node domain logic retained for tests and future Blaze
@@ -24,7 +25,7 @@ buyer products feed.
 ```bash
 cd functions
 npm install
-npm test                 # node:test suite (66 tests)
+npm test                 # node:test suite (68 tests)
 node --check index.js    # syntax smoke
 firebase deploy --only firestore:rules
 firebase deploy --only hosting
@@ -37,15 +38,22 @@ Firebase web SDK config already embedded in `owner.js`.
 
 ## Invariants
 
-- Escrow fee is 4%: `ESCROW_FEE_RATE = 0.04` in `owner.js`,
-  `math.floor(itemPrice * 4 / 100)` in `firestore.rules`, and
-  `ESCROW_PLATFORM_FEE_PERCENT=4`. Change all three together.
+- Escrow fee is 2.5% capped at ₦5,000: `ESCROW_FEE_RATE = 0.025` in
+  `owner.js`, the capped fee function in `firestore.rules`, and
+  `ESCROW_PLATFORM_FEE_PERCENT=2.5`. Change all together.
 - Escrow range is NGN 500–5,000,000; buyer pays item + fee, seller receives item.
+- The 2.5% fee is rounded to the nearest naira and capped at ₦5,000 in client,
+  Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
 - The Spark plan is the deployment target: browser code talks straight to
   Firestore and Paystack; there is no `/api/**` rewrite and no functions deploy.
 - Clients write `products`, `seller_kyc`, `kyc_submissions`, `claim_requests`,
-  and lead counters directly, constrained by `firestore.rules`. Raw NIN is
-  never stored; `kyc_submissions/{uid}` keeps a peppered SHA-256 hash.
+  `payout_requests`, and lead counters directly, constrained by `firestore.rules`.
+  Raw NIN is never stored; `kyc_submissions/{uid}` keeps a peppered SHA-256 hash
+  plus selfie/NIN-slip evidence. `nin_registry/{hash}` makes a NIN single-use.
+- Payout gate: confirmed escrow sales show in the seller dashboard. Verified
+  sellers can request payout in one click; otherwise the gate collects NIN,
+  selfie, NIMC slip and a NIN-name-matched bank account. Spark records the
+  request for admin release; Blaze uses `verifyNinAndReleasePayout`.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
 - Business counters (`lead_clicks`, `completed_escrow_count`, `trust_status`,
@@ -55,3 +63,5 @@ Firebase web SDK config already embedded in `owner.js`.
   7 days auto-suspends the shop and flags its products.
 - Secrets live in `.env` / `.env.local` / `functions/.env` (gitignored). Only
   `.env.example` files are committed.
+- `firestore.indexes.json` holds the composite index for seller escrow-sales
+  queries (`businessId` + `status`); deploy it with rules.

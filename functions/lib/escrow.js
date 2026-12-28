@@ -1,4 +1,5 @@
-const DEFAULT_PLATFORM_FEE_PERCENT = 4;
+const DEFAULT_PLATFORM_FEE_PERCENT = 2.5;
+const MAX_PLATFORM_FEE_NGN = 5000;
 
 const PAYOUT_STATUS = Object.freeze({
   PENDING: "pending",
@@ -24,7 +25,7 @@ function computeEscrowSplit(itemPriceNgn, feePercent = DEFAULT_PLATFORM_FEE_PERC
     throw new Error("Escrow item price must be a positive whole naira amount.");
   }
   const percent = resolvePlatformFeePercent(feePercent);
-  const platformFeeNgn = Math.floor((itemPrice * percent) / 100);
+  const platformFeeNgn = Math.min(Math.round((itemPrice * percent) / 100), MAX_PLATFORM_FEE_NGN);
   return {
     itemPriceNgn: itemPrice,
     platformFeePercent: percent,
@@ -65,6 +66,7 @@ function buildPayoutPlan({ order, sellerKyc, feePercent = DEFAULT_PLATFORM_FEE_P
 
 module.exports = {
   DEFAULT_PLATFORM_FEE_PERCENT,
+  MAX_PLATFORM_FEE_NGN,
   PAYOUT_STATUS,
   resolvePlatformFeePercent,
   computeEscrowSplit,

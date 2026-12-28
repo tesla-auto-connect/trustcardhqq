@@ -36,6 +36,12 @@ const AREAS = [
   { area: "Surulere", state: "Lagos", bbox: [6.46, 3.31, 6.53, 3.38] },
   { area: "Victoria Island", state: "Lagos", bbox: [6.4, 3.39, 6.47, 3.46] },
   { area: "Ajah", state: "Lagos", bbox: [6.43, 3.52, 6.5, 3.63] },
+  { area: "Oshodi", state: "Lagos", bbox: [6.54, 3.31, 6.58, 3.36] },
+  { area: "Mushin", state: "Lagos", bbox: [6.52, 3.33, 6.56, 3.38] },
+  { area: "Ikorodu", state: "Lagos", bbox: [6.58, 3.48, 6.65, 3.56] },
+  { area: "Festac", state: "Lagos", bbox: [6.46, 3.27, 6.49, 3.32] },
+  { area: "Agege", state: "Lagos", bbox: [6.61, 3.31, 6.65, 3.36] },
+  { area: "Alaba", state: "Lagos", bbox: [6.46, 3.26, 6.48, 3.29] },
   { area: "Abuja", state: "Federal Capital Territory", bbox: [8.95, 7.3, 9.2, 7.55] },
   { area: "Port Harcourt", state: "Rivers", bbox: [4.72, 6.92, 4.88, 7.1] },
   { area: "Ibadan", state: "Oyo", bbox: [7.28, 3.8, 7.48, 4.0] },
@@ -51,9 +57,9 @@ const AMENITY_TAGS = ["pharmacy", "car_repair", "restaurant", "fast_food", "cafe
 const CRAFT_TAGS = ["electronics_repair", "carpenter", "car_repair"];
 
 const CATEGORY_BY_TAG = {
-  "shop:mobile_phone": "Phone & Laptop Repairs",
-  "shop:computer": "Phone & Laptop Repairs",
-  "shop:electronics": "Phone & Laptop Repairs",
+  "shop:mobile_phone": "Electronics & Gadgets",
+  "shop:computer": "Electronics & Gadgets",
+  "shop:electronics": "Electronics & Gadgets",
   "shop:supermarket": "Supermarket & Provisions",
   "shop:convenience": "Supermarket & Provisions",
   "shop:grocery": "Supermarket & Provisions",
@@ -70,9 +76,9 @@ const CATEGORY_BY_TAG = {
   "shop:shoes": "Shoe Making & Leather Works",
   "amenity:pharmacy": "Pharmacy & Patent Medicine",
   "amenity:car_repair": "Auto Mechanic & Rewire",
-  "amenity:restaurant": "Catering & Event Planning",
-  "amenity:fast_food": "Catering & Event Planning",
-  "amenity:cafe": "Catering & Event Planning",
+  "amenity:restaurant": "Restaurants & Food",
+  "amenity:fast_food": "Restaurants & Food",
+  "amenity:cafe": "Restaurants & Food",
   "craft:electronics_repair": "Phone & Laptop Repairs",
   "craft:carpenter": "Carpentry & Furniture Making",
   "craft:car_repair": "Auto Mechanic & Rewire"

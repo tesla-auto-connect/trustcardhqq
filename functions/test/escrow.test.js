@@ -8,26 +8,33 @@ const {
   normalizePayoutAccount
 } = require("../lib/escrow");
 
-test("platform fee defaults to four percent", () => {
-  assert.equal(resolvePlatformFeePercent(undefined), 4);
-  assert.equal(resolvePlatformFeePercent("4"), 4);
+test("platform fee defaults to two and a half percent", () => {
+  assert.equal(resolvePlatformFeePercent(undefined), 2.5);
+  assert.equal(resolvePlatformFeePercent("2.5"), 2.5);
   assert.equal(resolvePlatformFeePercent("3"), 3);
-  assert.equal(resolvePlatformFeePercent("abc"), 4);
-  assert.equal(resolvePlatformFeePercent(-2), 4);
+  assert.equal(resolvePlatformFeePercent("abc"), 2.5);
+  assert.equal(resolvePlatformFeePercent(-2), 2.5);
 });
 
 test("escrow split keeps the buyer fee in the admin account", () => {
-  const split = computeEscrowSplit(100000, 4);
-  assert.equal(split.platformFeeNgn, 4000);
+  const split = computeEscrowSplit(100000, 2.5);
+  assert.equal(split.platformFeeNgn, 2500);
   assert.equal(split.sellerNetNgn, 100000);
-  assert.equal(split.buyerTotalNgn, 104000);
-  assert.equal(split.platformFeePercent, 4);
+  assert.equal(split.buyerTotalNgn, 102500);
+  assert.equal(split.platformFeePercent, 2.5);
 });
 
-test("escrow split floors fractional naira fees", () => {
-  const split = computeEscrowSplit(12345, 4);
-  assert.equal(split.platformFeeNgn, 493);
-  assert.equal(split.buyerTotalNgn, 12838);
+test("escrow split rounds fractional naira fees", () => {
+  const split = computeEscrowSplit(12345, 2.5);
+  assert.equal(split.platformFeeNgn, 309);
+  assert.equal(split.buyerTotalNgn, 12654);
+});
+
+test("escrow fee is capped at five thousand naira", () => {
+  const split = computeEscrowSplit(900000, 2.5);
+  assert.equal(split.platformFeeNgn, 5000);
+  assert.equal(split.sellerNetNgn, 900000);
+  assert.equal(split.buyerTotalNgn, 905000);
 });
 
 test("escrow split rejects invalid item prices", () => {
@@ -61,10 +68,10 @@ test("payout plans block unverified sellers and missing bank details", () => {
       payout_account_number: "0123456789",
       payout_account_name: "ADA OBI"
     },
-    feePercent: 4
+    feePercent: 2.5
   });
   assert.equal(plan.ok, true);
-  assert.equal(plan.split.platformFeeNgn, 2000);
+  assert.equal(plan.split.platformFeeNgn, 1250);
   assert.equal(plan.account.bankCode, "058");
 });
 

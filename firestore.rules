@@ -373,7 +373,7 @@ service cloud.firestore {
         request.resource.data.last_lead_click_at == request.time;
     }
 
-    function validKycSubmission(uid) {
+    function validKycSubmissionFields(uid) {
       return signedIn() &&
         uid == request.auth.uid &&
         request.resource.data.uid == request.auth.uid &&
@@ -392,18 +392,35 @@ service cloud.firestore {
         request.resource.data.kyc_status in ["verified", "pending_review"] &&
         request.resource.data.verification_method == "spark_dob_age_gate" &&
         request.resource.data.nimc_verified == false &&
+        request.resource.data.nin_pattern_ok == true &&
+        request.resource.data.nin_registry_reserved == true &&
         request.resource.data.selfie_data_url is string &&
-        request.resource.data.selfie_data_url.size() <= 400000 &&
-        request.resource.data.created_at == request.time &&
-        request.resource.data.updated_at == request.time &&
+        request.resource.data.selfie_data_url.size() >= 100 &&
+        request.resource.data.selfie_data_url.size() <= 700000 &&
+        request.resource.data.nin_slip_data_url is string &&
+        request.resource.data.nin_slip_data_url.size() >= 100 &&
+        request.resource.data.nin_slip_data_url.size() <= 700000 &&
         request.resource.data.keys().hasOnly([
           "uid", "nin_hash", "nin_last4", "full_name", "date_of_birth",
-          "age_at_submission", "selfie_data_url", "kyc_status",
+          "age_at_submission", "selfie_data_url", "nin_slip_data_url",
+          "nin_pattern_ok", "nin_registry_reserved", "kyc_status",
           "verification_method", "nimc_verified", "created_at", "updated_at"
         ]);
     }
 
-    function validSellerKycRecord(uid) {
+    function validKycSubmissionCreate(uid) {
+      return validKycSubmissionFields(uid) &&
+        request.resource.data.created_at == request.time &&
+        request.resource.data.updated_at == request.time;
+    }
+
+    function validKycSubmissionUpdate(uid) {
+      return validKycSubmissionFields(uid) &&
+        request.resource.data.created_at == resource.data.created_at &&
+        request.resource.data.updated_at == request.time;
+    }
+
+    function validSellerKycFields(uid) {
       return signedIn() &&
         uid == request.auth.uid &&
         exists(/databases/$(database)/documents/kyc_submissions/$(uid)) &&
@@ -411,6 +428,7 @@ service cloud.firestore {
         request.resource.data.nin_hash == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.nin_hash &&
         request.resource.data.verified_full_name == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.full_name &&
         request.resource.data.verified_dob == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.date_of_birth &&
+        request.resource.data.nin_slip_data_url == get(/databases/$(database)/documents/kyc_submissions/$(uid)).data.nin_slip_data_url &&
         request.resource.data.kyc_status == "verified" &&
         request.resource.data.is_google_verified == false &&
         request.resource.data.trust_status == "probation" &&
@@ -419,14 +437,27 @@ service cloud.firestore {
         request.resource.data.kyc_verified_at == request.time &&
         request.resource.data.verification_method == "spark_dob_age_gate" &&
         request.resource.data.nimc_verified == false &&
-        request.resource.data.createdAt == request.time &&
-        request.resource.data.updatedAt == request.time &&
+        request.resource.data.nin_pattern_ok == true &&
+        request.resource.data.nin_registry_reserved == true &&
         request.resource.data.keys().hasOnly([
-          "nin_hash", "verified_full_name", "verified_dob", "kyc_status",
-          "is_google_verified", "trust_status", "completed_escrow_count",
-          "kyc_verified_at", "verification_method", "nimc_verified",
+          "nin_hash", "verified_full_name", "verified_dob", "nin_slip_data_url",
+          "kyc_status", "is_google_verified", "trust_status",
+          "completed_escrow_count", "kyc_verified_at", "verification_method",
+          "nimc_verified", "nin_pattern_ok", "nin_registry_reserved",
           "createdAt", "updatedAt"
         ]);
+    }
+
+    function validSellerKycCreate(uid) {
+      return validSellerKycFields(uid) &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.updatedAt == request.time;
+    }
+
+    function validSellerKycUpdate(uid) {
+      return validSellerKycFields(uid) &&
+        request.resource.data.createdAt == resource.data.createdAt &&
+        request.resource.data.updatedAt == request.time;
     }
 
     function validPayoutAccountUpdate(uid) {
@@ -595,16 +626,29 @@ service cloud.firestore {
     // client keeps a salted SHA-256 hash plus the last four digits for review.
     match /kyc_submissions/{uid} {
       allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
-      allow create, update: if validKycSubmission(uid);
+      allow create: if validKycSubmissionCreate(uid);
+      allow update: if validKycSubmissionUpdate(uid);
       allow delete: if isAdmin();
+    }
+
+    // One NIN hash can belong to only one account. The client reserves this
+    // document before publishing KYC; duplicate creates fail closed.
+    match /nin_registry/{ninHash} {
+      allow read: if isAdmin() || (signedIn() && resource.data.get('uid', '') == request.auth.uid);
+      allow create: if signedIn() &&
+        ninHash.matches('^[a-f0-9]{64}$') &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.keys().hasOnly(["uid", "createdAt"]);
+      allow update, delete: if false;
     }
 
     // Owners can publish their age-gated KYC summary and lock a payout account
     // whose name matches the verified NIN name.
     match /seller_kyc/{uid} {
       allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
-      allow create: if validSellerKycRecord(uid);
-      allow update: if validSellerKycRecord(uid) || validPayoutAccountUpdate(uid);
+      allow create: if validSellerKycCreate(uid);
+      allow update: if validSellerKycUpdate(uid) || validPayoutAccountUpdate(uid);
       allow delete: if isAdmin();
     }
 
@@ -749,6 +793,13 @@ service cloud.firestore {
     // Buyer-funded escrow. The buyer pays through Paystack, the order is written
     // with a hashed 4-digit release PIN, and only the paying account can release
     // the payout to the shop. Admins record the payout afterwards.
+    // 2.5% platform fee, rounded to the nearest naira and capped at ₦5,000.
+    function escrowPlatformFee(amount) {
+      return math.floor((amount * 25 + 500) / 1000) > 5000
+        ? 5000
+        : math.floor((amount * 25 + 500) / 1000);
+    }
+
     function validEscrowOrderCreate(orderId) {
       return signedIn() &&
         orderId.matches('^[A-Za-z0-9]{10,60}$') &&
@@ -761,7 +812,7 @@ service cloud.firestore {
         request.resource.data.itemPriceNgn >= 500 &&
         request.resource.data.itemPriceNgn <= 5000000 &&
         request.resource.data.feeNgn is int &&
-        request.resource.data.feeNgn == math.floor(request.resource.data.itemPriceNgn * 4 / 100) &&
+        request.resource.data.feeNgn == escrowPlatformFee(request.resource.data.itemPriceNgn) &&
         request.resource.data.totalNgn is int &&
         request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
         request.resource.data.currency == "NGN" &&
@@ -808,11 +859,89 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "paidOutAt"]);
     }
 
+    function escrowSellerRead() {
+      return signedIn() &&
+        resource.data.status in ["ready_for_payout", "paid_out"] &&
+        businessExists(resource.data.businessId) &&
+        get(/databases/$(database)/documents/businesses/$(resource.data.businessId)).data.get('ownerUid', '') == request.auth.uid;
+    }
+
     match /escrow_orders/{orderId} {
       allow read: if isAdmin() ||
-        (signedIn() && resource.data.get('buyerUid', '') == request.auth.uid);
+        (signedIn() && resource.data.get('buyerUid', '') == request.auth.uid) ||
+        escrowSellerRead();
       allow create: if validEscrowOrderCreate(orderId);
       allow update: if escrowBuyerRelease() || escrowAdminPayout();
+      allow delete: if false;
+    }
+
+    // Sellers submit the Spark payout gate here after buyer confirmation. The
+    // document id is the escrow order id, which makes duplicate requests fail.
+    function validPayoutRequestCreate(requestId) {
+      return signedIn() &&
+        requestId.matches('^[A-Za-z0-9]{10,60}$') &&
+        request.resource.data.orderId == requestId &&
+        request.resource.data.sellerUid == request.auth.uid &&
+        exists(/databases/$(database)/documents/escrow_orders/$(requestId)) &&
+        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.status == "ready_for_payout" &&
+        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.businessId == request.resource.data.businessId &&
+        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.buyerUid == request.resource.data.buyerUid &&
+        businessExists(request.resource.data.businessId) &&
+        get(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)).data.get('ownerUid', '') == request.auth.uid &&
+        exists(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.kyc_status == "verified" &&
+        request.resource.data.nin_hash == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.nin_hash &&
+        request.resource.data.verified_full_name == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.verified_full_name &&
+        request.resource.data.account_name.lower() == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.verified_full_name.lower() &&
+        request.resource.data.itemPriceNgn is int &&
+        request.resource.data.itemPriceNgn >= 500 &&
+        request.resource.data.itemPriceNgn <= 5000000 &&
+        request.resource.data.feePercent == 2.5 &&
+        request.resource.data.feeNgn is int &&
+        request.resource.data.feeNgn == escrowPlatformFee(request.resource.data.itemPriceNgn) &&
+        request.resource.data.sellerNetNgn is int &&
+        request.resource.data.sellerNetNgn == request.resource.data.itemPriceNgn &&
+        request.resource.data.totalNgn is int &&
+        request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
+        request.resource.data.bank_code is string &&
+        request.resource.data.bank_code.matches('^[0-9]{3,6}$') &&
+        request.resource.data.account_number is string &&
+        request.resource.data.account_number.matches('^[0-9]{10}$') &&
+        request.resource.data.account_name is string &&
+        request.resource.data.account_name.size() >= 3 &&
+        request.resource.data.account_name.size() <= 120 &&
+        request.resource.data.selfie_data_url is string &&
+        request.resource.data.selfie_data_url.size() >= 100 &&
+        request.resource.data.selfie_data_url.size() <= 700000 &&
+        request.resource.data.nin_slip_data_url is string &&
+        request.resource.data.nin_slip_data_url.size() >= 100 &&
+        request.resource.data.nin_slip_data_url.size() <= 700000 &&
+        request.resource.data.verified_dob is timestamp &&
+        request.resource.data.nimc_verified == false &&
+        request.resource.data.verification_method == "spark_payout_gate" &&
+        request.resource.data.status == "pending_admin_release" &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.requestedAt == request.time &&
+        request.resource.data.updatedAt == request.time &&
+        request.resource.data.keys().hasOnly([
+          "orderId", "businessId", "businessName", "buyerUid", "sellerUid",
+          "itemPriceNgn", "feePercent", "feeNgn", "sellerNetNgn", "totalNgn",
+          "bank_code", "account_number", "account_name", "nin_hash",
+          "verified_full_name", "verified_dob", "selfie_data_url",
+          "nin_slip_data_url", "nimc_verified", "verification_method",
+          "status", "createdAt", "requestedAt", "updatedAt"
+        ]);
+    }
+
+    match /payout_requests/{requestId} {
+      allow read: if isAdmin() ||
+        (signedIn() && (resource == null || resource.data.get('sellerUid', '') == request.auth.uid));
+      allow create: if validPayoutRequestCreate(requestId);
+      allow update: if isAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "reviewedAt", "paidAt", "adminNote", "paystackTransferCode"
+        ]) &&
+        request.resource.data.status in ["pending_admin_release", "approved", "released", "rejected"];
       allow delete: if false;
     }
 

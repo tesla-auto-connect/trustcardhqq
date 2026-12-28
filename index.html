@@ -60,9 +60,9 @@
       <div class="cursor-pointer" onclick="showView('home')">
         <span class="font-extrabold text-xl tracking-tight">Swift Find</span>
       </div>
-      <div id="nav-actions" class="flex items-center gap-2">
-        <button onclick="if(window.openAuth){openAuth(false)}else{document.getElementById('view-home')?.classList.add('hidden');document.getElementById('view-auth')?.classList.remove('hidden');}" class="...">Log In</button>
-      
+      <div id="nav-actions" class="flex items-center gap-1.5 sm:gap-2">
+        <button type="button" onclick="openGuideManual('about')" class="text-white text-xs md:text-sm font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button>
+        <button onclick="if(window.openAuth){openAuth(false)}else{document.getElementById('view-home')?.classList.add('hidden');document.getElementById('view-auth')?.classList.remove('hidden');}" class="text-white text-xs md:text-sm font-bold px-2.5 py-2">Log In</button>
         <button onclick="startAddBusinessFlow()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs md:text-sm font-bold px-4 py-2 rounded-lg shadow transition">
           + List Business Free
         </button>
@@ -370,7 +370,7 @@
         <h2 class="text-sm font-extrabold text-slate-900">Seller Identity &amp; Payout Verification</h2>
         <span id="kyc-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Unverified</span>
       </div>
-      <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Submit your 11-digit NIN, full name, date of birth and selfie to unlock inventory posting. Sellers must be at least 17 years old.</p>
+      <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Submit your 11-digit NIN, full name, date of birth, live selfie and NIMC NIN slip to unlock inventory posting. Sellers must be at least 17 years old.</p>
 
       <form id="kyc-form" onsubmit="submitNinVerification(event)" class="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
         <label class="block text-xs font-bold text-slate-700">11-digit NIN
@@ -385,6 +385,10 @@
         <label class="block text-xs font-bold text-slate-700">Live selfie
           <input id="kyc-selfie" type="file" accept="image/*" capture="user" required onchange="previewSelfie(event)" class="mt-1 w-full text-xs" />
           <img id="kyc-selfie-preview" class="mt-2 hidden h-20 w-20 rounded-full border object-cover" alt="Selfie preview" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Official NIMC NIN slip / Government ID
+          <input id="kyc-nin-slip" type="file" accept="image/*" required class="mt-1 w-full text-xs" />
+          <span class="mt-1 block text-[10px] font-normal text-slate-500">Compressed photo of your NIN slip or government ID card.</span>
         </label>
         <p id="kyc-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
         <button id="kyc-submit-btn" type="submit" class="md:col-span-2 rounded-xl bg-[#0B132B] py-2.5 text-xs font-extrabold text-white hover:bg-slate-800">Save NIN KYC Submission</button>
@@ -527,6 +531,18 @@
         <div id="my-products-list" class="mt-3 space-y-2">
           <p class="text-xs text-slate-500">Loading your inventory…</p>
         </div>
+      </div>
+    </section>
+
+    <!-- SELLER ESCROW SALES & PAYOUT GATE -->
+    <section id="seller-payout-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Escrow sales and payouts">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">Escrow Sales &amp; Payouts</h2>
+        <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-800">2.5% fee · max ₦5,000</span>
+      </div>
+      <p class="mt-1 text-[11px] text-slate-500">Buyer-confirmed escrow orders appear here. Complete the payout identity gate once, then request payment to your NIN-matched bank account.</p>
+      <div id="seller-payout-orders" class="mt-3 space-y-2">
+        <p class="text-xs text-slate-500">Loading escrow sales…</p>
       </div>
     </section>
 
@@ -803,9 +819,11 @@
       <a href="/category/electricals-solar-installation" class="text-emerald-600 hover:underline">Electricals &amp; Solar Installation</a>
       <a href="/category/building-materials-plumbing" class="text-emerald-600 hover:underline">Building Materials &amp; Plumbing</a>
       <a href="/category/phone-laptop-repairs" class="text-emerald-600 hover:underline">Phone &amp; Laptop Repairs</a>
+      <a href="/category/electronics-gadgets" class="text-emerald-600 hover:underline">Electronics &amp; Gadgets</a>
       <a href="/category/fashion-designer-tailor" class="text-emerald-600 hover:underline">Fashion Designer &amp; Tailor</a>
       <a href="/category/hair-salon-barbing" class="text-emerald-600 hover:underline">Hair Salon &amp; Barbing</a>
       <a href="/category/catering-event-planning" class="text-emerald-600 hover:underline">Catering &amp; Event Planning</a>
+      <a href="/category/restaurants-food" class="text-emerald-600 hover:underline">Restaurants &amp; Food</a>
       <a href="/category/welding-metal-fabrication" class="text-emerald-600 hover:underline">Welding &amp; Metal Fabrication</a>
       <a href="/category/carpentry-furniture-making" class="text-emerald-600 hover:underline">Carpentry &amp; Furniture Making</a>
       <a href="/category/aluminum-glass-works" class="text-emerald-600 hover:underline">Aluminum &amp; Glass Works</a>
@@ -842,6 +860,8 @@
     <a href="mailto:support@swiftfindhq.com.ng" class="text-emerald-600 hover:underline font-semibold">Email Us</a>
     <span>•</span>
     <a href="javascript:void(0)" onclick="showEscrowConfirm()" class="text-emerald-600 hover:underline font-semibold">Confirm Escrow Release</a>
+    <span>•</span>
+    <a href="javascript:void(0)" onclick="openGuideManual('about')" class="text-emerald-600 hover:underline font-semibold">Guide Manual</a>
   </div>
 </footer>
 
@@ -1135,6 +1155,151 @@
   </div>
 </div>
 
+<!-- GUIDE MANUAL MODAL -->
+<div id="guide-manual-modal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="guide-manual-title">
+  <div class="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+    <div class="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+      <div>
+        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Swift Find</span>
+        <h2 id="guide-manual-title" class="text-lg font-extrabold text-slate-900">Guide Manual</h2>
+        <p class="mt-0.5 text-[11px] text-slate-500">Everything buyers and sellers need, in one place.</p>
+      </div>
+      <button type="button" onclick="closeGuideManual()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close guide manual">✕</button>
+    </div>
+    <div class="flex gap-1 overflow-x-auto border-b border-slate-100 px-3 py-2" role="tablist" aria-label="Guide manual sections">
+      <button type="button" data-guide-tab="about" onclick="switchGuideTab('about')" class="guide-tab shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold">About</button>
+      <button type="button" data-guide-tab="buyers" onclick="switchGuideTab('buyers')" class="guide-tab shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold">Buyer Guide</button>
+      <button type="button" data-guide-tab="sellers" onclick="switchGuideTab('sellers')" class="guide-tab shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold">Seller &amp; Shop</button>
+      <button type="button" data-guide-tab="trust" onclick="switchGuideTab('trust')" class="guide-tab shrink-0 rounded-lg px-3 py-2 text-xs font-extrabold">Trust &amp; Anti-Fraud</button>
+    </div>
+    <div class="overflow-y-auto px-5 py-4 text-slate-700">
+      <section data-guide-panel="about" class="space-y-3">
+        <h3 class="text-base font-extrabold text-slate-900">About Swift Find</h3>
+        <p class="text-sm leading-relaxed">Swift Find connects Nigerians to verified repair technicians, gadget stores, and local shops. Search the directory, chat directly on WhatsApp, or pay safely through SwiftFind Escrow so your money stays protected until you inspect and receive what you ordered.</p>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <div class="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><p class="text-xs font-extrabold text-emerald-900">Verified shops</p><p class="mt-1 text-[11px] text-emerald-800">NIN, age and bank-name checks reduce impersonation.</p></div>
+          <div class="rounded-xl border border-blue-100 bg-blue-50 p-3"><p class="text-xs font-extrabold text-blue-900">Direct contact</p><p class="mt-1 text-[11px] text-blue-800">WhatsApp and Call Direct buttons reach real mobile numbers.</p></div>
+          <div class="rounded-xl border border-amber-100 bg-amber-50 p-3"><p class="text-xs font-extrabold text-amber-900">Escrow safety</p><p class="mt-1 text-[11px] text-amber-800">Funds release only after the buyer confirms receipt.</p></div>
+        </div>
+      </section>
+      <section data-guide-panel="buyers" class="hidden space-y-3">
+        <h3 class="text-base font-extrabold text-slate-900">Buyer Guide</h3>
+        <ul class="space-y-2 text-sm leading-relaxed">
+          <li><strong>Shops Directory</strong> lists businesses and services. Use search, city and category filters to find a trusted shop.</li>
+          <li><strong>Products Feed</strong> shows active items posted by sellers. Filter by city and condition, then open Escrow checkout from the product card.</li>
+          <li><strong>WhatsApp</strong> opens a chat with a pre-filled inquiry. <strong>Call Direct</strong> dials the shop. <strong>Support</strong> opens a ticket with the listing ID, name and address already attached.</li>
+          <li>If a shop has no valid mobile number, use <strong>Add Phone / WhatsApp</strong>. Your submitted number is checked before it unlocks instant chat and updates the directory.</li>
+          <li><strong>SwiftFind Escrow</strong> holds your payment safely. Confirm delivery or inspection with your 4-digit PIN only when you are satisfied. The seller is paid after confirmation.</li>
+        </ul>
+        <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Never send money outside Escrow when the seller asks you to “pay outside” or “avoid escrow”. You lose payment protection.</div>
+      </section>
+      <section data-guide-panel="sellers" class="hidden space-y-3">
+        <h3 class="text-base font-extrabold text-slate-900">Seller &amp; Shop Guide</h3>
+        <ol class="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
+          <li><strong>Claim This Business</strong> from the listing, then submit the shop phone and claim details for admin review.</li>
+          <li>Complete the <strong>17+ NIN identity check</strong>: 11-digit NIN, full legal name, date of birth, live selfie and a photo of your official NIMC NIN slip or government ID.</li>
+          <li>Add a payout bank account whose name matches your verified NIN name. Swift Find locks the bank name to prevent impersonation.</li>
+          <li>Open <strong>My Dashboard</strong> to post products with photos, price, condition, category and description. Inventory unlocks only after KYC is verified.</li>
+          <li>When a buyer confirms an escrow sale, click <strong>Request Payout</strong>. The payout gate checks your NIN, NIN slip, selfie and bank details before queueing payment.</li>
+        </ol>
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">Escrow fee: <strong>2.5%</strong> of the item price, capped at <strong>₦5,000</strong>. High-value phone and laptop sales keep most of the sale value.</div>
+      </section>
+      <section data-guide-panel="trust" class="hidden space-y-3">
+        <h3 class="text-base font-extrabold text-slate-900">Trust &amp; Anti-Fraud Rules</h3>
+        <ul class="space-y-2 text-sm leading-relaxed">
+          <li><strong>17+ age rule:</strong> sellers below 17 are rejected immediately and cannot receive payouts.</li>
+          <li><strong>One NIN, one account:</strong> NINs are hashed, fake patterns are blocked, and a NIN cannot be reused on another account.</li>
+          <li><strong>Bank-to-NIN name matching:</strong> payout account names must match the verified NIN name. A mismatch blocks release.</li>
+          <li><strong>Off-platform payments:</strong> “pay outside”, “no escrow”, Telegram links, external URLs and phone numbers typed into product descriptions are blocked by moderation.</li>
+          <li><strong>Report listing</strong> flags suspicious accounts. Three unique reports in seven days can automatically suspend a business and hide its products.</li>
+        </ul>
+        <div class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">If a seller asks for a deposit before delivery or refuses Escrow, stop and report the listing.</div>
+      </section>
+    </div>
+    <div class="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
+      <button type="button" onclick="closeGuideManual(); switchMarketplaceView('feed');" class="rounded-xl border border-emerald-300 bg-white px-3 py-2 text-xs font-extrabold text-emerald-800 hover:bg-emerald-50">Browse Products</button>
+      <button type="button" onclick="closeGuideManual(); startAddBusinessFlow();" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-100">Claim Your Shop</button>
+      <button type="button" onclick="closeGuideManual()" class="ml-auto rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700">Got it, Start Exploring</button>
+    </div>
+  </div>
+</div>
+
+<!-- PAYOUT IDENTITY GATE MODAL -->
+<div id="payout-gate-modal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="payout-gate-title">
+  <div class="bg-white rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Payout Identity Gate</span>
+        <h2 id="payout-gate-title" class="text-lg font-extrabold text-slate-900">Verify once, then get paid</h2>
+        <p id="payout-order-summary" class="mt-1 text-xs text-slate-500"></p>
+      </div>
+      <button type="button" onclick="closePayoutGate()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close payout gate">✕</button>
+    </div>
+    <p id="payout-verified-note" class="mt-3 hidden rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900">Your NIN identity is already verified. Add the payout bank details below to finish this request.</p>
+    <form id="payout-gate-form" onsubmit="submitPayoutGate(event)" class="mt-3 space-y-3">
+      <input id="payout-order-id" type="hidden" />
+      <div id="payout-identity-fields" class="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
+        <label class="block text-xs font-bold text-slate-700">11-digit NIN
+          <input id="payout-nin" type="text" inputmode="numeric" maxlength="11" pattern="\d{11}" placeholder="e.g. 12345678901" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Full legal name (as on NIN)
+          <input id="payout-full-name" type="text" maxlength="120" placeholder="e.g. Chinedu Okafor" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Date of birth (17+ only)
+          <input id="payout-dob" type="date" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Live selfie
+          <input id="payout-selfie" type="file" accept="image/*" capture="user" class="mt-1 w-full text-xs" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700 md:col-span-2">Official NIMC NIN slip / Government ID
+          <input id="payout-nin-slip" type="file" accept="image/*" class="mt-1 w-full text-xs" />
+        </label>
+      </div>
+      <div class="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-2">
+        <label class="block text-xs font-bold text-slate-700 md:col-span-2">Payout bank
+          <select id="payout-gate-bank-code" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="">Select Bank</option>
+            <option value="044">Access Bank</option>
+            <option value="058">GTBank</option>
+            <option value="057">Zenith Bank</option>
+            <option value="033">UBA</option>
+            <option value="011">First Bank</option>
+            <option value="032">Union Bank</option>
+            <option value="070">Fidelity Bank</option>
+            <option value="214">FCMB</option>
+            <option value="221">Stanbic IBTC</option>
+            <option value="232">Sterling Bank</option>
+            <option value="035">Wema Bank</option>
+            <option value="076">Polaris Bank</option>
+            <option value="082">Keystone Bank</option>
+            <option value="050">Ecobank</option>
+            <option value="215">Unity Bank</option>
+            <option value="101">Providus Bank</option>
+            <option value="50211">Kuda Bank</option>
+            <option value="50515">Moniepoint</option>
+            <option value="999992">OPay</option>
+            <option value="999991">PalmPay</option>
+          </select>
+        </label>
+        <label class="block text-xs font-bold text-slate-700">10-digit NUBAN
+          <input id="payout-gate-account-number" type="text" inputmode="numeric" maxlength="10" pattern="\d{10}" required placeholder="0123456789" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Account name (must match NIN name)
+          <input id="payout-gate-account-name" type="text" maxlength="120" required placeholder="As printed on your bank account" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+      </div>
+      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
+        <div class="flex justify-between"><span>Item price</span><span id="payout-summary-item">₦0</span></div>
+        <div class="flex justify-between"><span>Escrow fee (2.5% · max ₦5,000)</span><span id="payout-summary-fee">₦0</span></div>
+        <div class="flex justify-between font-extrabold text-slate-900"><span>Your payout</span><span id="payout-summary-net">₦0</span></div>
+      </div>
+      <p id="payout-gate-feedback" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+      <button id="payout-gate-submit" type="submit" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Verify &amp; Request Payout</button>
+      <p class="text-center text-[10px] text-slate-500">NIMC verification and Paystack bank-name matching run automatically when Cloud Functions are enabled. On Spark, the admin reviews this request for 1-click release.</p>
+    </form>
+  </div>
+</div>
+
 <!-- SUPPORT MODAL (pre-filled with listing id, name and address) -->
 <div id="support-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="support-modal-title">
   <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
@@ -1172,7 +1337,7 @@
       </label>
       <div class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
         <div class="flex justify-between"><span>Item price</span><span id="escrow-summary-item">₦0</span></div>
-        <div class="flex justify-between"><span id="escrow-fee-label">SwiftFind escrow fee (4%)</span><span id="escrow-summary-fee">₦0</span></div>
+        <div class="flex justify-between"><span id="escrow-fee-label">SwiftFind escrow fee (2.5% · max ₦5,000)</span><span id="escrow-summary-fee">₦0</span></div>
         <div class="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-slate-900"><span>Total to pay</span><span id="escrow-summary-total">₦0</span></div>
       </div>
       <button type="button" onclick="startEscrowCheckout()" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Pay into escrow with Paystack</button>
@@ -1208,7 +1373,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=28"></script>
+<script type="module" src="/owner.js?v=29"></script>
   
   
 </body>
