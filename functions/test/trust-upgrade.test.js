@@ -311,9 +311,10 @@ function loadVerificationHelpers() {
     "isValidHttpsUrl", "hasLiveShopProof", "isValidNigerianMobile", "businessCityLabel",
     "verificationTypeOf", "verificationTypeOptionLabel", "verificationTypeBadgeLabel",
     "hasValidWhatsApp", "hasPhysicalAddress", "hasActiveSocialHandle",
-    "verificationRequirements", "missingVerificationRequirements", "isBadgeVerificationEligible"
+    "verificationRequirements", "missingVerificationRequirements", "isBadgeVerificationEligible",
+    "directorySlug", "businessVerificationUrl"
   ];
-  const sandbox = { URL, console };
+  const sandbox = { URL, URLSearchParams, console };
   vm.createContext(sandbox);
   vm.runInContext(names.map(name => extractDeclaration(owner, name)).join("\n\n"), sandbox);
   return sandbox;
@@ -497,4 +498,76 @@ test("verification path, identity lock and proof make it into firestore.rules", 
   assert.match(rules, /"ownerEmail", "createdAt", "updatedAt", "slug", "verification_type"/);
   assert.match(rules, /"verification_type", "cacVerified"/);
   assert.match(owner, /verification_type: readSelectedVerificationType\(\)/);
+});
+
+test("the trust card share link never repeats the business id as its own referral", () => {
+  const helpers = loadVerificationHelpers();
+  const buildUrl = helpers.businessVerificationUrl;
+
+  assert.equal(
+    buildUrl({ name: "Chinedu Auto Parts & Electricals", id: "osm-way-1" }),
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts-electricals?id=osm-way-1"
+  );
+  assert.equal(
+    buildUrl({ name: "Chinedu Auto Parts", id: "abc123", referredBy: "abc123" }),
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts?id=abc123",
+    "a shop must never be its own referrer"
+  );
+  assert.equal(
+    buildUrl({ name: "Chinedu Auto Parts", id: "abc123", referredBy: "vendor9" }),
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts?id=abc123&ref=vendor9",
+    "a real referrer is still credited"
+  );
+  assert.equal(
+    buildUrl({ name: "Mandi", id: "abc123" }, "abc123", "vendor9"),
+    "https://swiftfindhq.com.ng/business/mandi?id=abc123&ref=vendor9",
+    "an explicit referral argument wins over the stored code"
+  );
+  assert.equal(buildUrl({ name: "Mandi" }), "https://swiftfindhq.com.ng/business/mandi");
+  assert.ok(!buildUrl({ name: "Mandi", id: "abc123" }).includes("ref="), "no stray ref parameter");
+});
+
+test("the pending verification stamp clears the status and verified-since rows", () => {
+  const owner = readRepoFile("owner.js");
+  const names = [ // declaration order: the centre is derived from the other three
+    "TRUST_CARD_PILL_BOTTOM_Y", "TRUST_CARD_PENDING_STAMP_HEIGHT",
+    "TRUST_CARD_PENDING_LEDGER_START_Y", "TRUST_CARD_PENDING_STAMP_CENTER_Y"
+  ];
+  const sandbox = {};
+  vm.createContext(sandbox);
+  // `const` bindings stay in the script's lexical scope, so publish them explicitly.
+  vm.runInContext(
+    `${names.map(name => extractDeclaration(owner, name)).join("\n")}\nglobalThis.__constants = { ${names.join(", ")} };`,
+    sandbox
+  );
+  const constants = sandbox.__constants;
+  for (const name of names) {
+    assert.ok(Number.isFinite(constants[name]), `${name} must resolve to a number, got ${constants[name]}`);
+  }
+
+  // Measure the tilted banner from the drawing code rather than trusting the constant.
+  const stampBody = owner.slice(owner.indexOf("function drawPendingVerificationStamp"), owner.indexOf("function paintTrustCard"));
+  const box = /roundedRectPath\(context, -([\d.]+), -([\d.]+), ([\d.]+), ([\d.]+), [\d.]+\)/.exec(stampBody);
+  const tilt = /context\.rotate\((-?[\d.]+)\)/.exec(stampBody);
+  assert.ok(box && tilt, "the stamp must be a tilted rounded rectangle");
+  const halfWidth = Number(box[1]);
+  const halfHeight = Number(box[2]);
+  assert.equal(Number(box[3]), halfWidth * 2);
+  assert.equal(Number(box[4]), halfHeight * 2);
+  const angle = Math.abs(Number(tilt[1]));
+  const footprint = Math.ceil(2 * (halfWidth * Math.sin(angle) + halfHeight * Math.cos(angle)));
+  assert.equal(constants.TRUST_CARD_PENDING_STAMP_HEIGHT, footprint, "the documented stamp footprint must match the drawing");
+
+  const stampTop = constants.TRUST_CARD_PENDING_STAMP_CENTER_Y - footprint / 2;
+  const stampBottom = constants.TRUST_CARD_PENDING_STAMP_CENTER_Y + footprint / 2;
+  const firstRowTop = constants.TRUST_CARD_PENDING_LEDGER_START_Y - 30; // 27px Arial ascent
+  assert.ok(stampTop > constants.TRUST_CARD_PILL_BOTTOM_Y, "the stamp must not touch the status pill");
+  assert.ok(stampBottom < firstRowTop, "the stamp must not touch the Status / Verified since rows");
+
+  assert.match(owner, /if \(pending\) drawPendingVerificationStamp\(context, TRUST_CARD_PENDING_STAMP_CENTER_Y\)/);
+  assert.match(owner, /const ledgerStart = pending \? TRUST_CARD_PENDING_LEDGER_START_Y : TRUST_CARD_LEDGER_START_Y;/);
+
+  // The old 960x124 banner tilted 0.16 rad needed ~276px, more than the 149px gap.
+  const oldFootprint = Math.ceil(2 * (480 * Math.sin(0.16) + 62 * Math.cos(0.16)));
+  assert.ok(oldFootprint > firstRowTop - constants.TRUST_CARD_PILL_BOTTOM_Y, "the old banner could not fit, which is why it overlapped");
 });

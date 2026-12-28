@@ -139,5 +139,12 @@ Firebase web SDK config already embedded in `owner.js`.
   required.
 - The vendor share kit (`copyWhatsAppTrustPitch`, `downloadVerifiedStatusCard`,
   `downloadBusinessTrustCard`) builds the WhatsApp bio and the 1080×1920 Trust
-  Card in-browser with canvas + `/vendor/qrcode.js`; links use
-  `https://swiftfindhq.com.ng/business/<slug>?id=<id>`.
+  Card in-browser with canvas + `/vendor/qrcode.js`; `businessVerificationUrl`
+  produces `https://swiftfindhq.com.ng/business/<slug>?id=<id>` and only adds
+  `&ref=` when it names a different referrer, never the shop's own id.
+- Trust Card geometry lives in `TRUST_CARD_*` constants in `owner.js`. The
+  pending stamp is a tilted banner, so its rotated footprint must stay between
+  `TRUST_CARD_PILL_BOTTOM_Y` (824) and the first ledger row
+  (`TRUST_CARD_PENDING_LEDGER_START_Y` minus the font ascent); `functions/test`
+  asserts that, because a steeper tilt silently collides with the Status and
+  Verified since lines.

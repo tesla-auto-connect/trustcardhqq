@@ -199,6 +199,16 @@ const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const REFERRALS_PER_REWARD = 15;
 const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click", "escrow_click"];
+// Trust card layout, in canvas pixels. The pending stamp is tilted, so it needs
+// a 136px footprint: centre it in the gap between the status pill and the first
+// ledger row instead of letting it cross the Status / Verified since lines.
+const TRUST_CARD_PILL_BOTTOM_Y = 706 + 118;
+const TRUST_CARD_PENDING_STAMP_HEIGHT = 136;
+const TRUST_CARD_PENDING_LEDGER_START_Y = 1010;
+const TRUST_CARD_PENDING_STAMP_CENTER_Y =
+  Math.round((TRUST_CARD_PILL_BOTTOM_Y + (TRUST_CARD_PENDING_LEDGER_START_Y - 30)) / 2);
+const TRUST_CARD_LEDGER_START_Y = 900;
+const TRUST_CARD_LEDGER_ROW_HEIGHT = 36;
 
 const VERIFICATION_TYPES = Object.freeze({ CAC: "cac", INFORMAL: "informal" });
 
@@ -490,10 +500,17 @@ function renderPublicLinks(business) {
   </div>`;
 }
 
-function businessVerificationUrl(business, vendorId = "") {
+function businessVerificationUrl(business, vendorId = "", referralId = "") {
   const slug = directorySlug(business?.name) || "profile";
   const id = vendorId || business?.id || business?.ownerUid || "";
-  return `https://swiftfindhq.com.ng/business/${slug}${id ? `?id=${encodeURIComponent(id)}&ref=${encodeURIComponent(id)}` : ""}`;
+  // `ref` credits the shop that referred this one, so it must never repeat the
+  // business id: scanning your own card would otherwise refer yourself.
+  const referrer = String(referralId || business?.referredBy || "").trim();
+  const params = new URLSearchParams();
+  if (id) params.set("id", id);
+  if (referrer && referrer !== id) params.set("ref", referrer);
+  const query = params.toString();
+  return `https://swiftfindhq.com.ng/business/${slug}${query ? `?${query}` : ""}`;
 }
 
 function buildWhatsAppTrustPitch(business, url = businessVerificationUrl(business)) {
@@ -2012,20 +2029,20 @@ function trustCardHandleLine(business) {
 function drawPendingVerificationStamp(context, centerY) {
   context.save();
   context.translate(540, centerY);
-  context.rotate(-0.16);
-  context.fillStyle = "rgba(9, 14, 26, 0.86)";
-  roundedRectPath(context, -480, -62, 960, 124, 22);
+  context.rotate(-0.06);
+  context.fillStyle = "rgba(9, 14, 26, 0.9)";
+  roundedRectPath(context, -460, -40, 920, 80, 14);
   context.fill();
   context.strokeStyle = "#fbbf24";
-  context.lineWidth = 6;
-  context.setLineDash([20, 12]);
-  roundedRectPath(context, -480, -62, 960, 124, 22);
+  context.lineWidth = 5;
+  context.setLineDash([18, 10]);
+  roundedRectPath(context, -460, -40, 920, 80, 14);
   context.stroke();
   context.setLineDash([]);
   context.fillStyle = "#fbbf24";
   context.textAlign = "center";
-  context.font = "900 54px Arial";
-  context.fillText("PENDING VERIFICATION\u26A0\uFE0F", 0, 19, 880);
+  context.font = "900 42px Arial";
+  context.fillText("PENDING VERIFICATION\u26A0\uFE0F", 0, 14, 840);
   context.restore();
 }
 
@@ -2112,7 +2129,7 @@ function paintTrustCard(business, profileUrl, options = {}) {
     context.fillText(tierText, 540, pillY + 74, 700);
   }
 
-  if (pending) drawPendingVerificationStamp(context, 900);
+  if (pending) drawPendingVerificationStamp(context, TRUST_CARD_PENDING_STAMP_CENTER_Y);
 
   const sinceLabel = ledgerMonthLabel(ledger.verifiedSinceMs);
   const ledgerRows = [
@@ -2122,11 +2139,11 @@ function paintTrustCard(business, profileUrl, options = {}) {
     ledger.badgeActive ? `Badge expiry: ${ledger.badgeDaysLeft} day(s) left` : "Badge expiry: no active badge",
     `Verification: ${verificationLevelLabel(level)} · ${verificationTypeBadgeLabel(business)}`
   ];
-  const ledgerStart = pending ? 1000 : 900;
+  const ledgerStart = pending ? TRUST_CARD_PENDING_LEDGER_START_Y : TRUST_CARD_LEDGER_START_Y;
   context.textAlign = "left";
   context.fillStyle = "#cbd5e1";
   context.font = "600 27px Arial";
-  ledgerRows.forEach((row, index) => context.fillText(row, 170, ledgerStart + index * 36, 740));
+  ledgerRows.forEach((row, index) => context.fillText(row, 170, ledgerStart + index * TRUST_CARD_LEDGER_ROW_HEIGHT, 740));
 
   const qrBoxY = pending ? 1180 : 1110;
   context.textAlign = "center";
