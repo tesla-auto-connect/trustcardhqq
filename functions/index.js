@@ -28,6 +28,10 @@ const {
   buildBuyerLeadMessage
 } = require("./domain");
 const { buildSitemapXml } = require("./sitemap");
+const { apiHandler } = require("./api");
+const productCallables = require("./products");
+const { payoutEscrowOnRelease } = require("./escrow-payout");
+const { shouldAutoSuspend, AUTO_SUSPEND_WINDOW_MS } = require("./lib/moderation");
 
 initializeApp();
 
@@ -164,7 +168,7 @@ function configuredOneTimeAmountKobo() {
   return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
 }
 
-const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
+const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click", "escrow_click"];
 const CLICK_COUNTER_FIELDS = Object.freeze({
   whatsapp_click: ["whatsapp_clicks", "whatsappClicks"],
   call_click: ["call_clicks", "callClicks"]
@@ -920,12 +924,19 @@ exports.publishBusinessProfile = onCall(async (request) => {
         updatedAt: FieldValue.serverTimestamp()
       });
     }
+    const currentBusiness = currentBusinessSnap.data();
     const newBusinessData = {
       phoneNormalized: phones[0],
       whatsappNormalized: phones[1] || phones[0],
       contactVerified: true,
       contactVerifiedAt: FieldValue.serverTimestamp(),
-      ...verificationFields(currentBusinessSnap.data())
+      // Server-owned marketplace counters; clients can never write these fields.
+      lead_clicks: Number(currentBusiness.lead_clicks ?? 0),
+      completed_escrow_count: Number(currentBusiness.completed_escrow_count ?? 0),
+      trust_status: currentBusiness.trust_status || "probation",
+      kyc_status: currentBusiness.kyc_status || "unverified",
+      is_google_verified: currentBusiness.is_google_verified === true,
+      ...verificationFields(currentBusiness)
     };
     let credited = false;
     const referrerIndex = 1 + claimRefs.length + oldClaimRefs.length;
@@ -1074,25 +1085,33 @@ exports.trackBusinessEngagement = onCall(async (request) => {
       updates.profileViews = updates.profile_views;
       updates.last_profile_view_at = now;
     } else {
-      const [snakeField, camelField] = CLICK_COUNTER_FIELDS[type];
-      updates[snakeField] = readEngagementCount(business, snakeField, camelField) + 1;
-      updates[camelField] = updates[snakeField];
-      const inquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries") + 1;
-      updates.buyer_inquiries = inquiries;
-      updates.buyerInquiries = inquiries;
-      updates.last_inquiry_at = now;
-      updates.lastBuyerInquiryAt = now;
-      const monthKey = engagementMonthKey();
-      updates.buyer_inquiries_month = business.inquiry_month_key === monthKey
-        ? Number(business.buyer_inquiries_month || 0) + 1
-        : 1;
-      updates.inquiry_month_key = monthKey;
-      if (!inquirySnap?.exists) {
-        transaction.set(inquiryEventRef, {
-          businessId,
-          type,
-          createdAt: now
-        });
+      const counterFields = CLICK_COUNTER_FIELDS[type];
+      if (counterFields) {
+        const [snakeField, camelField] = counterFields;
+        updates[snakeField] = readEngagementCount(business, snakeField, camelField) + 1;
+        updates[camelField] = updates[snakeField];
+      }
+      updates.lead_clicks = readEngagementCount(business, "lead_clicks", "leadClicks") + 1;
+      updates.leadClicks = updates.lead_clicks;
+      updates.last_lead_click_at = now;
+      if (type !== "escrow_click") {
+        const inquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries") + 1;
+        updates.buyer_inquiries = inquiries;
+        updates.buyerInquiries = inquiries;
+        updates.last_inquiry_at = now;
+        updates.lastBuyerInquiryAt = now;
+        const monthKey = engagementMonthKey();
+        updates.buyer_inquiries_month = business.inquiry_month_key === monthKey
+          ? Number(business.buyer_inquiries_month || 0) + 1
+          : 1;
+        updates.inquiry_month_key = monthKey;
+        if (!inquirySnap?.exists) {
+          transaction.set(inquiryEventRef, {
+            businessId,
+            type,
+            createdAt: now
+          });
+        }
       }
     }
     const previousEngagement = engagementSnap?.exists ? engagementSnap.data() : null;
@@ -1110,7 +1129,8 @@ exports.trackBusinessEngagement = onCall(async (request) => {
       profile_views: updates.profile_views ?? readEngagementCount(business, "profile_views", "profileViews"),
       buyer_inquiries: updates.buyer_inquiries ?? readEngagementCount(business, "buyer_inquiries", "buyerInquiries"),
       whatsapp_clicks: updates.whatsapp_clicks ?? readEngagementCount(business, "whatsapp_clicks", "whatsappClicks"),
-      call_clicks: updates.call_clicks ?? readEngagementCount(business, "call_clicks", "callClicks")
+      call_clicks: updates.call_clicks ?? readEngagementCount(business, "call_clicks", "callClicks"),
+      lead_clicks: updates.lead_clicks ?? readEngagementCount(business, "lead_clicks", "leadClicks")
     };
   });
 });
@@ -1384,7 +1404,7 @@ exports.reportBusinessListing = onCall(async (request) => {
   if (note.length > 500) throw new HttpsError("invalid-argument", "Report details must be 500 characters or fewer.");
   const reportRef = db.collection("listing_reports").doc(safeDocumentId(`${businessId}:${reportKey}`));
   const businessRef = db.collection("businesses").doc(businessId);
-  return db.runTransaction(async (transaction) => {
+  const result = await db.runTransaction(async (transaction) => {
     const [businessSnap, reportSnap] = await Promise.all([
       transaction.get(businessRef),
       transaction.get(reportRef)
@@ -1400,7 +1420,45 @@ exports.reportBusinessListing = onCall(async (request) => {
     });
     return { submitted: true };
   });
+  if (result.submitted) {
+    await enforceAutoSuspension(businessId, businessRef);
+  }
+  return result;
 });
+
+// Three unique reports inside seven days take a shop out of the feed until an
+// admin reviews it; products are flagged so they disappear for buyers too.
+async function enforceAutoSuspension(businessId, businessRef) {
+  try {
+    const snapshot = await db.collection("listing_reports")
+      .where("businessId", "==", businessId)
+      .limit(100)
+      .get();
+    const cutoff = Date.now() - AUTO_SUSPEND_WINDOW_MS;
+    const recent = snapshot.docs.filter(docSnap => {
+      const createdAt = docSnap.data().createdAt;
+      const millis = createdAt?.toMillis ? createdAt.toMillis() : 0;
+      return millis >= cutoff;
+    });
+    if (!shouldAutoSuspend(recent.length)) return;
+    const batch = db.batch();
+    batch.set(businessRef, {
+      trust_status: "suspended",
+      suspended_reason: "auto_report_threshold",
+      suspended_at: FieldValue.serverTimestamp()
+    }, { merge: true });
+    const products = await db.collection("products").where("business_id", "==", businessId).limit(200).get();
+    products.docs.forEach(docSnap => {
+      batch.set(docSnap.ref, { status: "flagged", moderation_reason: "business_suspended" }, { merge: true });
+    });
+    await batch.commit();
+  } catch (error) {
+    console.warn("[reportBusinessListing] Could not apply auto suspension", {
+      businessId,
+      message: error?.message || String(error)
+    });
+  }
+}
 
 function downgradeBadgeFields(business, expiry) {
   const verificationLevel = business.tier2Verified === true || business.physicalVerified === true
@@ -1522,3 +1580,16 @@ exports.sitemap = onRequest(async (request, response) => {
     response.status(500).send("Could not generate sitemap.");
   }
 });
+
+// Public REST surface used by the KYC, claim, crowdsourced-phone, and image
+// upload flows. Firebase Hosting rewrites /api/** here.
+exports.api = onRequest({ cors: true }, apiHandler);
+
+exports.createProduct = productCallables.createProduct;
+exports.setProductStock = productCallables.setProductStock;
+exports.renewProduct = productCallables.renewProduct;
+exports.deleteProduct = productCallables.deleteProduct;
+
+// Buyer confirmation flips the order to ready_for_payout; this trigger then
+// splits the platform fee into the admin account and pays the verified seller.
+exports.payoutEscrowOnRelease = payoutEscrowOnRelease;

@@ -317,6 +317,33 @@ service cloud.firestore {
         (signedIn() && resource.data.ownerUid == request.auth.uid);
     }
 
+    // Public product feed: only active listings are visible to buyers. Sellers
+    // and admins can see their own flagged/rejected items. All writes go through
+    // the createProduct/setProductStock/renewProduct/deleteProduct callables so
+    // the moderation gate cannot be bypassed from the browser.
+    match /products/{productId} {
+      allow read: if resource.data.get('status', '') == "active" ||
+        isAdmin() ||
+        (signedIn() && resource.data.get('sellerUid', '') == request.auth.uid);
+      allow create, update, delete: if false;
+    }
+
+    // NIN KYC, payout bank, OTP, and claim verification records are written only
+    // with the Admin SDK. Owners may read their own KYC record.
+    match /seller_kyc/{uid} {
+      allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /claim_otp_requests/{requestId} {
+      allow read, write: if false;
+    }
+
+    match /claim_verifications/{verificationId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.get('uid', '') == request.auth.uid);
+      allow write: if false;
+    }
+
     match /service_requests/{requestId} {
       allow read: if isAdmin() ||
         (signedIn() && (resource == null || resource.data.requesterUid == request.auth.uid));
@@ -461,7 +488,7 @@ service cloud.firestore {
         request.resource.data.itemPriceNgn >= 500 &&
         request.resource.data.itemPriceNgn <= 5000000 &&
         request.resource.data.feeNgn is int &&
-        request.resource.data.feeNgn == math.floor(request.resource.data.itemPriceNgn * 3 / 100) &&
+        request.resource.data.feeNgn == math.floor(request.resource.data.itemPriceNgn * 4 / 100) &&
         request.resource.data.totalNgn is int &&
         request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
         request.resource.data.currency == "NGN" &&
@@ -477,7 +504,8 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           "orderId", "businessId", "businessName", "businessCity", "buyerUid",
           "buyerEmail", "itemPriceNgn", "feeNgn", "totalNgn", "currency",
-          "paystackReference", "status", "pinHash", "createdAt", "paidAt"
+          "paystackReference", "status", "pinHash", "createdAt", "paidAt",
+          "itemTitle", "productId"
         ]);
     }
 
@@ -520,25 +548,9 @@ service cloud.firestore {
     match /claim_requests/{claimId} {
       allow read: if isAdmin() ||
         (signedIn() && resource.data.get('claimantUid', '') == request.auth.uid);
-      allow create: if signedIn() &&
-        request.resource.data.claimantUid == request.auth.uid &&
-        request.resource.data.businessId is string &&
-        request.resource.data.businessId.size() >= 1 &&
-        request.resource.data.businessId.size() <= 200 &&
-        request.resource.data.businessName is string &&
-        request.resource.data.businessName.size() <= 120 &&
-        request.resource.data.claimantEmail is string &&
-        request.resource.data.claimantEmail.size() <= 160 &&
-        request.resource.data.claimantPhone is string &&
-        request.resource.data.claimantPhone.size() <= 20 &&
-        request.resource.data.message is string &&
-        request.resource.data.message.size() <= 400 &&
-        request.resource.data.status == "pending" &&
-        request.resource.data.createdAt == request.time &&
-        request.resource.data.keys().hasOnly([
-          "businessId", "businessName", "claimantUid", "claimantEmail",
-          "claimantPhone", "message", "status", "createdAt"
-        ]);
+      // Claims are created by the Admin SDK after /api/claims/verify has passed
+      // the Google-phone, GPS 500m, and Termii OTP checks.
+      allow create: if false;
       allow update: if isAdmin() &&
         request.resource.data.status in ["pending", "approved", "dismissed"] &&
         request.resource.data.reviewedAt == request.time &&

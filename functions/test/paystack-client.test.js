@@ -141,10 +141,10 @@ test("a test-mode key is rejected before Paystack opens", () => {
 });
 
 test("escrow fee and limits stay in lockstep with firestore.rules", () => {
-  assert.match(ownerSource, /^const ESCROW_FEE_RATE = 0\.03;$/m);
+  assert.match(ownerSource, /^const ESCROW_FEE_RATE = 0\.04;$/m);
   assert.match(ownerSource, /^const ESCROW_MIN_ITEM_NGN = 500;$/m);
   assert.match(ownerSource, /^const ESCROW_MAX_ITEM_NGN = 5000000;$/m);
-  assert.match(rulesSource, /feeNgn == math\.floor\(request\.resource\.data\.itemPriceNgn \* 3 \/ 100\)/);
+  assert.match(rulesSource, /feeNgn == math\.floor\(request\.resource\.data\.itemPriceNgn \* 4 \/ 100\)/);
   assert.match(rulesSource, /itemPriceNgn >= 500/);
   assert.match(rulesSource, /itemPriceNgn <= 5000000/);
 });

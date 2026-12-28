@@ -68,6 +68,14 @@
         </button>
       </div>
     </div>
+    <div class="max-w-5xl mx-auto px-4 pb-2.5 flex items-center gap-2" role="tablist" aria-label="Marketplace view">
+      <button id="nav-tab-directory" type="button" role="tab" aria-selected="true" onclick="switchMarketplaceView('directory')" class="rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition">
+        Shops Directory
+      </button>
+      <button id="nav-tab-feed" type="button" role="tab" aria-selected="false" onclick="switchMarketplaceView('feed')" class="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition">
+        Products Feed
+      </button>
+    </div>
   </header>
 
   <!-- VIEW 1: HOMEPAGE -->
@@ -222,6 +230,33 @@
       </details>
     </div>
   </main>
+
+  <!-- VIEW 1B: PRODUCTS FEED -->
+  <main id="view-feed" class="hidden max-w-5xl mx-auto px-4 py-6 space-y-5">
+    <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg">
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">Buyer marketplace · escrow protected</p>
+      <h1 class="mt-1 text-lg font-extrabold">Products &amp; Services Feed</h1>
+      <p class="mt-1 max-w-2xl text-xs text-slate-300">Browse active items from verified Nigerian sellers. Pay via SwiftFind Escrow to hold your money until you confirm delivery.</p>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+      <input id="product-search" oninput="renderProductsFeed()" type="text" placeholder="Search product, laptop, generator..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
+      <select id="product-filter-city" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Cities / Locations</option>
+      </select>
+      <select id="product-filter-condition" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Conditions</option>
+        <option value="Brand New">Brand New</option>
+        <option value="UK Used">UK Used</option>
+        <option value="Refurbished">Refurbished</option>
+        <option value="Repair Service">Repair Service</option>
+      </select>
+    </div>
+
+    <div id="products-feed-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    <p id="products-feed-empty" class="hidden text-center py-12 text-slate-500 text-sm">No products match this filter yet. Try another city or condition.</p>
+  </main>
+
   <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
   <section id="view-auth" class="hidden max-w-md mx-auto px-4 py-10">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6">
@@ -329,6 +364,87 @@
       <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">Book physical inspection</button>
     </section>
 
+    <!-- KYC + PAYOUT BANK LOCK (NIN identity, 17+ age gate, bank name match) -->
+    <section id="kyc-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Identity and payout verification">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">Seller Identity &amp; Payout Verification</h2>
+        <span id="kyc-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Unverified</span>
+      </div>
+      <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Verify your 11-digit NIN and live selfie to unlock inventory posting and payouts. Sellers must be at least 17 years old.</p>
+
+      <form id="kyc-form" onsubmit="submitNinVerification(event)" class="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
+        <label class="block text-xs font-bold text-slate-700">11-digit NIN
+          <input id="kyc-nin" type="text" inputmode="numeric" maxlength="11" pattern="\d{11}" required placeholder="e.g. 12345678901" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">Live selfie
+          <input id="kyc-selfie" type="file" accept="image/*" capture="user" required onchange="previewSelfie(event)" class="mt-1 w-full text-xs" />
+          <img id="kyc-selfie-preview" class="mt-2 hidden h-20 w-20 rounded-full border object-cover" alt="Selfie preview" />
+        </label>
+        <p id="kyc-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+        <button id="kyc-submit-btn" type="submit" class="md:col-span-2 rounded-xl bg-[#0B132B] py-2.5 text-xs font-extrabold text-white hover:bg-slate-800">Verify NIN &amp; Selfie</button>
+      </form>
+
+      <div class="mt-4 border-t border-slate-100 pt-3">
+        <h3 class="text-xs font-extrabold text-slate-900">Payout bank account (locked to your NIN name)</h3>
+        <p id="payout-account-status" class="mt-1 text-[11px] text-slate-500">Add the bank account that should receive escrow payouts. The account name must match your verified NIN name.</p>
+        <form id="payout-form" onsubmit="savePayoutAccount(event)" class="mt-2 grid grid-cols-1 gap-2 md:grid-cols-3">
+          <select id="payout-bank-code" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="">Select Bank</option>
+            <option value="044">Access Bank</option>
+            <option value="058">GTBank</option>
+            <option value="057">Zenith Bank</option>
+            <option value="033">UBA</option>
+            <option value="011">First Bank</option>
+            <option value="032">Union Bank</option>
+            <option value="070">Fidelity Bank</option>
+            <option value="214">FCMB</option>
+            <option value="221">Stanbic IBTC</option>
+            <option value="232">Sterling Bank</option>
+            <option value="035">Wema Bank</option>
+            <option value="076">Polaris Bank</option>
+            <option value="082">Keystone Bank</option>
+            <option value="050">Ecobank</option>
+            <option value="215">Unity Bank</option>
+            <option value="101">Providus Bank</option>
+            <option value="50211">Kuda Bank</option>
+            <option value="50515">Moniepoint</option>
+            <option value="999992">OPay</option>
+            <option value="999991">PalmPay</option>
+          </select>
+          <input id="payout-account-number" type="text" inputmode="numeric" maxlength="10" pattern="\d{10}" required placeholder="10-digit account number" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <button type="submit" class="rounded-xl bg-emerald-600 py-2 text-xs font-extrabold text-white hover:bg-emerald-700">Verify &amp; Save Account</button>
+          <p id="payout-feedback" class="hidden md:col-span-3 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+        </form>
+      </div>
+      <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Trust status: probation until 3 completed escrow sales.</p>
+    </section>
+
+    <!-- CLAIM VERIFICATION: lead count, SMS OTP, GPS 500m, Google phone conflict -->
+    <section id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
+      <h2 class="text-sm font-extrabold text-slate-900">Claim Verification</h2>
+      <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Complete the OTP and location checks before an admin approves the takeover.</p>
+      <p class="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+        <span id="claim-lead-count" class="text-base font-extrabold">0</span> buyers tried to contact this shop before it was claimed.
+      </p>
+      <div class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
+        <label class="block text-xs font-bold text-slate-700">Shop WhatsApp number for OTP
+          <input id="claim-phone" type="tel" placeholder="e.g. 08031234567" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block text-xs font-bold text-slate-700">6-digit OTP
+          <div class="mt-1 flex gap-2">
+            <input id="claim-otp" type="text" inputmode="numeric" maxlength="6" placeholder="••••••" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <button type="button" onclick="requestClaimOtp()" class="shrink-0 rounded-xl bg-blue-600 px-3 py-2 text-xs font-bold text-white">Send</button>
+            <button type="button" onclick="verifyClaimOtp()" class="shrink-0 rounded-xl bg-slate-900 px-3 py-2 text-xs font-bold text-white">Verify</button>
+          </div>
+        </label>
+        <label class="block text-xs font-bold text-slate-700 md:col-span-2">CAC document link (only if you are not within 500m of the shop)
+          <input id="claim-cac-url" type="url" placeholder="https://..." class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <button type="button" onclick="verifyShopLocation()" class="md:col-span-2 rounded-xl bg-emerald-700 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800">Verify My Location (GPS) &amp; Submit Claim Check</button>
+        <p id="claim-verify-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+      </div>
+    </section>
+
     <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <input id="biz-name" type="text" required placeholder="Business Name (e.g., Chinedu Auto Parts & Electricals) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
@@ -377,6 +493,40 @@
         Save & Publish Business
       </button>
     </form>
+
+    <!-- MY DASHBOARD: inventory unlocked only when kyc_status === verified -->
+    <section id="inventory-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Manage inventory">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">Manage Inventory / Post Item</h2>
+        <span id="inventory-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Locked</span>
+      </div>
+      <div id="inventory-lock" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
+        Verify your NIN above to unlock product uploads and your live inventory.
+      </div>
+      <div id="inventory-tools" class="mt-3 hidden">
+        <form onsubmit="postProduct(event)" class="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
+          <input id="product-title" type="text" required maxlength="120" placeholder="Item title (e.g. Dell Latitude 7490)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <input id="product-price" type="number" required min="1000" step="50" inputmode="numeric" placeholder="Price (₦)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <select id="product-condition" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+            <option value="">Condition *</option>
+            <option value="Brand New">Brand New</option>
+            <option value="UK Used">UK Used</option>
+            <option value="Refurbished">Refurbished</option>
+            <option value="Repair Service">Repair Service</option>
+          </select>
+          <input id="product-category" type="text" required maxlength="80" placeholder="Category (e.g. Laptops)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <textarea id="product-desc" rows="2" required minlength="10" maxlength="2000" placeholder="Describe the item, condition and what is included *" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm md:col-span-2"></textarea>
+          <input id="product-photo" type="file" accept="image/*" required onchange="previewProductPhoto(event)" class="w-full text-xs md:col-span-2" />
+          <img id="product-photo-preview" class="hidden h-20 w-28 rounded-lg border object-cover" alt="Product photo preview" />
+          <p id="product-feedback" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold md:col-span-2"></p>
+          <button id="product-submit-btn" type="submit" class="rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 md:col-span-2">Post Item to Marketplace</button>
+        </form>
+        <div id="my-products-list" class="mt-3 space-y-2">
+          <p class="text-xs text-slate-500">Loading your inventory…</p>
+        </div>
+      </div>
+    </section>
+
     <a id="share-live-shop" href="#" target="_blank" rel="noopener" class="hidden mt-3 block w-full bg-emerald-600 hover:bg-emerald-700 text-white text-center font-bold py-3 rounded-xl shadow">
       Share Your Live Shop Link on WhatsApp
     </a>
@@ -965,6 +1115,39 @@
         </script>
   
 
+<!-- CROWDSOURCED PHONE CAPTURE MODAL -->
+<div id="phone-capture-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="phone-modal-title">
+  <div class="bg-white rounded-2xl w-full max-w-sm p-5 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-3">
+      <h2 id="phone-modal-title" class="text-base font-extrabold text-slate-900">Add Phone / WhatsApp</h2>
+      <button type="button" onclick="closePhoneCaptureModal()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close phone capture">✕</button>
+    </div>
+    <p class="mt-2 text-xs text-slate-500">No mobile number is listed yet. Know this shop's number? Add it below to unlock instant chat and update the directory.</p>
+    <label class="mt-4 block text-xs font-bold text-slate-700">Nigerian mobile number
+      <input id="phone-modal-input" type="tel" placeholder="e.g. 0803 123 4567 or +234 803 123 4567" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+    </label>
+    <p class="mt-1 text-[10px] text-slate-400">Starts with 070, 080, 081, 090, 091 or +234. We check Google before saving.</p>
+    <p id="phone-modal-feedback" class="hidden mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+    <button id="phone-modal-save" type="button" onclick="savePhoneAndConnect()" class="mt-3 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Save &amp; Connect</button>
+  </div>
+</div>
+
+<!-- SUPPORT MODAL (pre-filled with listing id, name and address) -->
+<div id="support-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="support-modal-title">
+  <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
+    <div class="flex items-start justify-between gap-3">
+      <div>
+        <h2 id="support-modal-title" class="text-base font-extrabold text-slate-900">Swift Find Support</h2>
+        <p class="mt-1 text-[11px] text-slate-500">We reply on WhatsApp and email within one business day.</p>
+      </div>
+      <button type="button" onclick="closeSupportModal()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close support">✕</button>
+    </div>
+    <textarea id="support-modal-message" rows="6" class="mt-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs font-mono"></textarea>
+    <a id="support-modal-whatsapp" href="#" target="_blank" rel="noopener" class="mt-3 block w-full rounded-xl bg-emerald-600 py-2.5 text-center text-xs font-extrabold text-white hover:bg-emerald-700">Send on WhatsApp</a>
+    <a id="support-modal-email" href="#" class="mt-2 block w-full rounded-xl border border-slate-300 py-2.5 text-center text-xs font-extrabold text-slate-800 hover:bg-slate-50">Send by Email</a>
+  </div>
+</div>
+
 <div id="escrow-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="escrow-modal-title">
   <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
     <div class="flex items-start justify-between gap-3">
@@ -972,6 +1155,7 @@
         <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow Protected</span>
         <h2 id="escrow-modal-title" class="text-lg font-extrabold text-slate-900">Pay Safely via SwiftFind Escrow</h2>
         <p class="mt-1 text-xs text-slate-500"><span id="escrow-business-name"></span> · <span id="escrow-business-market"></span></p>
+        <p id="escrow-item-title" class="mt-1 hidden text-xs font-bold text-emerald-800"></p>
       </div>
       <button type="button" onclick="closeEscrowModal()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close escrow checkout">✕</button>
     </div>
@@ -985,7 +1169,7 @@
       </label>
       <div class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
         <div class="flex justify-between"><span>Item price</span><span id="escrow-summary-item">₦0</span></div>
-        <div class="flex justify-between"><span>SwiftFind escrow fee (3%)</span><span id="escrow-summary-fee">₦0</span></div>
+        <div class="flex justify-between"><span id="escrow-fee-label">SwiftFind escrow fee (4%)</span><span id="escrow-summary-fee">₦0</span></div>
         <div class="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-slate-900"><span>Total to pay</span><span id="escrow-summary-total">₦0</span></div>
       </div>
       <button type="button" onclick="startEscrowCheckout()" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Pay into escrow with Paystack</button>
@@ -1021,7 +1205,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=26"></script>
+<script type="module" src="/owner.js?v=27"></script>
   
   
 </body>

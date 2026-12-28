@@ -54,6 +54,67 @@ Setup is ₦15,000. Cloud Functions deployment requires the Firebase project to
 have billing and the Functions, Build, and Scheduler services enabled. The
 daily badge lifecycle job also requires Cloud Scheduler.
 
+## Marketplace APIs and moderation
+
+Hosting rewrites `/api/**` to the `api` function. Every endpoint below validates
+its input server-side; protected routes require a Firebase ID token in
+`Authorization: Bearer <token>`.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /api/listings/phone` | Crowdsourced shop phone capture. Sanitizes Nigerian numbers, cross-checks Google Places, and refuses to overwrite a different existing number. |
+| `POST /api/kyc/verify-nin` | Salted SHA-256 NIN hash, Dojah NIMC lookup, selfie face match (>= 80%), duplicate-NIN rejection, and the strict 17+ age gate. |
+| `POST /api/kyc/payout-account` | Resolves the NUBAN through Paystack (or Flutterwave) and locks the payout name to the verified NIN name. |
+| `POST /api/kyc/request-otp` / `verify-otp` | Termii 6-digit OTP for business claims. |
+| `POST /api/claims/verify` | Google official-phone impersonation check plus 500 m GPS radius (or CAC document for admin review). |
+| `POST /api/claims/submit` | Creates the claim request only after the OTP and location checks pass. |
+| `POST /api/uploads/cloudinary-signature` | Signed Cloudinary upload for compressed product photos. |
+
+Product writes are callable functions (`createProduct`, `setProductStock`,
+`renewProduct`, `deleteProduct`). `createProduct` runs the scam/off-platform
+text scan, the NGN 1,000 minimum and outlier price check, and the perceptual
+image-hash reuse check before setting `status` to `active` or `flagged`.
+Seller KYC and trust records live in `seller_kyc/{uid}` and are written only by
+the Admin SDK.
+
+`payoutEscrowOnRelease` watches `escrow_orders`. When a buyer confirms receipt
+(status `ready_for_payout`) it reads `ESCROW_PLATFORM_FEE_PERCENT` (default 4),
+re-checks the seller's KYC and bank-name lock, transfers the net item price to
+the seller, and records the platform fee in the admin Paystack balance (or sends
+it to `ADMIN_PAYOUT_*` when configured). Three completed escrow sales move a
+seller from `probation` to `verified`; three unique reports in seven days
+auto-suspend a shop and flag its products.
+
+Add the new secrets to `functions/.env` before deploying:
+
+```dotenv
+GOOGLE_MAPS_API_KEY=
+KYC_PROVIDER=dojah
+KYC_APP_ID=
+KYC_API_KEY=
+NIN_HASH_SALT=
+PAYMENT_PROVIDER=paystack
+FLUTTERWAVE_SECRET_KEY=
+ESCROW_PLATFORM_FEE_PERCENT=4
+TERMII_API_KEY=
+TERMII_SENDER_ID=SwiftFind
+CLOUDINARY_CLOUD_NAME=
+CLOUDINARY_API_KEY=
+CLOUDINARY_API_SECRET=
+```
+
+Deploy the marketplace in this order so the new collections are protected
+before the UI starts writing to them:
+
+```bash
+firebase deploy --only firestore:rules
+firebase deploy --only functions
+firebase deploy --only hosting
+```
+
+`firebase.json` rewrites `/api/**` to the `api` function, so the phone capture,
+KYC, claim, and Cloudinary signature endpoints are same-origin in production.
+
 ## Paystack initialization troubleshooting
 
 All Paystack callables now read the secret from `process.env.PAYSTACK_SECRET_KEY`

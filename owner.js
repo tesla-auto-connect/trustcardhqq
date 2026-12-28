@@ -1,6 +1,7 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFunctions, httpsCallable } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-functions.js";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
 
 const firebaseConfig = {
@@ -16,6 +17,7 @@ const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
 const db = getFirestore(app);
+const cloudFunctions = getFunctions(app);
 const ADMIN_EMAIL = "swiftfindhq@gmail.com";
 
 function injectTopSafetyTicker() {
@@ -160,7 +162,8 @@ const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu",
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
 const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
-const ESCROW_FEE_RATE = 0.03;
+const ESCROW_FEE_RATE = 0.04;
+const ESCROW_PLATFORM_FEE_PERCENT = 4;
 const ESCROW_MIN_ITEM_NGN = 500;
 const ESCROW_MAX_ITEM_NGN = 5000000;
 const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
@@ -190,7 +193,7 @@ const BUYER_REQUEST_MAX_VENDORS = 5;
 const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
 const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const REFERRALS_PER_REWARD = 15;
-const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
+const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click", "escrow_click"];
 
 function isValidCacNumber(value) {
   return typeof value === "string" && /^(RC|BN)\s*-?\s*\d{4,12}$/i.test(value.trim());
@@ -395,8 +398,12 @@ function recordInquiryEvent(businessId, sessionKey) {
 
 function postEngagement(businessId, type, sessionKey) {
   if (!ENGAGEMENT_TYPES.includes(type)) return false;
-  recordEngagementEvent(businessId, type, sessionKey);
-  if (type !== "profile_view") recordInquiryEvent(businessId, sessionKey);
+  httpsCallable(cloudFunctions, "trackBusinessEngagement")({ businessId, type, sessionKey })
+    .catch(error => {
+      console.warn("Could not record engagement on the server:", error?.message || error);
+      recordEngagementEvent(businessId, type, sessionKey);
+      if (type !== "profile_view" && type !== "escrow_click") recordInquiryEvent(businessId, sessionKey);
+    });
   return true;
 }
 
@@ -423,18 +430,22 @@ function trackProfileView(businessId) {
 }
 
 function trackContactClick(businessId, type) {
-  if (!businessId || !["whatsapp_click", "call_click"].includes(type)) return;
+  if (!businessId || !["whatsapp_click", "call_click", "escrow_click"].includes(type)) return;
   postEngagement(businessId, type, getEngagementSessionKey(businessId));
   const cached = firebaseBusinesses.find(b => b.id === businessId);
   if (cached) {
-    const counterKey = type === "whatsapp_click" ? "whatsapp_clicks" : "call_clicks";
-    const camelKey = type === "whatsapp_click" ? "whatsappClicks" : "callClicks";
-    const nextClicks = Number(cached[counterKey] ?? cached[camelKey] ?? 0) + 1;
-    cached[counterKey] = nextClicks;
-    cached[camelKey] = nextClicks;
-    const inquiries = Number(cached.buyer_inquiries ?? cached.buyerInquiries ?? 0) + 1;
-    cached.buyer_inquiries = inquiries;
-    cached.buyerInquiries = inquiries;
+    cached.lead_clicks = Number(cached.lead_clicks ?? cached.leadClicks ?? 0) + 1;
+    cached.leadClicks = cached.lead_clicks;
+    if (type !== "escrow_click") {
+      const counterKey = type === "whatsapp_click" ? "whatsapp_clicks" : "call_clicks";
+      const camelKey = type === "whatsapp_click" ? "whatsappClicks" : "callClicks";
+      const nextClicks = Number(cached[counterKey] ?? cached[camelKey] ?? 0) + 1;
+      cached[counterKey] = nextClicks;
+      cached[camelKey] = nextClicks;
+      const inquiries = Number(cached.buyer_inquiries ?? cached.buyerInquiries ?? 0) + 1;
+      cached.buyer_inquiries = inquiries;
+      cached.buyerInquiries = inquiries;
+    }
   }
 }
 
@@ -1314,12 +1325,29 @@ if (document.readyState === "loading") {
 }
 
 window.showView = (v) => {
-  ["home", "auth", "dashboard"].forEach(id => {
+  ["home", "auth", "dashboard", "feed"].forEach(id => {
     const el = document.getElementById("view-" + id);
     if (el) el.classList.add("hidden");
   });
   const target = document.getElementById("view-" + v);
   if (target) target.classList.remove("hidden");
+  const directoryTab = document.getElementById("nav-tab-directory");
+  const feedTab = document.getElementById("nav-tab-feed");
+  if (directoryTab && feedTab) {
+    const onFeed = v === "feed";
+    directoryTab.className = onFeed
+      ? "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition"
+      : "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition";
+    feedTab.className = onFeed
+      ? "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition"
+      : "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition";
+    directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
+    feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
+  }
+  if (v === "feed") {
+    attachProductFeedHandlers();
+    loadProductsFeed();
+  }
   if (v === "dashboard" && currentUser) loadUserDashboard();
 };
 
@@ -1537,6 +1565,8 @@ async function loadUserDashboard() {
   } else {
     document.getElementById("referral-reward-panel")?.classList.add("hidden");
   }
+  setupClaimVerification(claimRequest);
+  loadKycState();
 }
 
 window.startBusinessClaim = (businessId, name, hub, category) => {
@@ -2037,11 +2067,64 @@ window.addEventListener("DOMContentLoaded", () => {
     saveBtn.parentNode.insertBefore(delBtn, saveBtn.nextSibling);
   }
 });
+const NIGERIAN_MOBILE_PREFIXES = ["23470", "23480", "23481", "23490", "23491"];
+
+function isValidNigerianMobile(value) {
+  const candidate = String(value || "");
+  return /^\d{13}$/.test(candidate)
+    && NIGERIAN_MOBILE_PREFIXES.some(prefix => candidate.startsWith(prefix));
+}
+
+function sanitizeNigerianPhone(rawPhone) {
+  const candidates = String(rawPhone || "").split(/[;/,]/);
+  for (const candidate of candidates) {
+    let digits = candidate.replace(/[\s+\-()]/g, "");
+    if (!/^\d+$/.test(digits)) continue;
+    if (digits.startsWith("2340")) {
+      digits = `234${digits.slice(4)}`;
+    } else if (digits.startsWith("0")) {
+      digits = `234${digits.slice(1)}`;
+    }
+    if (isValidNigerianMobile(digits)) return digits;
+  }
+  return "";
+}
+
 function formatWhatsApp(num) {
-  let digits = String(num || "").replace(/\D/g, "");
-  if (!digits) return "";
-  if (digits.startsWith("0")) return "234" + digits.slice(1);
+  const sanitized = sanitizeNigerianPhone(num);
+  if (sanitized) return sanitized;
+  const digits = String(num || "").replace(/\D/g, "");
   return digits;
+}
+
+function listingPhone(business) {
+  return sanitizeNigerianPhone(business?.whatsapp || business?.phone || "");
+}
+
+function listingWhatsAppUrl(business) {
+  const phone = listingPhone(business);
+  if (!phone) return "";
+  const message = `Hi ${business.name}, I found your shop on Swift Find and would like to make an inquiry.`;
+  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+}
+
+function listingTelUrl(business) {
+  const phone = listingPhone(business);
+  return phone ? `tel:+${phone}` : "";
+}
+
+function listingMapsUrl(business) {
+  return googleMapsSearchUrl({
+    name: business?.name || "",
+    address: business?.address || "",
+    city: businessCityLabel(business || {}),
+    state: businessStateLabel(business || {})
+  });
+}
+
+function openExternalUrl(url) {
+  if (!url) return;
+  window.open(url, "_blank", "noopener");
 }
 
 function isTopVerifiedActive(business, now = Date.now()) {
@@ -2711,6 +2794,22 @@ window.renderLiveDirectory = () => {
   if (currentDirectoryRoute.reviewSlug) renderReviewRoute(profileBusiness);
   if (!grid.dataset.inquiryHandlersAttached) {
     grid.addEventListener("click", (event) => {
+      const channelButton = event.target.closest("[data-listing-channel]");
+      if (channelButton) {
+        event.preventDefault();
+        window.handleListingChannel(channelButton.dataset.businessId, channelButton.dataset.listingChannel);
+        return;
+      }
+      const supportButton = event.target.closest("[data-support-business-id]");
+      if (supportButton) {
+        event.preventDefault();
+        window.openSupportModal(
+          supportButton.dataset.supportBusinessId,
+          supportButton.dataset.supportBusinessName,
+          supportButton.dataset.supportBusinessAddress
+        );
+        return;
+      }
       const claimLink = event.target.closest("[data-claim-business]");
       if (claimLink) {
         event.preventDefault();
@@ -2756,8 +2855,6 @@ window.renderLiveDirectory = () => {
     const profileSlug = directorySlug(b.name) || "profile";
     const profileHref = `/business/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
     const reviewHref = `/review/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
-    const phone = formatWhatsApp(b.phone || b.whatsapp);
-    const whatsapp = formatWhatsApp(b.whatsapp || b.phone);
     const rating = Number(b.ratingAverage) > 0
       ? `<span class="text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}</span> <span class="text-slate-500">(${Number(b.reviewCount || 0)} reviews)</span>`
       : `<span class="text-slate-500">No reviews yet</span>`;
@@ -2781,7 +2878,7 @@ window.renderLiveDirectory = () => {
         <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${escapeHtml(b.description)}</p>
         ${/^https:\/\//i.test(String(b.shopVideoUrl || "")) ? `<a href="${escapeHtml(b.shopVideoUrl)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">View live shop photo/video</a>` : ""}
         <div class="mt-3 space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
-          <div><strong>${escapeHtml(b.hub)}:</strong> ${escapeHtml(b.address)}</div>
+          <div><strong>${escapeHtml(b.hub)}:</strong> <a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline decoration-dotted hover:text-blue-900">${escapeHtml(b.address)}</a></div>
           <div>${escapeHtml(b.hours)}</div>
         </div>
       </div>
@@ -2790,13 +2887,9 @@ window.renderLiveDirectory = () => {
         <button type="button" data-escrow-business-id="${escapeHtml(b.id || "")}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2 text-[11px] font-extrabold text-emerald-900 hover:bg-emerald-100">🛡️ Pay Safely via SwiftFind Escrow</button>
       </div>
       <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-            ${whatsapp
-              ? `<a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" href="https://wa.me/${whatsapp}?text=${encodeURIComponent(`Hello ${b.name}, I found your business on SwiftFindhq.com.ng Nigeria`)}" target="_blank" rel="noopener" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</a>`
-              : `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id || "")}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="bg-blue-600 hover:bg-blue-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition">Claim Shop</button>`}
-            ${phone
-              ? `<a data-inquiry-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" href="tel:+${phone}" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</a>`
-              : `<a href="${escapeHtml(b.mapUrl || googleMapsSearchUrl({ name: b.name, address: b.address, city: businessCityLabel(b), state: businessStateLabel(b) }))}" target="_blank" rel="noopener" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition">Google Maps</a>`}
-            <a href="mailto:support@swiftfindhq.com.ng?subject=${encodeURIComponent(`Listing question: ${b.name}`)}" class="bg-slate-100 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center">Support</a>
+            <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
+            <button type="button" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</button>
+            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center transition"><i class="fa-solid fa-headset"></i> Support</button>
       </div>
       <div class="px-4 pb-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <a href="${reviewHref}" class="font-semibold text-blue-700 hover:underline">Read / write a review</a>
@@ -2998,13 +3091,11 @@ window.reportBusinessListing = async (businessId, defaultReason = "") => {
     return;
   }
   try {
-    const reportId = await hashedRecordId(`${businessId}:${reportKey}`);
-    await setDoc(doc(db, "listing_reports", reportId), {
+    await httpsCallable(cloudFunctions, "reportBusinessListing")({
       businessId,
+      reportKey,
       reason,
-      note: note.slice(0, 500),
-      status: "new",
-      createdAt: serverTimestamp()
+      note: note.slice(0, 500)
     });
     try {
       sessionStorage.setItem(`${storageKey}_sent`, "1");
@@ -4108,11 +4199,740 @@ window.renderAdminFollowUpPanel = function () {
 };
 
 // ---------------------------------------------------------------------------
-// SwiftFind Escrow checkout (Paystack inline, 3% fee, 4-digit release PIN)
+// Marketplace helpers: API calls, phone capture, support, KYC, claims,
+// inventory, and the buyer products feed.
+// ---------------------------------------------------------------------------
+
+const feedBusinessCache = new Map();
+let feedProducts = [];
+let feedLoaded = false;
+let myInventory = [];
+let sellerKyc = null;
+let phoneCaptureTarget = null;
+let currentClaim = null;
+
+async function apiFetch(path, payload = {}) {
+  const headers = { "Content-Type": "application/json" };
+  if (currentUser) headers.Authorization = `Bearer ${await currentUser.getIdToken()}`;
+  const response = await fetch(path, { method: "POST", headers, body: JSON.stringify(payload) });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.message || "Request failed. Please try again.");
+    error.code = data.error || "request_failed";
+    error.status = response.status;
+    error.details = data;
+    throw error;
+  }
+  return data;
+}
+
+function setInlineFeedback(elementId, message, tone = "error") {
+  const element = document.getElementById(elementId);
+  if (!element) return;
+  element.textContent = message;
+  element.className = `rounded-lg px-3 py-2 text-center text-xs font-semibold ${
+    tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
+  }`;
+  element.classList.remove("hidden");
+}
+
+function formatNaira(value) {
+  return `₦${Number(value || 0).toLocaleString("en-NG")}`;
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not read that image."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function compressImageFile(file, maxWidth = 1000, quality = 0.8) {
+  const dataUrl = await fileToDataUrl(file);
+  const image = await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Could not read that image."));
+    img.src = dataUrl;
+  });
+  const scale = Math.min(1, maxWidth / Math.max(image.width, image.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(image.width * scale));
+  canvas.height = Math.max(1, Math.round(image.height * scale));
+  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+function computeImageDHash(dataUrl) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 9;
+      canvas.height = 8;
+      const context = canvas.getContext("2d");
+      context.drawImage(image, 0, 0, 9, 8);
+      const pixels = context.getImageData(0, 0, 9, 8).data;
+      let bits = "";
+      for (let y = 0; y < 8; y += 1) {
+        for (let x = 0; x < 8; x += 1) {
+          const left = (y * 9 + x) * 4;
+          const right = (y * 9 + x + 1) * 4;
+          const leftLuma = pixels[left] * 0.299 + pixels[left + 1] * 0.587 + pixels[left + 2] * 0.114;
+          const rightLuma = pixels[right] * 0.299 + pixels[right + 1] * 0.587 + pixels[right + 2] * 0.114;
+          bits += leftLuma > rightLuma ? "1" : "0";
+        }
+      }
+      let hash = "";
+      for (let index = 0; index < 64; index += 4) {
+        hash += parseInt(bits.slice(index, index + 4), 2).toString(16);
+      }
+      resolve(hash);
+    };
+    image.onerror = () => reject(new Error("Could not read that image."));
+    image.src = dataUrl;
+  });
+}
+
+async function uploadProductImage(dataUrl) {
+  try {
+    const signature = await apiFetch("/api/uploads/cloudinary-signature", {});
+    if (signature?.signature) {
+      const blob = await (await fetch(dataUrl)).blob();
+      const form = new FormData();
+      form.append("file", blob);
+      form.append("api_key", signature.apiKey);
+      form.append("timestamp", String(signature.timestamp));
+      form.append("folder", signature.folder);
+      form.append("signature", signature.signature);
+      const response = await fetch(`https://api.cloudinary.com/v1_1/${signature.cloudName}/image/upload`, { method: "POST", body: form });
+      if (response.ok) {
+        const uploaded = await response.json();
+        if (uploaded.secure_url) return uploaded.secure_url;
+      }
+    }
+  } catch (error) {
+    console.warn("Cloudinary upload unavailable, using compressed inline image:", error?.message || error);
+  }
+  return dataUrl;
+}
+
+// --- Module 1/2/3: uniform contact buttons, phone capture, support ---------
+
+window.handleListingChannel = (businessId, channel) => {
+  const business = findDirectoryBusiness(businessId);
+  if (!business) {
+    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
+    return;
+  }
+  if (channel === "whatsapp") {
+    trackContactClick(business.id, "whatsapp_click");
+    const url = listingWhatsAppUrl(business);
+    if (url) openExternalUrl(url);
+    else window.openPhoneCaptureModal(business.id, "whatsapp");
+    return;
+  }
+  trackContactClick(business.id, "call_click");
+  if (listingPhone(business)) window.location.href = listingTelUrl(business);
+  else window.openPhoneCaptureModal(business.id, "call");
+};
+
+window.openPhoneCaptureModal = (businessId, channel = "whatsapp") => {
+  const business = findDirectoryBusiness(businessId);
+  phoneCaptureTarget = { businessId, channel, name: business?.name || "this shop" };
+  const title = document.getElementById("phone-modal-title");
+  if (title) title.textContent = `Add Phone / WhatsApp for ${business?.name || "this shop"}`;
+  const input = document.getElementById("phone-modal-input");
+  if (input) input.value = "";
+  document.getElementById("phone-modal-feedback")?.classList.add("hidden");
+  document.getElementById("phone-capture-modal")?.classList.remove("hidden");
+  input?.focus();
+};
+
+window.closePhoneCaptureModal = () => {
+  document.getElementById("phone-capture-modal")?.classList.add("hidden");
+};
+
+window.savePhoneAndConnect = async () => {
+  if (!phoneCaptureTarget) return;
+  const raw = String(document.getElementById("phone-modal-input")?.value || "").trim();
+  const sanitized = sanitizeNigerianPhone(raw);
+  if (!sanitized) {
+    setInlineFeedback("phone-modal-feedback", "Enter a valid Nigerian mobile number starting with 070, 080, 081, 090, 091 or +234.");
+    return;
+  }
+  const button = document.getElementById("phone-modal-save");
+  if (button) button.disabled = true;
+  try {
+    const saved = await apiFetch("/api/listings/phone", { businessId: phoneCaptureTarget.businessId, phone: raw });
+    const business = findDirectoryBusiness(phoneCaptureTarget.businessId);
+    if (business) {
+      business.phone = saved.phone;
+      business.whatsapp = saved.phone;
+      business.is_google_verified = Boolean(saved.verifiedByGoogle);
+    }
+    if (sharedBusiness && sharedBusiness.id === phoneCaptureTarget.businessId) {
+      sharedBusiness.phone = saved.phone;
+      sharedBusiness.whatsapp = saved.phone;
+    }
+    window.closePhoneCaptureModal();
+    if (document.getElementById("view-feed") && !document.getElementById("view-feed").classList.contains("hidden")) {
+      renderProductsFeed();
+    } else {
+      window.renderLiveDirectory();
+    }
+    const channel = phoneCaptureTarget.channel;
+    const target = { ...phoneCaptureTarget, name: saved.businessName || phoneCaptureTarget.name };
+    if (channel === "call") {
+      window.location.href = `tel:+${saved.phone}`;
+      return;
+    }
+    openExternalUrl(`https://wa.me/${saved.phone}?text=${encodeURIComponent(`Hi ${target.name}, I found your shop on Swift Find and would like to make an inquiry.`)}`);
+  } catch (error) {
+    setInlineFeedback("phone-modal-feedback", error.message || "Could not save that number.");
+  } finally {
+    if (button) button.disabled = false;
+  }
+};
+
+window.openSupportModal = (businessId, name, address) => {
+  const message = `Hello Swift Find Support,\n\nListing ID: ${businessId || "N/A"}\nBusiness Name: ${name || "N/A"}\nAddress: ${address || "N/A"}\n\nMy issue: `;
+  const textarea = document.getElementById("support-modal-message");
+  if (textarea) textarea.value = message;
+  const whatsapp = document.getElementById("support-modal-whatsapp");
+  if (whatsapp) whatsapp.href = `https://wa.me/2348128745721?text=${encodeURIComponent(message)}`;
+  const email = document.getElementById("support-modal-email");
+  if (email) email.href = `mailto:support@swiftfindhq.com.ng?subject=${encodeURIComponent(`Listing support: ${name || businessId || ""}`)}&body=${encodeURIComponent(message)}`;
+  document.getElementById("support-modal")?.classList.remove("hidden");
+};
+
+window.closeSupportModal = () => {
+  document.getElementById("support-modal")?.classList.add("hidden");
+};
+
+// --- Module 4: NIN KYC, payout bank lock, claim gate -----------------------
+
+async function loadKycState() {
+  sellerKyc = null;
+  if (currentUser) {
+    try {
+      const snapshot = await getDoc(doc(db, "seller_kyc", currentUser.uid));
+      sellerKyc = snapshot.exists() ? snapshot.data() : null;
+    } catch (error) {
+      console.warn("Could not load KYC record:", error?.message || error);
+    }
+  }
+  renderKycState();
+}
+
+function renderKycState() {
+  const status = sellerKyc?.kyc_status || "unverified";
+  const badge = document.getElementById("kyc-status-badge");
+  if (badge) {
+    const map = {
+      verified: ["Verified", "bg-emerald-600 text-white"],
+      unverified: ["Unverified", "bg-slate-200 text-slate-700"],
+      rejected_underage: ["Rejected · underage", "bg-red-600 text-white"],
+      rejected_mismatch: ["Rejected · mismatch", "bg-red-600 text-white"]
+    };
+    const [label, classes] = map[status] || map.unverified;
+    badge.textContent = label;
+    badge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${classes}`;
+  }
+  const copy = document.getElementById("kyc-status-copy");
+  if (copy) {
+    copy.textContent = status === "verified"
+      ? `NIN verified${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your account is ${sellerKyc?.trust_status || "probation"} until 3 completed escrow sales.`
+      : status === "rejected_underage"
+        ? "Registration denied: Sellers on Swift Find must be at least 17 years old."
+        : status === "rejected_mismatch"
+          ? "The selfie did not match the NIMC photo. Try again in good light."
+          : "Verify your 11-digit NIN and live selfie to unlock inventory posting and payouts. Sellers must be at least 17 years old.";
+  }
+  const trust = document.getElementById("kyc-trust-status");
+  if (trust) {
+    const completed = Number(sellerKyc?.completed_escrow_count || 0);
+    trust.textContent = `Trust status: ${sellerKyc?.trust_status || "probation"} · ${completed}/3 completed escrow sales${sellerKyc?.is_google_verified ? " · Google verified" : ""}.`;
+  }
+  const payoutStatus = document.getElementById("payout-account-status");
+  if (payoutStatus) {
+    payoutStatus.textContent = sellerKyc?.payout_account_name
+      ? `Payout account locked to ${sellerKyc.payout_account_name} · ${sellerKyc.payout_bank_code} · ****${String(sellerKyc.payout_account_number || "").slice(-4)}`
+      : "Add the bank account that should receive escrow payouts. The account name must match your verified NIN name.";
+  }
+  const verified = status === "verified";
+  document.getElementById("inventory-lock")?.classList.toggle("hidden", verified);
+  document.getElementById("inventory-tools")?.classList.toggle("hidden", !verified);
+  const inventoryBadge = document.getElementById("inventory-status-badge");
+  if (inventoryBadge) {
+    inventoryBadge.textContent = verified ? "Unlocked" : "Locked";
+    inventoryBadge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${verified ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`;
+  }
+  if (verified) refreshMyInventory();
+}
+
+window.previewSelfie = async (event) => {
+  const file = event.target.files?.[0];
+  const preview = document.getElementById("kyc-selfie-preview");
+  if (!file || !preview) return;
+  preview.src = await compressImageFile(file, 240, 0.7);
+  preview.classList.remove("hidden");
+};
+
+window.submitNinVerification = async (event) => {
+  event.preventDefault();
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  const nin = String(document.getElementById("kyc-nin")?.value || "").replace(/\D/g, "");
+  if (!/^\d{11}$/.test(nin)) {
+    setInlineFeedback("kyc-feedback", "Enter your 11-digit NIN.");
+    return;
+  }
+  const file = document.getElementById("kyc-selfie")?.files?.[0];
+  if (!file) {
+    setInlineFeedback("kyc-feedback", "Upload a live selfie for the biometric match.");
+    return;
+  }
+  const button = document.getElementById("kyc-submit-btn");
+  if (button) button.disabled = true;
+  setInlineFeedback("kyc-feedback", "Checking your NIN with NIMC and matching your selfie…", "success");
+  try {
+    const selfie = await compressImageFile(file, 720, 0.7);
+    const result = await apiFetch("/api/kyc/verify-nin", { nin, selfie_image: selfie });
+    setInlineFeedback("kyc-feedback", `Verified as ${result.verified_full_name}. Age ${result.age} · face match ${result.face_match_score}%.`, "success");
+    await loadKycState();
+  } catch (error) {
+    setInlineFeedback("kyc-feedback", error.message || "NIN verification failed.");
+  } finally {
+    if (button) button.disabled = false;
+  }
+};
+
+window.savePayoutAccount = async (event) => {
+  event.preventDefault();
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  const bankCode = String(document.getElementById("payout-bank-code")?.value || "").trim();
+  const accountNumber = String(document.getElementById("payout-account-number")?.value || "").replace(/\D/g, "");
+  if (!bankCode || !/^\d{10}$/.test(accountNumber)) {
+    setInlineFeedback("payout-feedback", "Select your bank and enter a 10-digit account number.");
+    return;
+  }
+  try {
+    const result = await apiFetch("/api/kyc/payout-account", { bank_code: bankCode, account_number: accountNumber });
+    setInlineFeedback("payout-feedback", `Account verified: ${result.account_name}. Escrow payouts will go to ****${result.account_number_last4}.`, "success");
+    await loadKycState();
+  } catch (error) {
+    setInlineFeedback("payout-feedback", error.message || "Could not verify that bank account.");
+  }
+};
+
+function setupClaimVerification(claimRequest) {
+  currentClaim = claimRequest?.businessId ? claimRequest : null;
+  const panel = document.getElementById("claim-verify-panel");
+  if (!panel) return;
+  panel.classList.toggle("hidden", !currentClaim);
+  if (!currentClaim) return;
+  const name = document.getElementById("claim-business-name");
+  if (name) name.textContent = currentClaim.name || "this shop";
+  const phoneInput = document.getElementById("claim-phone");
+  if (phoneInput && !phoneInput.value) {
+    phoneInput.value = document.getElementById("biz-whatsapp")?.value || "";
+  }
+  getDoc(doc(db, "businesses", currentClaim.businessId)).then(snapshot => {
+    if (!snapshot.exists()) return;
+    const business = snapshot.data();
+    const count = document.getElementById("claim-lead-count");
+    if (count) count.textContent = String(Number(business.lead_clicks ?? business.leadClicks ?? 0));
+  }).catch(() => {});
+}
+
+window.requestClaimOtp = async () => {
+  if (!currentClaim?.businessId) return;
+  const phone = document.getElementById("claim-phone")?.value || "";
+  setInlineFeedback("claim-verify-feedback", "Sending OTP…", "success");
+  try {
+    const result = await apiFetch("/api/kyc/request-otp", { businessId: currentClaim.businessId, phone });
+    setInlineFeedback("claim-verify-feedback", `OTP sent to the number ending ${result.phone_last4}. It expires in ${Math.round(result.expires_in_seconds / 60)} minutes.`, "success");
+  } catch (error) {
+    setInlineFeedback("claim-verify-feedback", error.message || "Could not send the OTP.");
+  }
+};
+
+window.verifyClaimOtp = async () => {
+  if (!currentClaim?.businessId) return;
+  const code = String(document.getElementById("claim-otp")?.value || "").trim();
+  try {
+    await apiFetch("/api/kyc/verify-otp", { businessId: currentClaim.businessId, code });
+    setInlineFeedback("claim-verify-feedback", "OTP verified. Now confirm you are at the shop with GPS.", "success");
+  } catch (error) {
+    setInlineFeedback("claim-verify-feedback", error.message || "That OTP is invalid.");
+  }
+};
+
+window.verifyShopLocation = async () => {
+  if (!currentClaim?.businessId) return;
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  const claimantPhone = document.getElementById("claim-phone")?.value || "";
+  const cacDocumentUrl = String(document.getElementById("claim-cac-url")?.value || "").trim();
+  if (!navigator.geolocation) {
+    setInlineFeedback("claim-verify-feedback", "This device cannot share GPS. Upload a CAC document link instead.");
+    return;
+  }
+  setInlineFeedback("claim-verify-feedback", "Checking your location against the shop…", "success");
+  navigator.geolocation.getCurrentPosition(async (position) => {
+    try {
+      const result = await apiFetch("/api/claims/verify", {
+        businessId: currentClaim.businessId,
+        claimant_phone: claimantPhone,
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        cac_document_url: cacDocumentUrl
+      });
+      setInlineFeedback(
+        "claim-verify-feedback",
+        result.requires_admin_review
+          ? "Location logged. Your CAC document will be reviewed by an admin before approval."
+          : `Verified ${result.distance_m ?? 0}m from the shop. Submitting your claim…`,
+        "success"
+      );
+      try {
+        const submitted = await submitClaimRequest(currentClaim);
+        if (submitted) {
+          clearPendingClaim();
+          setInlineFeedback("claim-verify-feedback", "Claim submitted. An admin will review and hand the shop to your account.", "success");
+        }
+      } catch (submitError) {
+        setInlineFeedback("claim-verify-feedback", submitError.message || "Verified, but the claim could not be submitted.");
+      }
+    } catch (error) {
+      setInlineFeedback("claim-verify-feedback", error.message || "Could not verify your location.");
+    }
+  }, () => {
+    setInlineFeedback("claim-verify-feedback", "Location permission was denied. Upload a CAC document link for admin review.");
+  }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+};
+
+// --- Module 5: seller inventory -------------------------------------------
+
+window.previewProductPhoto = async (event) => {
+  const file = event.target.files?.[0];
+  const preview = document.getElementById("product-photo-preview");
+  if (!file || !preview) return;
+  preview.src = await compressImageFile(file, 320, 0.7);
+  preview.classList.remove("hidden");
+};
+
+async function refreshMyInventory() {
+  if (!currentUser) return;
+  const list = document.getElementById("my-products-list");
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "products"),
+      where("sellerUid", "==", currentUser.uid),
+      limit(100)
+    ));
+    myInventory = snapshot.docs
+      .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+      .sort((a, b) => timestampMillis(b.created_at) - timestampMillis(a.created_at));
+    renderMyInventory();
+  } catch (error) {
+    if (list) list.innerHTML = `<p class="text-xs text-rose-600">Could not load inventory: ${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function renderMyInventory() {
+  const list = document.getElementById("my-products-list");
+  if (!list) return;
+  if (!myInventory.length) {
+    list.innerHTML = '<p class="text-xs text-slate-500">No products yet. Post your first item above.</p>';
+    return;
+  }
+  list.innerHTML = myInventory.map(product => {
+    const statusClass = product.status === "active"
+      ? "bg-emerald-100 text-emerald-800"
+      : product.status === "flagged" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700";
+    return `
+      <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
+        ${product.image_urls?.[0] ? `<img src="${escapeHtml(product.image_urls[0])}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg object-cover border" />` : ""}
+        <div class="min-w-0 flex-1">
+          <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(product.title)}</p>
+          <p class="text-[11px] text-slate-500">${formatNaira(product.price)} · ${escapeHtml(product.condition)} · expires ${new Date(timestampMillis(product.expires_at)).toLocaleDateString("en-NG")}</p>
+          <span class="mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${statusClass}">${escapeHtml(product.status)}</span>
+          <span class="ml-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-700">${product.in_stock === false ? "Sold Out" : "In Stock"}</span>
+        </div>
+        <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="toggleProductStock('${escapeHtml(product.id)}', ${product.in_stock === false ? "false" : "true"})" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[10px] font-bold text-slate-700">${product.in_stock === false ? "Mark In Stock" : "Mark Sold Out"}</button>
+          <button type="button" onclick="renewProductListing('${escapeHtml(product.id)}')" class="rounded-lg bg-blue-600 px-2.5 py-1.5 text-[10px] font-bold text-white">Renew / Bump</button>
+          <button type="button" onclick="deleteProductListing('${escapeHtml(product.id)}')" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[10px] font-bold text-red-700">Delete</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+window.toggleProductStock = async (productId, inStock) => {
+  try {
+    await httpsCallable(cloudFunctions, "setProductStock")({ productId, inStock: !inStock });
+    await refreshMyInventory();
+    showToast("Stock Updated", "Your product card was updated.");
+  } catch (error) {
+    showToast("Could Not Update Stock", error.message, "error");
+  }
+};
+
+window.renewProductListing = async (productId) => {
+  try {
+    await httpsCallable(cloudFunctions, "renewProduct")({ productId });
+    await refreshMyInventory();
+    showToast("Listing Renewed", "30 more days added to this product.");
+  } catch (error) {
+    showToast("Could Not Renew", error.message, "error");
+  }
+};
+
+window.deleteProductListing = async (productId) => {
+  if (!confirm("Delete this product from your inventory?")) return;
+  try {
+    await httpsCallable(cloudFunctions, "deleteProduct")({ productId });
+    await refreshMyInventory();
+    showToast("Product Deleted", "The product was removed.");
+  } catch (error) {
+    showToast("Could Not Delete", error.message, "error");
+  }
+};
+
+window.postProduct = async (event) => {
+  event.preventDefault();
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  const title = String(document.getElementById("product-title")?.value || "").trim();
+  const description = String(document.getElementById("product-desc")?.value || "").trim();
+  const category = String(document.getElementById("product-category")?.value || "").trim();
+  const condition = String(document.getElementById("product-condition")?.value || "").trim();
+  const price = Math.round(Number(document.getElementById("product-price")?.value || 0));
+  const file = document.getElementById("product-photo")?.files?.[0];
+  if (!file) {
+    setInlineFeedback("product-feedback", "Add a product photo.");
+    return;
+  }
+  const button = document.getElementById("product-submit-btn");
+  if (button) button.disabled = true;
+  setInlineFeedback("product-feedback", "Compressing photo and running the scam & stolen-image checks…", "success");
+  try {
+    const compressed = await compressImageFile(file, 1000, 0.8);
+    const hash = await computeImageDHash(compressed);
+    const imageUrl = await uploadProductImage(compressed);
+    const result = await httpsCallable(cloudFunctions, "createProduct")({
+      title,
+      description,
+      category,
+      condition,
+      price,
+      image_urls: [imageUrl],
+      image_hashes: [hash]
+    });
+    const payload = result?.data || {};
+    if (payload.status === "flagged") {
+      setInlineFeedback("product-feedback", "Your item was submitted but is held for review because a similar photo was found.", "success");
+    } else {
+      setInlineFeedback("product-feedback", "Item posted live to the Products Feed.", "success");
+    }
+    document.getElementById("product-title").value = "";
+    document.getElementById("product-price").value = "";
+    document.getElementById("product-category").value = "";
+    document.getElementById("product-desc").value = "";
+    document.getElementById("product-photo").value = "";
+    document.getElementById("product-photo-preview")?.classList.add("hidden");
+    await refreshMyInventory();
+    feedLoaded = false;
+  } catch (error) {
+    const reasons = Array.isArray(error?.details?.reasons) ? ` (${error.details.reasons.join(", ").replace(/_/g, " ")})` : "";
+    setInlineFeedback("product-feedback", `${error.message || "Could not post this item."}${reasons}`);
+  } finally {
+    if (button) button.disabled = false;
+  }
+};
+
+// --- Module 7: buyer products feed ----------------------------------------
+
+function productSeller(product) {
+  return feedBusinessCache.get(product.business_id) || null;
+}
+
+function productIsEscrowOnly(product) {
+  const business = productSeller(product);
+  if (!business) return product.business_trust_status !== "verified";
+  const completed = Number(business.completed_escrow_count ?? 0);
+  return (business.trust_status || "probation") !== "verified" || completed < 3;
+}
+
+async function hydrateFeedBusinesses() {
+  const ids = [...new Set(feedProducts.map(product => product.business_id).filter(Boolean))]
+    .filter(id => !feedBusinessCache.has(id));
+  await Promise.all(ids.map(async id => {
+    try {
+      const snapshot = await getDoc(doc(db, "businesses", id));
+      if (snapshot.exists()) feedBusinessCache.set(id, { id: snapshot.id, ...snapshot.data() });
+    } catch (error) {
+      console.warn("Could not load seller for feed:", error?.message || error);
+    }
+  }));
+}
+
+async function loadProductsFeed(force = false) {
+  const grid = document.getElementById("products-feed-grid");
+  if (!grid) return;
+  if (feedLoaded && !force) return;
+  grid.innerHTML = '<p class="col-span-full py-10 text-center text-xs text-slate-500">Loading the marketplace…</p>';
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "products"),
+      where("status", "==", "active"),
+      limit(120)
+    ));
+    const now = Date.now();
+    feedProducts = snapshot.docs
+      .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+      .filter(product => product.in_stock !== false && timestampMillis(product.expires_at) > now);
+    await hydrateFeedBusinesses();
+    feedProducts = feedProducts.filter(product => {
+      const business = productSeller(product);
+      return !business || (business.trust_status !== "suspended" && business.account_locked !== true);
+    });
+    feedLoaded = true;
+    populateProductCities();
+    renderProductsFeed();
+  } catch (error) {
+    grid.innerHTML = `<p class="col-span-full py-10 text-center text-xs text-rose-600">Could not load products: ${escapeHtml(error.message)}</p>`;
+  }
+}
+
+function populateProductCities() {
+  const select = document.getElementById("product-filter-city");
+  if (!select) return;
+  const current = select.value;
+  const cities = [...new Set(feedProducts.map(product => product.business_city).filter(Boolean))].sort();
+  select.innerHTML = '<option value="">All Cities / Locations</option>' + cities
+    .map(city => `<option value="${escapeHtml(city)}">${escapeHtml(city)}</option>`)
+    .join("");
+  select.value = cities.includes(current) ? current : "";
+}
+
+window.renderProductsFeed = () => {
+  const grid = document.getElementById("products-feed-grid");
+  const empty = document.getElementById("products-feed-empty");
+  if (!grid) return;
+  const search = String(document.getElementById("product-search")?.value || "").toLowerCase();
+  const city = String(document.getElementById("product-filter-city")?.value || "");
+  const condition = String(document.getElementById("product-filter-condition")?.value || "");
+  const visible = feedProducts.filter(product => {
+    const business = productSeller(product);
+    const haystack = `${product.title} ${product.category} ${product.description} ${business?.name || product.business_name || ""}`.toLowerCase();
+    return (!search || haystack.includes(search))
+      && (!city || product.business_city === city)
+      && (!condition || product.condition === condition);
+  });
+  empty?.classList.toggle("hidden", visible.length > 0);
+  grid.innerHTML = visible.map(product => {
+    const business = productSeller(product);
+    const sellerName = business?.name || product.business_name || "Verified seller";
+    const escrowOnly = productIsEscrowOnly(product);
+    return `
+      <article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        ${product.image_urls?.[0] ? `<img src="${escapeHtml(product.image_urls[0])}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full object-cover border-b border-slate-100" />` : ""}
+        <div class="p-3 flex-1 flex flex-col gap-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">${escapeHtml(product.condition)}</span>
+            <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">🛡️ Escrow</span>
+          </div>
+          <h3 class="text-sm font-extrabold text-slate-900 leading-snug">${escapeHtml(product.title)}</h3>
+          <p class="text-lg font-extrabold text-slate-900">${formatNaira(product.price)}</p>
+          <p class="text-[11px] text-slate-500">${escapeHtml(sellerName)} · ${escapeHtml(product.business_city || "Nigeria")}</p>
+          ${escrowOnly ? '<p class="rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">New seller · Escrow only until 3 completed sales</p>' : ""}
+          <div class="mt-auto grid grid-cols-1 gap-2 pt-1">
+            <button type="button" data-product-escrow="${escapeHtml(product.id)}" class="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700">Pay via Escrow</button>
+            ${escrowOnly
+              ? '<button type="button" disabled class="w-full rounded-xl bg-slate-100 py-2.5 text-xs font-extrabold text-slate-400">WhatsApp locked in probation</button>'
+              : `<button type="button" data-product-whatsapp="${escapeHtml(product.id)}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">WhatsApp Seller</button>`}
+          </div>
+        </div>
+      </article>
+    `;
+  }).join("");
+};
+
+function attachProductFeedHandlers() {
+  const grid = document.getElementById("products-feed-grid");
+  if (!grid || grid.dataset.handlersAttached) return;
+  grid.dataset.handlersAttached = "true";
+  grid.addEventListener("click", (event) => {
+    const escrowButton = event.target.closest("[data-product-escrow]");
+    if (escrowButton) {
+      event.preventDefault();
+      const product = feedProducts.find(item => item.id === escrowButton.dataset.productEscrow);
+      if (product) window.openEscrowModal(product.business_id, { product });
+      return;
+    }
+    const whatsappButton = event.target.closest("[data-product-whatsapp]");
+    if (whatsappButton) {
+      event.preventDefault();
+      const product = feedProducts.find(item => item.id === whatsappButton.dataset.productWhatsapp);
+      if (!product) return;
+      trackContactClick(product.business_id, "whatsapp_click");
+      const business = productSeller(product);
+      const phone = listingPhone(business || {});
+      const message = `Hi ${business?.name || product.business_name}, I saw '${product.title}' for ₦${Number(product.price).toLocaleString("en-NG")} on Swift Find. Is it still available?`;
+      if (phone) openExternalUrl(`https://wa.me/${phone}?text=${encodeURIComponent(message)}`);
+      else window.openPhoneCaptureModal(product.business_id, "whatsapp");
+    }
+  });
+}
+
+window.switchMarketplaceView = (view) => {
+  const showFeed = view === "feed";
+  document.getElementById("view-home")?.classList.toggle("hidden", showFeed);
+  document.getElementById("view-feed")?.classList.toggle("hidden", !showFeed);
+  document.getElementById("view-auth")?.classList.add("hidden");
+  document.getElementById("view-dashboard")?.classList.add("hidden");
+  const directoryTab = document.getElementById("nav-tab-directory");
+  const feedTab = document.getElementById("nav-tab-feed");
+  if (directoryTab) {
+    directoryTab.className = showFeed
+      ? "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition"
+      : "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition";
+    directoryTab.setAttribute("aria-selected", showFeed ? "false" : "true");
+  }
+  if (feedTab) {
+    feedTab.className = showFeed
+      ? "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition"
+      : "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition";
+    feedTab.setAttribute("aria-selected", showFeed ? "true" : "false");
+  }
+  if (showFeed) {
+    attachProductFeedHandlers();
+    loadProductsFeed();
+  }
+};
+
+// ---------------------------------------------------------------------------
+// SwiftFind Escrow checkout (Paystack inline, 4% platform fee, release PIN)
 // ---------------------------------------------------------------------------
 
 const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
 let escrowBusiness = null;
+let escrowProduct = null;
 
 async function sha256Hex(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value)));
@@ -4126,7 +4946,7 @@ function generateEscrowPin() {
 }
 
 function escrowFeeFor(itemPriceNgn) {
-  // Floor keeps the client in lockstep with the math.floor() check in firestore.rules.
+  // Floor keeps the client in lockstep with math.floor(itemPrice * 4 / 100) in firestore.rules.
   return Math.floor(Number(itemPriceNgn) * ESCROW_FEE_RATE);
 }
 
@@ -4169,10 +4989,12 @@ async function resolveOwnerBusinessRef() {
 
 function findDirectoryBusiness(businessId) {
   return [...firebaseBusinesses, ...(sharedBusiness ? [sharedBusiness] : [])]
-    .find(business => business.id === businessId) || null;
+    .find(business => business.id === businessId)
+    || feedBusinessCache.get(businessId)
+    || null;
 }
 
-window.openEscrowModal = (businessId) => {
+window.openEscrowModal = (businessId, options = {}) => {
   const modal = document.getElementById("escrow-modal");
   const business = findDirectoryBusiness(businessId);
   if (!modal || !business) {
@@ -4180,14 +5002,20 @@ window.openEscrowModal = (businessId) => {
     return;
   }
   escrowBusiness = business;
+  escrowProduct = options.product || null;
   const nameEl = document.getElementById("escrow-business-name");
   const marketEl = document.getElementById("escrow-business-market");
+  const titleEl = document.getElementById("escrow-item-title");
   if (nameEl) nameEl.textContent = business.name || "This shop";
   if (marketEl) marketEl.textContent = `${businessMarketLabel(business)} • ${business.category || ""}`;
+  if (titleEl) {
+    titleEl.textContent = escrowProduct ? `Item: ${escrowProduct.title}` : "";
+    titleEl.classList.toggle("hidden", !escrowProduct);
+  }
   const emailInput = document.getElementById("escrow-buyer-email");
   if (emailInput && !emailInput.value) emailInput.value = currentUser?.email || "";
   const priceInput = document.getElementById("escrow-item-price");
-  if (priceInput) priceInput.value = "";
+  if (priceInput) priceInput.value = escrowProduct ? String(escrowProduct.price) : "";
   const feedback = document.getElementById("escrow-feedback");
   if (feedback) feedback.classList.add("hidden");
   const pinPanel = document.getElementById("escrow-pin-panel");
@@ -4196,6 +5024,7 @@ window.openEscrowModal = (businessId) => {
   if (payPanel) payPanel.classList.remove("hidden");
   const confirmPanel = document.getElementById("escrow-confirm-panel");
   if (confirmPanel) confirmPanel.classList.add("hidden");
+  trackContactClick(business.id, "escrow_click");
   updateEscrowSummary();
   modal.classList.remove("hidden");
 };
@@ -4227,6 +5056,8 @@ function setEscrowFeedback(message, tone = "error") {
 }
 
 function updateEscrowSummary() {
+  const feeLabel = document.getElementById("escrow-fee-label");
+  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}%)`;
   const input = document.getElementById("escrow-item-price");
   const itemEl = document.getElementById("escrow-summary-item");
   const feeEl = document.getElementById("escrow-summary-fee");
@@ -4295,6 +5126,7 @@ window.startEscrowCheckout = async () => {
           businessId: business.id,
           businessName: business.name || "",
           businessCity: businessCityLabel(business),
+          ...(escrowProduct ? { itemTitle: escrowProduct.title, productId: escrowProduct.id } : {}),
           buyerUid: currentUser.uid,
           buyerEmail: email,
           itemPriceNgn: itemPrice,
@@ -4458,15 +5290,9 @@ function clearPendingClaim() {
 
 async function submitClaimRequest(payload) {
   if (!currentUser || !payload?.businessId) return false;
-  await addDoc(collection(db, "claim_requests"), {
+  await apiFetch("/api/claims/submit", {
     businessId: String(payload.businessId),
-    businessName: String(payload.name || "").slice(0, 120),
-    claimantUid: currentUser.uid,
-    claimantEmail: String(currentUser.email || "").slice(0, 160),
-    claimantPhone: "",
-    message: "",
-    status: "pending",
-    createdAt: serverTimestamp()
+    message: String(payload.message || "").slice(0, 400)
   });
   return true;
 }
@@ -4475,13 +5301,7 @@ async function flushPendingClaimRequest() {
   if (!currentUser) return;
   const pending = readPendingClaim();
   if (!pending?.businessId) return;
-  try {
-    await submitClaimRequest(pending);
-    clearPendingClaim();
-    showToast("Claim Request Sent", "Our team verifies the shop and hands it to your account within 24 hours.");
-  } catch (error) {
-    showToast("Could Not Send Claim", error.message, "error");
-  }
+  window.showView("dashboard");
 }
 
 window.startBusinessClaim = async (businessId, name, hub, category) => {
@@ -4495,7 +5315,6 @@ window.startBusinessClaim = async (businessId, name, hub, category) => {
     window.openAuth(true);
     return;
   }
-  await flushPendingClaimRequest();
   window.showView("dashboard");
 };
 
