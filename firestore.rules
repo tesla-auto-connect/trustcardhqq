@@ -105,21 +105,16 @@ service cloud.firestore {
           "hours", "description", "cac", "photo", "photoUrl",
           "shopVideoUrl", "websiteUrl", "instagramUrl", "facebookUrl",
           "ownerEmail", "updatedAt", "slug", "createdAt",
-          "topVerifiedPaymentReference", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
           "referredBy", "referralCreditGiven", "referralCreditedAt",
           "verification_type", "cacVerified"
         ]) &&
         !badgeIdentityLock();
     }
 
-    // Owners convert 15 verified referrals into a free 30-day badge. Referral counters
-    // can never be raised by the business that owns them (see referralCounterAdjustment).
-    function ownerBadgeClaim() {
-      return request.resource.data.keys().hasAll([
-          "referralRewardsClaimed", "claimableReferrals", "is_featured",
-          "isFeatured", "featured", "featured_expires_at"
-        ]) &&
-        signedIn() &&
+    // Owners convert 15 verified referrals into a free priority verification
+    // request. Referrals never grant the badge; an admin still approves it.
+    function ownerVerificationPriority() {
+      return signedIn() &&
         resource.data.get('ownerUid', '') == request.auth.uid &&
         request.resource.data.ownerUid == request.auth.uid &&
         resource.data.get('claimableReferrals', 0) >= 15 &&
@@ -127,16 +122,11 @@ service cloud.firestore {
         request.resource.data.claimableReferrals == resource.data.get('claimableReferrals', 0) - 15 &&
         request.resource.data.referralRewardsClaimed is int &&
         request.resource.data.referralRewardsClaimed == resource.data.get('referralRewardsClaimed', 0) + 1 &&
-        request.resource.data.is_featured == true &&
-        request.resource.data.isFeatured == true &&
-        request.resource.data.featured == true &&
-        request.resource.data.featured_expires_at is timestamp &&
-        request.resource.data.featured_expires_at > request.time &&
-        request.resource.data.featured_expires_at <= request.time + duration.value(31, 'd') &&
+        request.resource.data.verificationPriority == true &&
+        request.resource.data.verificationPriorityRequestedAt == request.time &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "referralRewardsClaimed", "claimableReferrals", "is_featured",
-          "isFeatured", "featured", "featuredAt", "featured_expires_at",
-          "featuredUntil", "featuredExpiresAt", "topFeaturedPaymentStatus"
+          "referralRewardsClaimed", "claimableReferrals",
+          "verificationPriority", "verificationPriorityRequestedAt"
         ]);
     }
 
@@ -162,92 +152,30 @@ service cloud.firestore {
           "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
           "verification_level", "verificationLevel", "badge_expires_at",
           "topVerifiedExpiredAt", "top_verified", "verifiedTier",
-          "trust_status", "paystackSubscriptionStatus"
+          "trust_status"
         ]) &&
         request.resource.data.get('trust_status', 'unverified') == "unverified" &&
-        request.resource.data.get('paystackSubscriptionStatus', 'expired') in ["expired", "active"] &&
         request.resource.data.get('top_verified', false) == false &&
         request.resource.data.get('verifiedTier', 'listed') == "listed";
     }
 
-    // Paid placement is separate from verification: ₦5,000/30 days buys a
-    // featured slot only. It never writes the verified badge fields.
-    function ownerSelfServeFeaturedPlacement() {
-      return signedIn() &&
-        resource.data.get('ownerUid', '') == request.auth.uid &&
-        request.resource.data.get('ownerUid', '') == request.auth.uid &&
-        request.resource.data.get('is_featured', false) == true &&
-        request.resource.data.get('isFeatured', false) == true &&
-        request.resource.data.get('featured', false) == true &&
-        request.resource.data.featured_expires_at is timestamp &&
-        request.resource.data.featured_expires_at > request.time &&
-        request.resource.data.featured_expires_at <= request.time + duration.value(31, 'd') &&
-        request.resource.data.topFeaturedPaymentReference is string &&
-        request.resource.data.topFeaturedPaymentReference.size() >= 8 &&
-        request.resource.data.topFeaturedPaymentReference.size() <= 128 &&
-        exists(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)) &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.ownerUid == request.auth.uid &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.amount == 500000 &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.status == "active" &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "is_featured", "isFeatured", "featured", "featured_expires_at",
-          "featuredUntil", "featuredExpiresAt", "featuredAt",
-          "topFeaturedPaymentReference", "topFeaturedPaymentStatus",
-          "topFeaturedPaymentAt", "paystackSubscriptionStatus", "updatedAt"
-        ]);
-    }
-
-    // Self-serve badge renewal. After a Paystack Inline payment the owner may
-    // activate or extend their own 30-day badge, but only when the referenced
-    // paystack_subscriptions document is theirs, on the ₦5,000 plan, and active.
-    function ownerSelfServeBadgeRenewal() {
-      return signedIn() &&
-        resource.data.get('ownerUid', '') == request.auth.uid &&
-        request.resource.data.get('ownerUid', '') == request.auth.uid &&
-        request.resource.data.isTopVerified == true &&
-        request.resource.data.verified == true &&
-        request.resource.data.verifiedBadge == true &&
-        request.resource.data.verifiedAt is timestamp &&
-        request.resource.data.verifiedUntil is timestamp &&
-        request.resource.data.verifiedUntil > request.time &&
-        request.resource.data.verifiedUntil <= request.time + duration.value(31, 'd') &&
-        request.resource.data.verification_level in ["tier_1", "tier_2"] &&
-        request.resource.data.get('trust_status', 'verified') == "verified" &&
-        badgeVerificationProof() &&
-        request.resource.data.topVerifiedPaymentReference is string &&
-        request.resource.data.topVerifiedPaymentReference.size() >= 8 &&
-        request.resource.data.topVerifiedPaymentReference.size() <= 128 &&
-        exists(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topVerifiedPaymentReference)) &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topVerifiedPaymentReference)).data.ownerUid == request.auth.uid &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topVerifiedPaymentReference)).data.amount == 500000 &&
-        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topVerifiedPaymentReference)).data.status == "active" &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "isTopVerified", "verified", "verifiedBadge", "tier1Verified",
-          "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
-          "badgeExpiresAt", "badge_expires_at", "verification_level",
-          "verificationLevel", "top_verified", "verifiedTier",
-          "verification_type", "cacVerified", "trust_status",
-          "topVerifiedPaymentReference", "topVerifiedPaymentStatus",
-          "topVerifiedPaymentAt", "paystackSubscriptionStatus", "updatedAt"
-        ]);
-    }
-
-    // Admins verify or revoke a shop for ₦0 straight from the control center. No
-    // paystack_subscriptions document is involved, and the write is limited to the
-    // badge fields so a grant can never quietly rewrite shop identity.
+    // Admins verify or revoke a shop for free straight from the control center.
+    // The write is limited to badge fields so a grant can never rewrite identity.
     function adminFreeBadgeActivation() {
       return isAdmin() &&
-        request.resource.data.get('topVerifiedPaymentStatus', '') in ["admin_grant", "active", "revoked"] &&
+        request.resource.data.get('verificationSource', '') in [
+          "admin_grant", "admin_claim_approval", "admin_revoked"
+        ] &&
         request.resource.data.get('trust_status', 'verified') in ["verified", "unverified"] &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "isTopVerified", "top_verified", "verified", "verifiedBadge", "verifiedTier",
+          "is_verified", "isVerified", "isTopVerified", "top_verified",
+          "verified", "verifiedBadge", "verifiedTier",
           "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
           "badgeExpiresAt", "badge_expires_at", "tier1Verified",
           "tier1VerificationEligible", "tier1VerificationPending",
           "verification_level", "verificationLevel", "verification_type",
-          "cacVerified", "trust_status", "topVerifiedPaymentStatus", "topVerifiedPaymentAt",
-          "topVerifiedGrantedBy", "topVerifiedExpiredAt",
-          "paystackSubscriptionStatus", "updatedAt"
+          "cacVerified", "trust_status", "verificationSource", "verifiedGrantedBy",
+          "topVerifiedExpiredAt", "updatedAt"
         ]);
     }
 
@@ -287,55 +215,6 @@ service cloud.firestore {
         request.resource.data.ratingAverage <= 5 &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           "ratingAverage", "reviewCount"
-        ]);
-    }
-
-    function validServiceOrderCreate(requestId) {
-      return signedIn() &&
-        requestId == request.resource.data.paymentReference &&
-        request.resource.data.requesterUid == request.auth.uid &&
-        request.resource.data.paymentStatus == "paid" &&
-        request.resource.data.intakeStatus == "awaiting" &&
-        request.resource.data.status == "pending" &&
-        request.resource.data.currency == "NGN" &&
-        request.resource.data.amount is int &&
-        ((request.resource.data['service'] == "Physical Shop Verification" && request.resource.data.amount == 2000000) ||
-         (request.resource.data['service'] == "Custom .com.ng Website" && request.resource.data.amount == 3500000) ||
-         (request.resource.data['service'] == "Google Maps & WhatsApp Catalog Setup" && request.resource.data.amount == 1500000)) &&
-        request.resource.data.paymentReference is string &&
-        request.resource.data.paymentReference.size() >= 8 &&
-        request.resource.data.paymentReference.size() <= 128 &&
-        request.resource.data.paymentReference.matches('^[A-Za-z0-9_-]+$') &&
-        request.resource.data.keys().hasOnly([
-          "businessName", "city", "phone", "email", "service", "amount",
-          "currency", "paymentReference", "paymentStatus", "intakeStatus",
-          "status", "requesterUid", "verificationStatus", "paymentChannel",
-          "createdAt", "paidAt"
-        ]);
-    }
-
-    function validTopVerifiedSubscriptionCreate(subscriptionId) {
-      return signedIn() &&
-        subscriptionId == request.resource.data.paymentReference &&
-        request.resource.data.ownerUid == request.auth.uid &&
-        request.resource.data.businessId == request.auth.uid &&
-        request.resource.data.planCode == "PLN_29oahp08lwqfnue" &&
-        request.resource.data.amount is int &&
-        request.resource.data.amount == 500000 &&
-        request.resource.data.currency == "NGN" &&
-        request.resource.data.paymentType == "monthly" &&
-        request.resource.data.status == "active" &&
-        request.resource.data.verificationStatus == "paystack_inline_callback" &&
-        request.resource.data.activationStatus in ["auto_activated", "pending_admin_review"] &&
-        request.resource.data.paymentReference is string &&
-        request.resource.data.paymentReference.size() >= 8 &&
-        request.resource.data.paymentReference.size() <= 128 &&
-        request.resource.data.paymentReference.matches('^[A-Za-z0-9_-]+$') &&
-        request.resource.data.keys().hasOnly([
-          "ownerUid", "businessId", "businessName", "email", "planCode",
-          "amount", "currency", "paymentReference", "paymentType", "status",
-          "verificationStatus", "activationStatus", "paymentChannel",
-          "createdAt", "paidAt", "badgeExpiresAt", "featuredExpiresAt"
         ]);
     }
 
@@ -484,17 +363,6 @@ service cloud.firestore {
         request.resource.data.get('buyer_inquiries', resource.data.get('buyer_inquiries', 0)) <= resource.data.get('buyer_inquiries', 0) + 1;
     }
 
-    function validEscrowClickIncrement() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "lead_clicks", "escrow_clicks", "last_lead_click_at"
-        ]) &&
-        request.resource.data.lead_clicks is int &&
-        request.resource.data.lead_clicks == resource.data.get('lead_clicks', 0) + 1 &&
-        request.resource.data.escrow_clicks is int &&
-        request.resource.data.escrow_clicks == resource.data.get('escrow_clicks', 0) + 1 &&
-        request.resource.data.last_lead_click_at == request.time;
-    }
-
     function validKycSubmissionFields(uid) {
       return signedIn() &&
         uid == request.auth.uid &&
@@ -554,8 +422,6 @@ service cloud.firestore {
         request.resource.data.kyc_status == "verified" &&
         request.resource.data.is_google_verified == false &&
         request.resource.data.trust_status == "probation" &&
-        request.resource.data.completed_escrow_count is int &&
-        request.resource.data.completed_escrow_count >= 0 &&
         request.resource.data.kyc_verified_at == request.time &&
         request.resource.data.verification_method == "spark_dob_age_gate" &&
         request.resource.data.nimc_verified == false &&
@@ -564,7 +430,7 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           "nin_hash", "verified_full_name", "verified_dob", "nin_slip_data_url",
           "kyc_status", "is_google_verified", "trust_status",
-          "completed_escrow_count", "kyc_verified_at", "verification_method",
+          "kyc_verified_at", "verification_method",
           "nimc_verified", "nin_pattern_ok", "nin_registry_reserved",
           "createdAt", "updatedAt"
         ]);
@@ -580,25 +446,6 @@ service cloud.firestore {
       return validSellerKycFields(uid) &&
         request.resource.data.createdAt == resource.data.createdAt &&
         request.resource.data.updatedAt == request.time;
-    }
-
-    function validPayoutAccountUpdate(uid) {
-      return signedIn() &&
-        uid == request.auth.uid &&
-        resource.data.kyc_status == "verified" &&
-        request.resource.data.kyc_status == "verified" &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "payout_bank_code", "payout_account_number",
-          "payout_account_name", "payout_verified_at"
-        ]) &&
-        request.resource.data.payout_bank_code is string &&
-        request.resource.data.payout_bank_code.matches('^[0-9]{3,6}$') &&
-        request.resource.data.payout_account_number is string &&
-        request.resource.data.payout_account_number.matches('^[0-9]{10}$') &&
-        request.resource.data.payout_account_name is string &&
-        request.resource.data.payout_account_name.size() >= 3 &&
-        request.resource.data.payout_account_name.lower() == resource.data.verified_full_name.lower() &&
-        request.resource.data.payout_verified_at == request.time;
     }
 
     function verifiedSeller() {
@@ -619,7 +466,7 @@ service cloud.firestore {
       return value is string &&
         value.size() >= minLength &&
         value.size() <= maxLength &&
-        !value.lower().matches('.*(pay outside|no escrow|telegram|deposit before delivery|https?://|www[.]|0[789][01][0-9]{8}|234[789][01][0-9]{9}).*');
+        !value.lower().matches('.*(pay outside|no buyer protection|telegram|deposit before delivery|https?://|www[.]|0[789][01][0-9]{8}|234[789][01][0-9]{9}).*');
     }
 
     function validProductCreate() {
@@ -734,18 +581,10 @@ service cloud.firestore {
         request.resource.data.get('claimantRole', 'owner') in [
           "owner", "manager", "staff", "family", "representative"
         ] &&
-        request.resource.data.get('claimPlan', 'free_claim') in [
-          "free_claim", "verified_badge", "featured_badge"
-        ] &&
+        request.resource.data.get('claimType', 'free_verification') == "free_verification" &&
         request.resource.data.claimantEmail is string &&
         request.resource.data.claimantEmail.size() <= 160 &&
         validInternationalWhatsApp(request.resource.data.claimantPhone) &&
-        request.resource.data.get('paymentReference', '') is string &&
-        request.resource.data.get('paymentReference', '').size() <= 200 &&
-        request.resource.data.get('paymentProofUrl', '') is string &&
-        request.resource.data.get('paymentProofUrl', '').size() <= 500 &&
-        (request.resource.data.get('paymentProofUrl', '') == "" ||
-         request.resource.data.get('paymentProofUrl', '').matches('^https://.*')) &&
         request.resource.data.message is string &&
         request.resource.data.message.size() <= 400 &&
         request.resource.data.cacDocumentUrl is string &&
@@ -758,9 +597,9 @@ service cloud.firestore {
         request.resource.data.createdAt == request.time &&
         request.resource.data.keys().hasOnly([
           "businessId", "businessName", "claimantUid", "claimantName",
-          "claimantRole", "claimantEmail", "claimantPhone", "claimPlan",
-          "paymentReference", "paymentProofUrl", "message", "cacDocumentUrl",
-          "status", "verificationStatus", "requiresAdminReview", "createdAt"
+          "claimantRole", "claimantEmail", "claimantPhone", "claimType",
+          "message", "cacDocumentUrl", "status", "verificationStatus",
+          "requiresAdminReview", "createdAt"
         ]);
     }
 
@@ -770,16 +609,14 @@ service cloud.firestore {
       allow update: if isAdmin() ||
         adminFreeBadgeActivation() ||
         ownerProfileUpdate() ||
-        ownerBadgeClaim() ||
-        ownerSelfServeFeaturedPlacement() ||
+        ownerVerificationPriority() ||
         ownerBadgeExpiryDowngrade() ||
         referralCounterAdjustment() ||
         reviewAggregateUpdate() ||
         validCrowdPhoneUpdate() ||
         validProfileViewIncrement() ||
         validWhatsappClickIncrement() ||
-        validCallClickIncrement() ||
-        validEscrowClickIncrement();
+        validCallClickIncrement();
       allow delete: if isAdmin() ||
         (signedIn() && resource.data.ownerUid == request.auth.uid);
     }
@@ -818,12 +655,11 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
-    // Owners can publish their age-gated KYC summary and lock a payout account
-    // whose name matches the verified NIN name.
+    // Owners can publish their age-gated KYC summary for product posting.
     match /seller_kyc/{uid} {
       allow read: if isAdmin() || (signedIn() && uid == request.auth.uid);
       allow create: if validSellerKycCreate(uid);
-      allow update: if validSellerKycUpdate(uid) || validPayoutAccountUpdate(uid);
+      allow update: if validSellerKycUpdate(uid);
       allow delete: if isAdmin();
     }
 
@@ -834,26 +670,6 @@ service cloud.firestore {
     match /claim_verifications/{verificationId} {
       allow read: if isAdmin() || (signedIn() && resource.data.get('uid', '') == request.auth.uid);
       allow write: if false;
-    }
-
-    match /service_requests/{requestId} {
-      allow read: if isAdmin() ||
-        (signedIn() && (resource == null || resource.data.requesterUid == request.auth.uid));
-      allow create: if validServiceOrderCreate(requestId);
-      allow update: if (isAdmin() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status"]) &&
-        (request.resource.data.status == "pending" ||
-         request.resource.data.status == "completed")) ||
-        (signedIn() &&
-         resource.data.requesterUid == request.auth.uid &&
-         request.resource.data.requesterUid == request.auth.uid &&
-         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-           "streetAddress", "landmark", "preferredInspectionWindow",
-           "businessAssets", "shopVideoUrl", "intakeStatus",
-           "intakeSubmittedAt", "updatedAt"
-         ]) &&
-         request.resource.data.intakeStatus == "submitted");
-      allow delete: if false;
     }
 
     match /business_reviews/{reviewId} {
@@ -888,26 +704,6 @@ service cloud.firestore {
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "sentAt", "updatedAt"]) &&
         request.resource.data.status in ["queued", "sent", "dismissed"];
       allow delete: if false;
-    }
-
-    match /payments/{paymentId} {
-      allow read: if isAdmin();
-      allow create, update, delete: if false;
-    }
-
-    match /payment_intents/{intentId} {
-      allow read, write: if false;
-    }
-
-    match /paystack_subscriptions/{subscriptionId} {
-      allow read: if isAdmin() ||
-        (signedIn() && (resource == null || resource.data.ownerUid == request.auth.uid));
-      allow create: if validTopVerifiedSubscriptionCreate(subscriptionId);
-      allow update, delete: if false;
-    }
-
-    match /paystack_webhook_events/{eventId} {
-      allow read, write: if false;
     }
 
     match /business_contact_claims/{claimId} {
@@ -945,7 +741,7 @@ service cloud.firestore {
       allow create: if eventId.matches('^[A-Za-z0-9_-]{5,200}$') &&
         request.resource.data.businessId is string &&
         businessExists(request.resource.data.businessId) &&
-        request.resource.data.type in ["profile_view", "whatsapp_click", "call_click", "escrow_click"] &&
+        request.resource.data.type in ["profile_view", "whatsapp_click", "call_click"] &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.keys().hasOnly(["businessId", "type", "createdAt"]);
     }
@@ -965,196 +761,6 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
-    // Buyer-funded escrow. The buyer pays through Paystack, the order is written
-    // with a hashed 4-digit release PIN, and only the paying account can release
-    // the payout to the shop. Admins record the payout afterwards.
-    // 3% platform fee, rounded to the nearest naira, with a ₦400 minimum and ₦5,000 cap.
-    function escrowPlatformFee(amount) {
-      return math.min(5000, math.max(400, math.floor((amount * 30 + 500) / 1000)));
-    }
-
-    function validEscrowOrderCreate(orderId) {
-      return signedIn() &&
-        orderId.matches('^[A-Za-z0-9]{10,60}$') &&
-        request.resource.data.orderId == orderId &&
-        request.resource.data.trackingId == orderId &&
-        request.resource.data.buyerUid == request.auth.uid &&
-        request.resource.data.vendorId is string &&
-        request.resource.data.vendorId.size() >= 1 &&
-        request.resource.data.vendorId.size() <= 200 &&
-        request.resource.data.businessId is string &&
-        request.resource.data.businessId == request.resource.data.vendorId &&
-        request.resource.data.itemAmount is int &&
-        request.resource.data.itemAmount >= 500 &&
-        request.resource.data.itemAmount <= 5000000 &&
-        request.resource.data.itemPriceNgn is int &&
-        request.resource.data.itemPriceNgn == request.resource.data.itemAmount &&
-        request.resource.data.escrowFee is int &&
-        request.resource.data.escrowFee == escrowPlatformFee(request.resource.data.itemAmount) &&
-        request.resource.data.feeNgn is int &&
-        request.resource.data.feeNgn == escrowPlatformFee(request.resource.data.itemPriceNgn) &&
-        request.resource.data.escrowFee == request.resource.data.feeNgn &&
-        request.resource.data.totalPaid is int &&
-        request.resource.data.totalPaid == request.resource.data.itemAmount + request.resource.data.escrowFee &&
-        request.resource.data.totalNgn is int &&
-        request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
-        request.resource.data.totalPaid == request.resource.data.totalNgn &&
-        request.resource.data.currency == "NGN" &&
-        request.resource.data.status == "HELD_IN_ESCROW" &&
-        request.resource.data.buyerName is string &&
-        request.resource.data.buyerName.size() >= 2 &&
-        request.resource.data.buyerName.size() <= 120 &&
-        request.resource.data.buyerEmail is string &&
-        request.resource.data.buyerEmail.size() >= 5 &&
-        request.resource.data.buyerEmail.size() <= 254 &&
-        request.resource.data.buyerEmail.matches('.*@.*[.].*') &&
-        request.resource.data.deliveryDetails is string &&
-        request.resource.data.deliveryDetails.size() >= 3 &&
-        request.resource.data.deliveryDetails.size() <= 600 &&
-        request.resource.data.pinHash is string &&
-        request.resource.data.pinHash.matches('^[a-f0-9]{64}$') &&
-        request.resource.data.paystackReference is string &&
-        request.resource.data.paystackReference.size() >= 8 &&
-        request.resource.data.paystackReference.size() <= 128 &&
-        request.resource.data.paystackReference.matches('^[A-Za-z0-9_-]+$') &&
-        request.resource.data.createdAt == request.time &&
-        request.resource.data.paidAt == request.time &&
-        request.resource.data.keys().hasOnly([
-          "orderId", "trackingId", "vendorId", "businessId", "businessName",
-          "businessCity", "buyerUid", "buyerName", "buyerEmail", "itemAmount",
-          "escrowFee", "totalPaid", "itemPriceNgn", "feeNgn", "totalNgn",
-          "currency", "deliveryDetails", "paystackReference", "status", "pinHash",
-          "createdAt", "paidAt", "itemTitle", "productId"
-        ]);
-    }
-
-    // The paying buyer confirms delivery from their escrow tracking view. Only
-    // the status moves; the money (and the fee split) stay untouched.
-    function escrowBuyerDeliveryConfirm() {
-      return signedIn() &&
-        resource.data.get('buyerUid', '') == request.auth.uid &&
-        request.resource.data.buyerUid == request.auth.uid &&
-        resource.data.status in ["HELD_IN_ESCROW", "paid_in_escrow"] &&
-        request.resource.data.status == "DELIVERY_CONFIRMED" &&
-        request.resource.data.buyerConfirmedAt == request.time &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "status", "buyerConfirmedAt"
-        ]);
-    }
-
-    // Legacy PIN release path kept for orders written before the tracking view.
-    function escrowBuyerRelease() {
-      return signedIn() &&
-        resource.data.buyerUid == request.auth.uid &&
-        request.resource.data.buyerUid == request.auth.uid &&
-        resource.data.status == "paid_in_escrow" &&
-        request.resource.data.status == "ready_for_payout" &&
-        request.resource.data.pinHash == resource.data.pinHash &&
-        request.resource.data.itemPriceNgn == resource.data.itemPriceNgn &&
-        request.resource.data.feeNgn == resource.data.feeNgn &&
-        request.resource.data.totalNgn == resource.data.totalNgn &&
-        request.resource.data.paystackReference == resource.data.paystackReference &&
-        request.resource.data.buyerConfirmedAt == request.time &&
-        request.resource.data.releasedAt == request.time &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "status", "buyerConfirmedAt", "releasedAt"
-        ]);
-    }
-
-    function escrowAdminRelease() {
-      return isAdmin() &&
-        resource.data.status in ["DELIVERY_CONFIRMED", "ready_for_payout"] &&
-        request.resource.data.status == "RELEASED" &&
-        request.resource.data.releasedAt == request.time &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "releasedAt"]);
-    }
-
-    function escrowSellerRead() {
-      return signedIn() &&
-        resource.data.status in ["DELIVERY_CONFIRMED", "RELEASED", "ready_for_payout", "paid_out"] &&
-        businessExists(resource.data.businessId) &&
-        get(/databases/$(database)/documents/businesses/$(resource.data.businessId)).data.get('ownerUid', '') == request.auth.uid;
-    }
-
-    match /escrow_orders/{orderId} {
-      allow read: if isAdmin() ||
-        (signedIn() && resource.data.get('buyerUid', '') == request.auth.uid) ||
-        escrowSellerRead();
-      allow create: if validEscrowOrderCreate(orderId);
-      allow update: if escrowBuyerDeliveryConfirm() || escrowBuyerRelease() || escrowAdminRelease();
-      allow delete: if false;
-    }
-
-    // Sellers submit the Spark payout gate here after buyer confirmation. The
-    // document id is the escrow order id, which makes duplicate requests fail.
-    function validPayoutRequestCreate(requestId) {
-      return signedIn() &&
-        requestId.matches('^[A-Za-z0-9]{10,60}$') &&
-        request.resource.data.orderId == requestId &&
-        request.resource.data.sellerUid == request.auth.uid &&
-        exists(/databases/$(database)/documents/escrow_orders/$(requestId)) &&
-        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.status in ["DELIVERY_CONFIRMED", "ready_for_payout"] &&
-        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.businessId == request.resource.data.businessId &&
-        get(/databases/$(database)/documents/escrow_orders/$(requestId)).data.buyerUid == request.resource.data.buyerUid &&
-        businessExists(request.resource.data.businessId) &&
-        get(/databases/$(database)/documents/businesses/$(request.resource.data.businessId)).data.get('ownerUid', '') == request.auth.uid &&
-        exists(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.kyc_status == "verified" &&
-        request.resource.data.nin_hash == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.nin_hash &&
-        request.resource.data.verified_full_name == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.verified_full_name &&
-        request.resource.data.account_name.lower() == get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.verified_full_name.lower() &&
-        request.resource.data.itemPriceNgn is int &&
-        request.resource.data.itemPriceNgn >= 500 &&
-        request.resource.data.itemPriceNgn <= 5000000 &&
-        request.resource.data.feePercent == 3 &&
-        request.resource.data.feeNgn is int &&
-        request.resource.data.feeNgn == escrowPlatformFee(request.resource.data.itemPriceNgn) &&
-        request.resource.data.sellerNetNgn is int &&
-        request.resource.data.sellerNetNgn == request.resource.data.itemPriceNgn &&
-        request.resource.data.totalNgn is int &&
-        request.resource.data.totalNgn == request.resource.data.itemPriceNgn + request.resource.data.feeNgn &&
-        request.resource.data.bank_code is string &&
-        request.resource.data.bank_code.matches('^[0-9]{3,6}$') &&
-        request.resource.data.account_number is string &&
-        request.resource.data.account_number.matches('^[0-9]{10}$') &&
-        request.resource.data.account_name is string &&
-        request.resource.data.account_name.size() >= 3 &&
-        request.resource.data.account_name.size() <= 120 &&
-        request.resource.data.selfie_data_url is string &&
-        request.resource.data.selfie_data_url.size() >= 100 &&
-        request.resource.data.selfie_data_url.size() <= 700000 &&
-        request.resource.data.nin_slip_data_url is string &&
-        request.resource.data.nin_slip_data_url.size() >= 100 &&
-        request.resource.data.nin_slip_data_url.size() <= 700000 &&
-        request.resource.data.verified_dob is timestamp &&
-        request.resource.data.nimc_verified == false &&
-        request.resource.data.verification_method == "spark_payout_gate" &&
-        request.resource.data.status == "pending_admin_release" &&
-        request.resource.data.createdAt == request.time &&
-        request.resource.data.requestedAt == request.time &&
-        request.resource.data.updatedAt == request.time &&
-        request.resource.data.keys().hasOnly([
-          "orderId", "businessId", "businessName", "buyerUid", "sellerUid",
-          "itemPriceNgn", "feePercent", "feeNgn", "sellerNetNgn", "totalNgn",
-          "bank_code", "account_number", "account_name", "nin_hash",
-          "verified_full_name", "verified_dob", "selfie_data_url",
-          "nin_slip_data_url", "nimc_verified", "verification_method",
-          "status", "createdAt", "requestedAt", "updatedAt"
-        ]);
-    }
-
-    match /payout_requests/{requestId} {
-      allow read: if isAdmin() ||
-        (signedIn() && (resource == null || resource.data.get('sellerUid', '') == request.auth.uid));
-      allow create: if validPayoutRequestCreate(requestId);
-      allow update: if isAdmin() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "status", "reviewedAt", "paidAt", "adminNote", "paystackTransferCode"
-        ]) &&
-        request.resource.data.status in ["pending_admin_release", "approved", "released", "rejected"];
-      allow delete: if false;
-    }
-
     // Owners of imported (unclaimed) listings ask to take them over. Claimants
     // submit directly from the browser on Spark; only the admin can approve.
     match /claim_requests/{claimId} {
@@ -1171,11 +777,5 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Public payment instructions for the free claim flow. Only the `payments`
-    // document is world-readable; every write stays with the admin.
-    match /admin_settings/{settingId} {
-      allow read: if settingId == "payments" || isAdmin();
-      allow write: if isAdmin();
-    }
   }
 }

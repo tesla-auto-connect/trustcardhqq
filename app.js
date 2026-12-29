@@ -1,32 +1,24 @@
 // 1. Paste your published Google Sheet CSV URL inside the quotes below when ready:
 const GOOGLE_SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/16Po2WVTOxR8JWhx4vwjn7kLA2oBv8JXIYz1ivcCgIF4/export?format=csv";
 
-// Buyer-first positioning: verification is a necessity before any transfer, and
-// escrow is the default way to pay a vendor you have never met.
+// Buyer-first positioning: check the Trust Card and contact the shop directly.
 const BUYER_TRUST_COPY = Object.freeze({
-  headline: "Verify Any Vendor Before You Transfer Money",
-  subheadline: "Don't send funds to strangers—check their SwiftFind Trust Card or lock payment in Escrow. Every listing shows the verified-since date, completed escrow count and live badge status.",
-  primaryCta: "Find a Verified Vendor",
-  escrowCta: "Pay Safely via SwiftFind Escrow",
-  escrowSteps: ["Buyer locks funds", "Vendor delivers", "Funds released"]
+  headline: "Find Trusted Local Businesses Across Africa",
+  subheadline: "Browse free listings, check the verified-since date and badge status, then contact the owner directly on WhatsApp.",
+  primaryCta: "Find a Verified Vendor"
 });
 
-// Ownership flow for vendors: claim and customise for free, preview the finished
-// Trust Card, and only then decide whether to pay for the verified badge.
+// Ownership flow for vendors: claim and customise for free, then request free
+// admin verification. No payment step exists.
 const CLAIM_FLOW_COPY = Object.freeze({
-  headline: "Claim & Verify — free to start",
-  stepOne: "1 · Claim & customize · ₦0",
+  headline: "Claim & Verify — 100% free",
+  stepOne: "1 · Claim & customize · Free",
   stepTwo: "2 · Preview Trust Card",
-  stepThree: "3 · Activate badge (optional)",
+  stepThree: "3 · Free admin review",
   pendingStamp: "Pending Verification ⚠️",
-  freeSaveCta: "Save Profile Free & Preview Trust Card (₦0)",
-  activateCta: "Activate Verified Badge (₦5,000)",
-  body: "Sign in, complete your business details, add your WhatsApp and Instagram handles, and save for free. Nothing is charged until you choose to activate the verified badge."
+  freeSaveCta: "Save Profile Free & Preview Trust Card",
+  body: "Sign in, complete your business details, add your WhatsApp and Instagram handles, and save for free. An admin reviews the free Verified badge request."
 });
-
-const ESCROW_FEE_RATE = 0.03;
-const ESCROW_FEE_MIN_NGN = 400;
-const ESCROW_FEE_CAP_NGN = 5000;
 
 // 2. Set your secret Owner Admin PIN (change "1234" to any PIN you want):
 const ADMIN_PIN = "070627";
@@ -42,7 +34,6 @@ let businesses = [
     desc: "Express 45-minute iPhone & Samsung screen replacement, battery swaps, and motherboard repairs with warranty.",
     phone: "2348128745721",
     image: "",
-    featured: true
   },
   {
     name: "PrimeGadgets UK-Used Hub",
@@ -53,7 +44,6 @@ let businesses = [
     desc: "Factory-unlocked UK-used iPhones, Samsung flagships, and original GaN fast chargers with 7-day swap guarantee.",
     phone: "2348128745721",
     image: "",
-    featured: true
   },
   {
     name: "VoltEdge Solar & Inverter Tech",
@@ -64,7 +54,6 @@ let businesses = [
     desc: "24/7 urgent inverter troubleshooting, lithium battery installation, and commercial solar setups.",
     phone: "2348128745721",
     image: "",
-    featured: false
   },
   {
     name: "RapidRoute Dispatch & Waybill",
@@ -75,7 +64,6 @@ let businesses = [
     desc: "Same-day city dispatch and inter-state express parcel waybill delivery with live rider updates.",
     phone: "2348128745721",
     image: "",
-    featured: false
   },
   {
     name: "AutoCare Emergency Mobile Mechanic",
@@ -86,7 +74,6 @@ let businesses = [
     desc: "24/7 roadside diagnostics, jump-starts, brake repairs, and urgent vehicle servicing.",
     phone: "2348128745721",
     image: "",
-    featured: false
   },
   {
     name: "GlobalTech Wholesale & Export",
@@ -97,7 +84,6 @@ let businesses = [
     desc: "Bulk and single-unit factory unlocked smartphones shipped worldwide via insured DHL Express.",
     phone: "2348128745721",
     image: "",
-    featured: true
   }
 ];
 
@@ -123,8 +109,8 @@ function topVerifiedBadgeLabel(item) {
   return `&#9733; Top Verified \u00B7 ${verificationTypeLabel(item)}`;
 }
 
-function isFeaturedListing(item) {
-  return item.isTopVerified === true ? isTopVerifiedActive(item) : item.featured === true;
+function isVerifiedListing(item) {
+  return appTrustState(item) === "active_verified";
 }
 
 let topVerifiedExpiryTimer = null;
@@ -159,7 +145,7 @@ function updateDirectorySeo(items) {
       : category
         ? `Verified ${category} | SwiftFind HQ`
         : "Top Verified Businesses & Handwork Worldwide | SwiftFind HQ";
-  const description = `Verify any vendor before you transfer money. Discover ${category ? category.toLowerCase() : "businesses and services"}${city ? ` in ${city}` : " worldwide"} on SwiftFind HQ — trust-card status, verified-since dates and escrow protection on every listing.`;
+  const description = `Discover ${category ? category.toLowerCase() : "businesses and services"}${city ? ` in ${city}` : " worldwide"} on SwiftFind HQ — free listings, Trust Card status and verified-since dates.`;
   document.title = title;
   const descriptionMeta = document.querySelector('meta[name="description"]');
   if (descriptionMeta) descriptionMeta.content = description;
@@ -213,19 +199,7 @@ function updateDirectorySeo(items) {
   });
 }
 
-// --- Public trust ledger + escrow fee calculator ---------------------------
-function escrowFeeForNgn(itemPriceNgn) {
-  const price = Math.round(Number(itemPriceNgn));
-  if (!Number.isFinite(price) || price <= 0) return 0;
-  return Math.min(ESCROW_FEE_CAP_NGN, Math.max(ESCROW_FEE_MIN_NGN, Math.round(price * ESCROW_FEE_RATE)));
-}
-
-function escrowTotals(itemPriceNgn) {
-  const itemAmount = Math.max(0, Math.round(Number(itemPriceNgn) || 0));
-  const escrowFee = escrowFeeForNgn(itemAmount);
-  return { itemAmount, escrowFee, totalPaid: itemAmount + escrowFee };
-}
-
+// --- Public trust ledger --------------------------------------------------
 function ledgerMillis(value) {
   if (value == null) return NaN;
   if (typeof value.toMillis === "function") return value.toMillis();
@@ -307,7 +281,6 @@ function appTrustLedger(item, now = Date.now()) {
   return {
     state,
     verifiedSinceMs: firstLedgerMillis(item, state === "active_verified" ? [...verifiedKeys, "createdAt"] : verifiedKeys),
-    completedEscrow: Math.max(0, Math.floor(Number(item?.completed_escrow_count ?? item?.completedEscrowCount ?? 0))),
     badgeActive,
     badgeDaysLeft: badgeActive ? Math.ceil((badgeExpiryMs - now) / 86400000) : 0,
     badgeExpiryMs
@@ -329,7 +302,6 @@ function appTrustStrip(item) {
   return `<div class="trust-strip" style="display:flex;flex-wrap:wrap;gap:6px;margin:8px 0;font-size:0.68rem;font-weight:700;">
     <span style="border:1px solid;border-radius:999px;padding:2px 8px;${style}">${label}</span>
     ${since ? `<span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:#475569;">Verified since ${since}</span>` : ""}
-    <span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:#475569;">${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"}</span>
     <span style="border:1px solid #e2e8f0;border-radius:999px;padding:2px 8px;background:#f8fafc;color:${ledger.badgeActive ? "#047857" : "#64748b"};">${badgeText}</span>
   </div>`;
 }
@@ -347,18 +319,19 @@ function appTrustLedgerBlock(item) {
     ${appTrustStrip(item)}
     <div style="display:grid;gap:4px;color:#334155;">
       <div><strong>Verified since:</strong> ${since}</div>
-      <div><strong>Completed escrow:</strong> ${ledger.completedEscrow}</div>
       <div><strong>Badge expiry:</strong> ${badgeExpiry}</div>
     </div>
   </div>`;
 }
 
-function appEscrowCta(item, businessId) {
+function appWhatsAppCta(item) {
   const suspended = appTrustState(item) === "suspended";
-  return `<button type="button" onclick="openEscrowCheckout('${String(businessId).replace(/'/g, "")}')" ${suspended ? "disabled" : ""}
-    style="display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;font-weight:800;font-size:0.85rem;color:${suspended ? "#94a3b8" : "#fff"};background:${suspended ? "#e2e8f0" : "#059669"};cursor:${suspended ? "not-allowed" : "pointer"};">
-    🛡️ ${suspended ? "Escrow disabled · vendor suspended" : BUYER_TRUST_COPY.escrowCta}
-  </button>`;
+  const phone = String(item.phone || "").replace(/\D/g, "");
+  const message = encodeURIComponent(`Hi ${item.name}, I found your profile on SwiftFind Directory.`);
+  return `<a href="${suspended ? "javascript:void(0)" : `https://wa.me/${phone}?text=${message}`}" ${suspended ? 'aria-disabled="true"' : 'target="_blank" rel="noopener"'}
+    style="display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;font-weight:800;font-size:0.85rem;text-align:center;text-decoration:none;color:${suspended ? "#94a3b8" : "#fff"};background:${suspended ? "#e2e8f0" : "#059669"};cursor:${suspended ? "not-allowed" : "pointer"};">
+    ${suspended ? "Contact disabled · vendor suspended" : "💬 WhatsApp the Business"}
+  </a>`;
 }
 
 function appClaimStatusStamp(item) {
@@ -384,12 +357,19 @@ function startBusinessClaim(businessId, name) {
   alert(`${CLAIM_FLOW_COPY.headline}: ${CLAIM_FLOW_COPY.body}`);
 }
 
-function openEscrowCheckout(businessId) {
-  if (typeof window.openEscrowModal === "function") {
-    window.openEscrowModal(businessId);
-    return;
-  }
-  alert("Escrow checkout opens from the live SwiftFind app. Reload the homepage and open this profile there.");
+function appClaimStatusStamp(item) {
+  const state = appTrustState(item);
+  if (state === "active_verified") return "";
+  return `<span style="display:inline-block;border:1px dashed #f59e0b;border-radius:999px;padding:2px 8px;font-size:0.66rem;font-weight:800;color:#92400e;background:#fffbeb;">${CLAIM_FLOW_COPY.pendingStamp}</span>`;
+}
+
+function appClaimCta(item, businessId) {
+  const name = String(item?.name || "").replace(/'/g, "");
+  const href = businessId || "";
+  return `<button type="button" onclick="startBusinessClaim('${href}', '${name}')"
+    style="display:block;width:100%;margin:8px 0 0;padding:10px;border:1px solid #bfdbfe;border-radius:12px;font-weight:800;font-size:0.78rem;color:#1d4ed8;background:#eff6ff;cursor:pointer;">
+    ${CLAIM_FLOW_COPY.headline}
+  </button>`;
 }
 
 function getCategoryLabel(category) {
@@ -409,7 +389,7 @@ function renderListings(list) {
 
   const sorted = [...list].sort((a, b) =>
     Number(isTopVerifiedActive(b)) - Number(isTopVerifiedActive(a)) ||
-    Number(isFeaturedListing(b)) - Number(isFeaturedListing(a))
+    Number(isVerifiedListing(b)) - Number(isVerifiedListing(a))
   );
   currentlyDisplayed = sorted;
   scheduleTopVerifiedExpiryRefresh(sorted);
@@ -427,7 +407,7 @@ function renderListings(list) {
   }
 
   grid.innerHTML = sorted.map((item, idx) => {
-    const featured = isFeaturedListing(item);
+    const verified = isVerifiedListing(item);
     const hasImg = item.image && item.image.startsWith("http");
     const bannerContent = hasImg
       ? `<img src="${item.image}" alt="${item.name}" class="card-img" loading="lazy" />`
@@ -436,10 +416,10 @@ function renderListings(list) {
     const businessId = item.id || String(item.name || "business").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
     return `
-      <div class="card ${featured ? "featured" : ""}">
+      <div class="card ${verified ? "featured" : ""}">
         <div class="card-img-wrap">
           ${bannerContent}
-          ${featured ? `<span class="badge-top">${topVerifiedBadgeLabel(item)}</span>` : ""}
+          ${verified ? `<span class="badge-top">${topVerifiedBadgeLabel(item)}</span>` : ""}
         </div>
         <div class="card-body">
           <div>
@@ -451,7 +431,7 @@ function renderListings(list) {
             ${appClaimStatusStamp(item)}
             <p class="desc">${item.desc}</p>
           </div>
-          ${appEscrowCta(item, businessId)}
+          ${appWhatsAppCta(item)}
           ${appTrustState(item) === "active_verified" || item.ownerUid ? "" : appClaimCta(item, businessId)}
           <div class="actions">
             <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>
@@ -493,27 +473,20 @@ function quickFilter(category) {
 function openProfileModal(index) {
   const item = currentlyDisplayed[index];
   if (!item) return;
-  const featured = isFeaturedListing(item);
+  const verified = isVerifiedListing(item);
   const businessId = item.id || String(item.name || "business").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-  const totals = escrowTotals(Number(item.price) || 0);
 
   document.getElementById("modalTitle").textContent = item.name;
   document.getElementById("modalContent").innerHTML = `
     <span class="cat-tag">${item.category}</span>
-    ${featured ? `<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">${topVerifiedBadgeLabel(item)}</span>` : ""}
+    ${verified ? `<span style="background:#f59e0b; color:#fff; font-size:0.72rem; font-weight:800; padding:3px 9px; border-radius:12px; margin-left:6px;">${topVerifiedBadgeLabel(item)}</span>` : ""}
     ${appTrustLedgerBlock(item)}
     <p style="margin:12px 0 16px; color:#334155; font-size:0.95rem;">${item.desc}</p>
     <div class="modal-detail-row"><strong>Location:</strong><span>${item.city}</span></div>
     <div class="modal-detail-row"><strong>Address:</strong><span>${item.address || "Contact via WhatsApp for exact shop pin"}</span></div>
     <div class="modal-detail-row"><strong>Hours:</strong><span>${item.hours || "Mon - Sat: 8:00 AM - 6:00 PM"}</span></div>
     <div class="modal-detail-row"><strong>Direct Line:</strong><span>+${item.phone}</span></div>
-    ${appEscrowCta(item, businessId)}
-    <ol style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;list-style:none;padding:0;margin:0 0 12px;text-align:center;font-size:0.7rem;font-weight:700;color:#065f46;">
-      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">1. ${BUYER_TRUST_COPY.escrowSteps[0]}</li>
-      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">2. ${BUYER_TRUST_COPY.escrowSteps[1]}</li>
-      <li style="border:1px solid #a7f3d0;background:#ecfdf5;border-radius:10px;padding:6px;">3. ${BUYER_TRUST_COPY.escrowSteps[2]}</li>
-    </ol>
-    <p style="margin:0 0 12px;font-size:0.75rem;color:#475569;">Escrow fee is 3% of the item amount (min ₦400, max ₦5,000). Example: ₦${totals.itemAmount.toLocaleString("en-NG")} item + ₦${totals.escrowFee.toLocaleString("en-NG")} fee = ₦${totals.totalPaid.toLocaleString("en-NG")} total payable.</p>
+    ${appWhatsAppCta(item)}
     <div class="modal-actions">
       <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20your%20profile%20on%20SwiftFind%20Directory." target="_blank" rel="noopener" class="btn btn-wa">Chat on WhatsApp</a>
       <a href="tel:+${item.phone}" class="btn btn-call">Call Directly</a>
@@ -576,13 +549,13 @@ function toggleAdmin(show) {
 
 function updateAdminDashboard() {
   const total = businesses.length;
-  const featuredCount = businesses.filter(isFeaturedListing).length;
+  const verifiedCount = businesses.filter(isVerifiedListing).length;
   const cities = new Set(businesses.map(b => b.city)).size;
   const categories = new Set(businesses.map(b => b.category)).size;
 
   document.getElementById("adminStatsGrid").innerHTML = `
     <div class="stat-box"><strong>${total}</strong><span>Total Businesses</span></div>
-    <div class="stat-box"><strong>${featuredCount}</strong><span>&#9733; Top Verified</span></div>
+    <div class="stat-box"><strong>${verifiedCount}</strong><span>&#9733; Verified</span></div>
     <div class="stat-box"><strong>${cities}</strong><span>Active Cities</span></div>
     <div class="stat-box"><strong>${categories}</strong><span>Categories</span></div>
   `;
@@ -592,7 +565,7 @@ function updateAdminDashboard() {
       <td>${b.name}</td>
       <td>${b.city}</td>
       <td>${b.category}</td>
-      <td>${isFeaturedListing(b) ? '<span style="color:#f59e0b; font-weight:700;">&#9733; Featured</span>' : "Free"}</td>
+      <td>${isVerifiedListing(b) ? '<span style="color:#f59e0b; font-weight:700;">&#9733; Verified</span>' : "Free"}</td>
     </tr>
   `).join("");
 }
@@ -634,7 +607,7 @@ async function loadFromGoogleSheet() {
         address: cols[6]?.trim() || "",
         hours: cols[7]?.trim() || "",
         image: cols[8]?.trim() || "",
-        featured: (cols[9]?.trim().toLowerCase() === "yes" || cols[9]?.trim().toLowerCase() === "true")
+        verified: (cols[9]?.trim().toLowerCase() === "yes" || cols[9]?.trim().toLowerCase() === "true")
       };
     }).filter(item => item && item.name);
 

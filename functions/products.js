@@ -180,7 +180,6 @@ exports.createProduct = onCall(async (request) => {
     id: ref.id,
     status: verdict.status,
     reasons: verdict.reasons,
-    escrow_only: (business.data.completed_escrow_count || 0) < 3,
     expires_at: record.expires_at.toMillis()
   };
 });

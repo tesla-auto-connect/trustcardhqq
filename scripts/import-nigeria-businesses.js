@@ -578,7 +578,6 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     profile_views: 0,
     whatsapp_clicks: 0,
     call_clicks: 0,
-    escrow_clicks: 0,
     buyer_inquiries: 0,
     createdAt: FieldValue ? FieldValue.serverTimestamp() : null,
     updatedAt: FieldValue ? FieldValue.serverTimestamp() : null

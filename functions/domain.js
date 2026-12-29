@@ -1,31 +1,9 @@
-const TOP_VERIFIED_AMOUNT_KOBO = 500000;
-const SERVICE_PRICES_KOBO = Object.freeze({
-  "Custom .com.ng Website": 3500000,
-  "Physical Shop Verification": 2000000,
-  "Google Maps & WhatsApp Catalog Setup": 1500000
-});
 const CAC_FORMAT_REGEX = /^(RC|BN)\s*-?\s*\d{4,12}$/i;
-const BADGE_EXPIRY_REMINDER_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
-const PROOF_OF_DEMAND_THRESHOLD = 5;
-const DASHBOARD_URL = "https://swiftfindhq.com.ng/dashboard";
-const BADGE_RENEWAL_URL = `${DASHBOARD_URL}?renew=top_verified`;
-const BADGE_UPGRADE_URL = `${DASHBOARD_URL}?upgrade=top_verified`;
 const VERIFICATION_LEVELS = Object.freeze({
   STANDARD: "standard",
   TIER_1: "tier_1",
   TIER_2: "tier_2"
 });
-
-function parseMetadata(value) {
-  if (typeof value === "string") {
-    try {
-      return JSON.parse(value);
-    } catch {
-      return {};
-    }
-  }
-  return value && typeof value === "object" ? value : {};
-}
 
 function getVerifiedExpiryMillis(business) {
   const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
@@ -38,39 +16,6 @@ function getVerifiedExpiryMillis(business) {
 function isTopVerifiedActive(business, now = Date.now()) {
   const expiryTime = getVerifiedExpiryMillis(business);
   return business.isTopVerified === true && Number.isFinite(expiryTime) && expiryTime > now;
-}
-
-function isSuccessfulTopVerifiedPayment(transactionData, options = {}) {
-  const metadata = parseMetadata(transactionData.metadata);
-  const planCode = options.planCode || "";
-  const transactionPlanCode = transactionData.plan_code || (typeof transactionData.plan === "string"
-    ? transactionData.plan
-    : transactionData.plan?.plan_code || transactionData.plan?.code || "");
-  const recurring = metadata.purpose === "top_verified_monthly" && planCode &&
-    transactionPlanCode === planCode &&
-    Number(transactionData.amount) === TOP_VERIFIED_AMOUNT_KOBO;
-  const oneTimeAmount = Number(options.oneTimeAmountKobo);
-  const oneTime = Number.isSafeInteger(oneTimeAmount) && oneTimeAmount > 0 &&
-    Number(transactionData.amount) === oneTimeAmount &&
-    metadata.purpose === "top_verified_30_day";
-  return transactionData.status === "success" &&
-    transactionData.currency === "NGN" &&
-    (recurring || oneTime) &&
-    (metadata.purpose === "top_verified_monthly" || metadata.purpose === "top_verified_30_day") &&
-    typeof metadata.ownerUid === "string" &&
-    metadata.businessId === metadata.ownerUid &&
-    typeof transactionData.reference === "string";
-}
-
-function isSuccessfulServicePayment(transactionData) {
-  const metadata = parseMetadata(transactionData.metadata);
-  const expectedAmount = SERVICE_PRICES_KOBO[metadata.service];
-  return transactionData.status === "success" &&
-    transactionData.currency === "NGN" &&
-    Number.isSafeInteger(expectedAmount) &&
-    Number(transactionData.amount) === expectedAmount &&
-    metadata.purpose === "paid_service" &&
-    typeof transactionData.reference === "string";
 }
 
 function isValidCacNumber(value) {
@@ -122,33 +67,11 @@ function readEngagementCount(business, snakeKey, camelKey) {
   return Number.isFinite(count) && count > 0 ? count : 0;
 }
 
-function isBadgeReminderDue(business, now = Date.now(), windowMs = BADGE_EXPIRY_REMINDER_WINDOW_MS) {
-  if (business?.isTopVerified !== true) return false;
-  const expiry = getVerifiedExpiryMillis(business);
-  if (!Number.isFinite(expiry) || expiry <= now) return false;
-  if (expiry - now > windowMs) return false;
-  const remindedFor = business.renewalReminderExpiryAt ?? business.renewalReminderForExpiry ?? null;
-  const remindedMillis = remindedFor && typeof remindedFor.toMillis === "function"
-    ? remindedFor.toMillis()
-    : remindedFor && typeof remindedFor.toDate === "function"
-      ? remindedFor.toDate().getTime()
-      : Number(remindedFor);
-  return remindedMillis !== expiry;
-}
-
 function isBadgeExpiryDue(business, now = Date.now()) {
   if (business?.isTopVerified !== true) return false;
   const expiry = getVerifiedExpiryMillis(business);
   if (!Number.isFinite(expiry) || expiry > now) return false;
-  return business.paystackSubscriptionStatus !== "active";
-}
-
-function isProofOfDemandUpsellDue(business) {
-  if (!business || business.isTopVerified === true) return false;
-  if (business.proofOfDemandUpsellQueuedAt || business.proofOfDemandUpsellSentAt) return false;
-  const views = readEngagementCount(business, "profile_views", "profileViews");
-  const inquiries = readEngagementCount(business, "buyer_inquiries", "buyerInquiries");
-  return views >= PROOF_OF_DEMAND_THRESHOLD || inquiries >= PROOF_OF_DEMAND_THRESHOLD;
+  return true;
 }
 
 function normalizeLeadKey(value) {
@@ -166,7 +89,7 @@ function isLeadEligibleVendor(business, now = Date.now()) {
   const expiry = getVerifiedExpiryMillis(business);
   if (Number.isFinite(expiry)) {
     if (expiry <= now) return false;
-  } else if (business.top_verified !== true && business.paystackSubscriptionStatus !== "active") {
+  } else if (business.top_verified !== true) {
     return false;
   }
   return String(business.whatsapp || business.phone || "").replace(/\D/g, "").length >= 10;
@@ -200,29 +123,17 @@ function buildBuyerLeadMessage({ city, requestDetails, buyerPhone }) {
 }
 
 module.exports = {
-  TOP_VERIFIED_AMOUNT_KOBO,
-  SERVICE_PRICES_KOBO,
   CAC_FORMAT_REGEX,
-  BADGE_EXPIRY_REMINDER_WINDOW_MS,
-  PROOF_OF_DEMAND_THRESHOLD,
-  DASHBOARD_URL,
-  BADGE_RENEWAL_URL,
-  BADGE_UPGRADE_URL,
   VERIFICATION_LEVELS,
   getVerifiedExpiryMillis,
   isTopVerifiedActive,
-  isSuccessfulTopVerifiedPayment,
-  isSuccessfulServicePayment,
-  parseMetadata,
   isValidCacNumber,
   isHttpsUrl,
   hasLiveShopProof,
   isTierOneVerificationEligible,
   verificationLevelFor,
   readEngagementCount,
-  isBadgeReminderDue,
   isBadgeExpiryDue,
-  isProofOfDemandUpsellDue,
   normalizeLeadKey,
   isLeadEligibleVendor,
   selectTopVerifiedLeadVendors,

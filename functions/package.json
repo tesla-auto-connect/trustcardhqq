@@ -7,7 +7,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "build:sitemap": "node scripts/build-sitemap.js"
+    "build:sitemap": "node ../scripts/build-sitemap.mjs"
   },
   "dependencies": {
     "firebase-admin": "^14.7.0",

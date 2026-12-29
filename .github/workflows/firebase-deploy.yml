@@ -32,7 +32,7 @@ jobs:
       - name: Install functions dependencies
         run: npm --prefix functions ci
 
-      - name: Test escrow and moderation domain logic
+      - name: Test moderation and directory domain logic
         run: npm --prefix functions test
 
       - name: Deploy Firestore rules

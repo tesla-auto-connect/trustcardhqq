@@ -144,18 +144,10 @@ function pageHtml(page) {
   const canonical = `${SITE_ORIGIN}${page.path}`;
   const appHref = `/?route=${encodeURIComponent(page.path)}`;
   const isBusiness = page.type === "business";
-  const isServices = page.type === "services";
   const business = isBusiness ? page.business : null;
   const phone = business ? absolutePhone(business.whatsapp || business.phone) : "";
   const rating = business && Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0
     ? `<p class="rating">★ ${Number(business.ratingAverage).toFixed(1)} / 5 from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}</p>`
-    : "";
-  const serviceCards = isServices
-    ? `<div class="cards">
-         <div><strong>Custom Business Website</strong><span>Mobile-ready .com.ng website with direct WhatsApp order routing. ₦35,000.</span></div>
-         <div><strong>Physical Shop Verification</strong><span>In-person shop and CAC inspection for distant buyers. ₦20,000.</span></div>
-         <div><strong>Google Maps &amp; WhatsApp Catalog</strong><span>Map listing plus an automated WhatsApp product catalog. ₦15,000.</span></div>
-       </div>`
     : "";
   const details = isBusiness
     ? `<p>${escapeHtml(business.category || "Local business")}${business.city ? ` · ${escapeHtml(business.city)}` : ""}${business.country ? `, ${escapeHtml(business.country)}` : ""}</p>
@@ -163,9 +155,7 @@ function pageHtml(page) {
        ${phone ? `<p>Call or WhatsApp: <a href="https://wa.me/${phone.replace(/[^0-9]/g, "")}">${escapeHtml(phone)}</a></p>` : ""}
        ${rating}
        <p>${escapeHtml(business.description || "").slice(0, 900)}</p>`
-    : isServices
-      ? serviceCards
-      : `<p>${page.businesses.length} listing${page.businesses.length === 1 ? "" : "s"} shown.</p>
+    : `<p>${page.businesses.length} listing${page.businesses.length === 1 ? "" : "s"} shown.</p>
        <ul class="cards">${page.businesses.map((item) => `<li><a href="/business/${escapeHtml(item.seoSlug)}">${escapeHtml(item.name)}</a><span>${escapeHtml([item.city, item.country].filter(Boolean).join(", "))}</span></li>`).join("")}</ul>`;
   return `<!DOCTYPE html>
 <html lang="en">
@@ -277,15 +267,7 @@ async function main() {
   // Google. Emit lightweight, crawlable HTML for every sitemap route so each
   // business and landing page returns real 200 content before the SPA loads.
   const { businessPages, landingPages } = buildStaticSeoPages(businesses);
-  const servicesPage = {
-    path: "/services",
-    title: "Vendor Services | Business Websites, Google Maps & Shop Verification | SwiftFind HQ",
-    description: "Optional SwiftFind HQ vendor services: a .com.ng business website, physical shop verification, and Google Maps plus WhatsApp catalog setup across Nigeria and Africa.",
-    heading: "Vendor services for growing African businesses",
-    type: "services",
-    businesses: []
-  };
-  const seoPages = [...businessPages, ...landingPages, servicesPage];
+  const seoPages = [...businessPages, ...landingPages];
   const manifestPath = path.join(repoRoot, ".seo-pages.json");
   let previousRoutes = [];
   try {

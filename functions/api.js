@@ -13,7 +13,6 @@ const {
   hashNin,
   calculateAge,
   parseDateOfBirth,
-  namesMatch,
   verifyNinWithProvider,
   KycProviderError,
   KYC_STATUS,
@@ -28,7 +27,6 @@ const {
   CLAIM_RADIUS_METERS
 } = require("./lib/google");
 const { sendTermiiOtp, verifyTermiiOtp, OtpError } = require("./lib/otp");
-const { resolveBankAccount, PaymentError } = require("./lib/payments");
 const { buildUploadSignature } = require("./lib/cloudinary");
 
 const MAX_IMAGE_DATA_URL_LENGTH = 2_500_000;
@@ -295,7 +293,6 @@ async function handleVerifyNin(request, response) {
     kyc_status: KYC_STATUS.VERIFIED,
     trust_status: TRUST_STATUS.PROBATION,
     is_google_verified: false,
-    completed_escrow_count: 0,
     kyc_verified_at: FieldValue.serverTimestamp()
   };
   await kycRef.set(record, { merge: true });
@@ -342,48 +339,6 @@ async function handleVerifyNin(request, response) {
     age,
     face_match_score: verification.faceMatchScore,
     trust_status: TRUST_STATUS.PROBATION
-  });
-}
-
-async function handlePayoutAccount(request, response) {
-  const user = await requireAuth(request);
-  const body = parseBody(request);
-  const bankCode = getString(body.bank_code, "Bank", 10);
-  const accountNumber = String(body.account_number ?? "").replace(/\D/g, "");
-  if (!/^\d{10}$/.test(accountNumber)) {
-    throw new ApiError(400, "invalid_account", "Enter a valid 10-digit account number.");
-  }
-  const kycSnap = await db().collection("seller_kyc").doc(user.uid).get();
-  if (!kycSnap.exists || kycSnap.data().kyc_status !== KYC_STATUS.VERIFIED) {
-    throw new ApiError(403, "kyc_required", "Verify your NIN before adding a payout bank account.");
-  }
-  const kyc = kycSnap.data();
-  let resolved;
-  try {
-    resolved = await resolveBankAccount({
-      provider: process.env.PAYMENT_PROVIDER || "paystack",
-      bankCode,
-      accountNumber,
-      env: process.env
-    });
-  } catch (error) {
-    if (error instanceof PaymentError) throw new ApiError(422, error.code, error.message);
-    throw error;
-  }
-  if (!namesMatch(kyc.verified_full_name, resolved.accountName)) {
-    throw new ApiError(422, "bank_name_mismatch", `The bank account name (${resolved.accountName}) must match your NIN verified name (${kyc.verified_full_name}).`);
-  }
-  await kycSnap.ref.set({
-    payout_bank_code: bankCode,
-    payout_account_number: accountNumber,
-    payout_account_name: resolved.accountName,
-    payout_verified_at: FieldValue.serverTimestamp()
-  }, { merge: true });
-  return sendJson(response, 200, {
-    ok: true,
-    bank_code: bankCode,
-    account_number_last4: accountNumber.slice(-4),
-    account_name: resolved.accountName
   });
 }
 
@@ -592,7 +547,6 @@ async function route(request, response) {
   }
   if (path === "/api/listings/phone" && method === "POST") return handleListingPhone(request, response);
   if (path === "/api/kyc/verify-nin" && method === "POST") return handleVerifyNin(request, response);
-  if (path === "/api/kyc/payout-account" && method === "POST") return handlePayoutAccount(request, response);
   if (path === "/api/kyc/request-otp" && method === "POST") return handleRequestOtp(request, response);
   if (path === "/api/kyc/verify-otp" && method === "POST") return handleVerifyOtp(request, response);
   if (path === "/api/claims/verify" && method === "POST") return handleClaimVerify(request, response);
@@ -613,7 +567,7 @@ async function apiHandler(request, response) {
     if (error instanceof ApiError) {
       return sendJson(response, error.status, { ok: false, error: error.code, message: error.message, ...error.extra });
     }
-    if (error instanceof KycProviderError || error instanceof OtpError || error instanceof PaymentError) {
+    if (error instanceof KycProviderError || error instanceof OtpError) {
       return sendJson(response, 422, { ok: false, error: error.code, message: error.message });
     }
     logger.error("[api] Unhandled error", { path: request.path, message: error.message, stack: error.stack });

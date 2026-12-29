@@ -12,7 +12,7 @@ const {
 
 test("scam and off-platform phrases are blocked", () => {
   assert.equal(scanListingText({ title: "iPhone 13", description: "Pay outside the app for a discount" }).ok, false);
-  assert.deepEqual(scanListingText({ title: "No escrow needed", description: "fast deal" }).reasons, ["no_escrow"]);
+  assert.deepEqual(scanListingText({ title: "No buyer protection needed", description: "fast deal" }).reasons, ["no_buyer_protection"]);
   assert.deepEqual(scanListingText({ title: "Join my telegram", description: "" }).reasons, ["telegram"]);
   assert.deepEqual(scanListingText({ title: "Deposit before delivery", description: "" }).reasons, ["deposit_before_delivery"]);
 });
@@ -97,7 +97,7 @@ test("moderation combines text, price, and image gates", () => {
   assert.equal(clean.status, "active");
   const bad = evaluateProductModeration({
     title: "Generator",
-    description: "Pay outside the app, no escrow",
+    description: "Pay outside the app, no buyer protection",
     priceNgn: 500,
     imageHashes: [],
     existingProducts: [],
@@ -105,7 +105,7 @@ test("moderation combines text, price, and image gates", () => {
   });
   assert.equal(bad.status, "rejected");
   assert.ok(bad.reasons.includes("pay_outside"));
-  assert.ok(bad.reasons.includes("no_escrow"));
+  assert.ok(bad.reasons.includes("no_buyer_protection"));
   assert.ok(bad.reasons.includes("price_below_minimum"));
 });
 

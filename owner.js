@@ -54,7 +54,7 @@ function authErrorMessage(error, fallback = "Something went wrong. Please try ag
 const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 const NIN_HASH_PEPPER = "swiftfind-spark-v1";
 const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
-const PRODUCT_BANNED_PHRASES = ["pay outside", "no escrow", "telegram", "deposit before delivery"];
+const PRODUCT_BANNED_PHRASES = ["pay outside", "no buyer protection", "telegram", "deposit before delivery"];
 
 function injectTopSafetyTicker() {
   if (document.getElementById("swift-top-ticker")) return;
@@ -208,9 +208,7 @@ let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
 let adminOutreachTab = "uncontacted";
-let adminServiceRequests = [];
 let adminBusinesses = [];
-let adminServiceRequestsUnsubscribe = null;
 let adminBusinessesUnsubscribe = null;
 let adminListingReportsUnsubscribe = null;
 let adminVendorNotificationsUnsubscribe = null;
@@ -225,24 +223,10 @@ let ownerListingUnsubscribe = null;
 let adminPlatformOverviewUnsubscribe = null;
 let adminBuyerRequestsUnsubscribe = null;
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu"];
-const TOP_VERIFIED_MONTHLY_NGN = 5000;
-const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
-const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
-const ESCROW_FEE_RATE = 0.03;
-const ESCROW_PLATFORM_FEE_PERCENT = 3;
-const ESCROW_FEE_MIN_NGN = 400;
-const ESCROW_FEE_CAP_NGN = 5000;
-const ESCROW_MIN_ITEM_NGN = 500;
-const ESCROW_MAX_ITEM_NGN = 5000000;
-const PAYSTACK_PUBLIC_KEY = "pk_live_506911fdf192d219ddd8ef73eb30a3133c45dfe8";
-const PAYSTACK_LIVE_KEY_PATTERN = /^pk_live_[0-9a-f]{40}$/i;
-const PAYSTACK_TOP_VERIFIED_PLAN_CODE = "PLN_29oahp08lwqfnue";
-const PENDING_SERVICE_ORDER_KEY = "swiftfind_pending_service_order";
-const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
+const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 // Set before auth so a visitor who signs in mid-claim lands back on the listing
 // they picked; readPendingClaim()/clearPendingClaim() are the only readers.
 const CLAIM_REQUEST_KEY = "swiftfind_pending_claim";
-const CLAIM_PAYMENT_SETTINGS_DOC = "payments";
 const CLAIM_ROLES = Object.freeze([
   { id: "owner", label: "Owner" },
   { id: "manager", label: "Manager" },
@@ -250,35 +234,10 @@ const CLAIM_ROLES = Object.freeze([
   { id: "family", label: "Family member" },
   { id: "representative", label: "Authorised representative" }
 ]);
-const CLAIM_PLANS = Object.freeze([
-  { id: "free_claim", label: "Free claim · ₦0" },
-  { id: "verified_badge", label: "Verified badge" },
-  { id: "featured_badge", label: "Featured badge" }
-]);
-let claimPaymentSettings = null;
-const DEFAULT_CLAIM_PAYMENT_SETTINGS = Object.freeze({
-  paystackPaymentLink: "",
-  flutterwavePaymentLink: "",
-  bankName: "",
-  bankAccountName: "",
-  bankAccountNumber: "",
-  paymentNote: "Pay the badge fee, then paste your payment reference below. Your claim stays free until an admin approves the badge.",
-  verifiedBadgePriceNgn: TOP_VERIFIED_MONTHLY_NGN,
-  featuredBadgePriceNgn: 10000
-});
 let claimInviteAutoOpened = false;
 let currentClaim = null;
-const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
-  "Physical Shop Verification": { amountNaira: 20000 },
-  "Custom .com.ng Website": { amountNaira: 35000 },
-  "Google Maps & WhatsApp Catalog Setup": { amountNaira: 15000 }
-});
 let currentDirectoryRoute = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 let buyerRequestCategory = "";
-let pendingServiceOrderId = "";
-let pendingServicePaymentReference = "";
-let pendingServicePaymentService = "";
-let pendingServiceOrderDraft = null;
 let reviewBusinessId = "";
 let routeBusinessLookupKey = "";
 const inquirySessionKeys = new Map();
@@ -289,9 +248,8 @@ const trackedProfileViews = new Set();
 const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const BUYER_REQUEST_MAX_VENDORS = 5;
 const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
-const TOP_VERIFIED_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const REFERRALS_PER_REWARD = 15;
-const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click", "escrow_click"];
+const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
 // Trust card layout, in canvas pixels. The pending stamp is tilted, so it needs
 // a 136px footprint: centre it in the gap between the status pill and the first
 // ledger row instead of letting it cross the Status / Verified since lines.
@@ -450,7 +408,7 @@ function renderVerificationBreakdown(business) {
 }
 
 // ---------------------------------------------------------------------------
-// Public trust ledger: status state, verified-since date, completed escrow
+// Public trust ledger: status state, verified-since date, badge countdown
 // count and live badge expiry. These signals are rendered on every search card
 // and profile so buyers can judge a vendor before they transfer money.
 // ---------------------------------------------------------------------------
@@ -511,12 +469,9 @@ function businessTrustLedger(business, now = Date.now()) {
   const badgeExpiryMs = firstLedgerMillis(business, [
     "verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"
   ]);
-  const completedEscrow = Math.max(0, Math.floor(Number(
-    business?.completed_escrow_count ?? business?.completedEscrowCount ?? 0
-  )));
   const badgeActive = Number.isFinite(badgeExpiryMs) && badgeExpiryMs > now;
   const badgeDaysLeft = badgeActive ? Math.ceil((badgeExpiryMs - now) / 86400000) : 0;
-  return { state, verifiedSinceMs, badgeExpiryMs, badgeActive, badgeDaysLeft, completedEscrow };
+  return { state, verifiedSinceMs, badgeExpiryMs, badgeActive, badgeDaysLeft };
 }
 
 function trustStateMeta(state) {
@@ -546,13 +501,11 @@ function renderTrustLedger(business, { compact = false } = {}) {
   const ledger = businessTrustLedger(business);
   const meta = trustStateMeta(ledger.state);
   const verifiedSince = ledgerMonthLabel(ledger.verifiedSinceMs);
-  const escrowText = `${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"} completed`;
   const badge = badgeCountdownLabel(business);
   if (compact) {
     return `<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
       <span class="rounded-full border px-2 py-0.5 ${meta.tone}">${meta.icon} ${escapeHtml(meta.label)}</span>
       ${verifiedSince ? `<span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">Verified since ${escapeHtml(verifiedSince)}</span>` : ""}
-      <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">${escapeHtml(escrowText)}</span>
       ${ledger.badgeActive ? `<span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">${escapeHtml(verificationTypeBadgeLabel(business))}</span>` : ""}
       <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 ${badge.tone}">${escapeHtml(badge.text)}</span>
     </div>`;
@@ -560,7 +513,6 @@ function renderTrustLedger(business, { compact = false } = {}) {
   const rows = [
     { label: "Status", value: `${meta.icon} ${meta.label}` },
     { label: "Verified since", value: verifiedSince || "Not verified yet" },
-    { label: "Completed escrow", value: escrowText },
     { label: "Badge expiry", value: ledger.badgeActive ? `${badge.text} (${new Date(ledger.badgeExpiryMs).toLocaleDateString("en-NG")})` : "No active badge" }
   ];
   return `
@@ -573,9 +525,9 @@ function renderTrustLedger(business, { compact = false } = {}) {
         ${rows.map(row => `<div class="flex items-start justify-between gap-3"><dt class="font-semibold opacity-80">${escapeHtml(row.label)}</dt><dd class="text-right font-bold">${escapeHtml(row.value)}</dd></div>`).join("")}
       </dl>
       ${ledger.state === TRUST_STATES.SUSPENDED
-        ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-red-800">This shop was suspended or flagged after buyer reports. Do not send money outside escrow.</p>'
+        ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-red-800">This shop was suspended or flagged after buyer reports. Inspect carefully before dealing.</p>'
         : ledger.state === TRUST_STATES.UNVERIFIED
-          ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-amber-900">Not yet verified by SwiftFind. Pay only through escrow, or inspect the item in person first.</p>'
+          ? '<p class="mt-2 rounded-lg bg-white/80 px-2 py-1.5 text-[10px] font-bold text-amber-900">Not yet verified by SwiftFind. Inspect the item and shop in person first.</p>'
           : ""}
     </div>
   `;
@@ -626,10 +578,8 @@ function buildWhatsAppTrustPitch(business, url = businessVerificationUrl(busines
     `✅ Verified on SwiftFind HQ`,
     `${business?.name || "My business"} — ${business?.category || "Local business"}, ${businessCityLabel(business || {})}`,
     `${meta.icon} ${meta.label}${since ? ` · verified since ${since}` : ""}`,
-    `🛡️ ${ledger.completedEscrow} escrow deal${ledger.completedEscrow === 1 ? "" : "s"} completed safely`,
     ``,
-    `Verify my Trust Card before you pay: ${url}`,
-    `Pay safely with Escrow — SwiftFind holds the money until you confirm delivery.`,
+    `Verify my Trust Card before you deal: ${url}`,
     ``,
     `#SwiftFindHQ #VerifiedVendor`
   ].join("\n");
@@ -734,7 +684,7 @@ function isLeadEligibleVendor(business, now = Date.now()) {
   const expiry = leadExpiryMillis(business);
   if (Number.isFinite(expiry)) {
     if (expiry <= now) return false;
-  } else if (business.top_verified !== true && business.paystackSubscriptionStatus !== "active") {
+  } else if (business.top_verified !== true) {
     return false;
   }
   return String(business.whatsapp || business.phone || "").replace(/\D/g, "").length >= 10;
@@ -795,7 +745,6 @@ async function postEngagement(businessId, type, sessionKey) {
         updates.last_lead_click_at = serverTimestamp();
         if (type === "whatsapp_click") updates.whatsapp_clicks = Number(business.whatsapp_clicks ?? 0) + 1;
         if (type === "call_click") updates.call_clicks = Number(business.call_clicks ?? 0) + 1;
-        if (type === "escrow_click") updates.escrow_clicks = Number(business.escrow_clicks ?? 0) + 1;
         if (hasInquiry && !inquirySnap.exists()) {
           updates.buyer_inquiries = Number(business.buyer_inquiries ?? 0) + 1;
           updates.buyer_inquiries_month = monthKey();
@@ -837,22 +786,20 @@ function trackProfileView(businessId) {
 }
 
 function trackContactClick(businessId, type) {
-  if (!businessId || !["whatsapp_click", "call_click", "escrow_click"].includes(type)) return;
+  if (!businessId || !["whatsapp_click", "call_click"].includes(type)) return;
   postEngagement(businessId, type, getEngagementSessionKey(businessId));
   const cached = firebaseBusinesses.find(b => b.id === businessId);
   if (cached) {
     cached.lead_clicks = Number(cached.lead_clicks ?? cached.leadClicks ?? 0) + 1;
     cached.leadClicks = cached.lead_clicks;
-    if (type !== "escrow_click") {
-      const counterKey = type === "whatsapp_click" ? "whatsapp_clicks" : "call_clicks";
-      const camelKey = type === "whatsapp_click" ? "whatsappClicks" : "callClicks";
-      const nextClicks = Number(cached[counterKey] ?? cached[camelKey] ?? 0) + 1;
-      cached[counterKey] = nextClicks;
-      cached[camelKey] = nextClicks;
-      const inquiries = Number(cached.buyer_inquiries ?? cached.buyerInquiries ?? 0) + 1;
-      cached.buyer_inquiries = inquiries;
-      cached.buyerInquiries = inquiries;
-    }
+    const counterKey = type === "whatsapp_click" ? "whatsapp_clicks" : "call_clicks";
+    const camelKey = type === "whatsapp_click" ? "whatsappClicks" : "callClicks";
+    const nextClicks = Number(cached[counterKey] ?? cached[camelKey] ?? 0) + 1;
+    cached[counterKey] = nextClicks;
+    cached[camelKey] = nextClicks;
+    const inquiries = Number(cached.buyer_inquiries ?? cached.buyerInquiries ?? 0) + 1;
+    cached.buyer_inquiries = inquiries;
+    cached.buyerInquiries = inquiries;
   }
 }
 
@@ -1472,16 +1419,15 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     title = `Review ${profileBusiness.name} · ${Number(profileBusiness.ratingAverage || 0).toFixed(1)}★ | SwiftFind HQ`;
     heading = `Review ${profileBusiness.name}`;
   }
-  const slotSummary = topVerifiedSlotSummary(listedBusinesses, { city: cityLabel, state: stateLabel, category: categoryLabel });
   const description = (businessSlug || reviewSlug) && profileBusiness
     ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on Swift Find. ${Number(profileBusiness.reviewCount) > 0 ? `${Number(profileBusiness.ratingAverage).toFixed(1)}★ from ${Number(profileBusiness.reviewCount)} reviews. ` : ""}View shop details and contact the business directly on WhatsApp.`
     : businessSlug || reviewSlug
       ? `View this business profile on Swift Find and contact the shop directly.`
       : countryLabel
-        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Featured spots still open. Chat with local businesses directly on WhatsApp across Africa.`
+        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. Chat with local businesses directly on WhatsApp across Africa.`
         : placeLabel
-          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Featured spots still open. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
-          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops, see open Top Featured spots and contact businesses directly.`;
+          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
+          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) headingElement.textContent = heading;
@@ -1646,10 +1592,8 @@ function initializeDirectoryRouting() {
   populateCountryOptions();
   applyDirectoryRoute(parseDirectoryRoute());
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
-  const isServicesRoute = window.location.pathname === "/services";
-  document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute || isServicesRoute);
+  document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
-  document.getElementById("view-services")?.classList.toggle("hidden", !isServicesRoute);
   updateDirectoryMetadata();
   if (new URLSearchParams(window.location.search).get("request") === "1" &&
     (currentDirectoryRoute.city || currentDirectoryRoute.category)) {
@@ -1680,7 +1624,6 @@ document.addEventListener("click", event => {
     pathSegments[0] === "state" ||
     pathSegments[0] === "business" ||
     pathSegments[0] === "review" ||
-    pathSegments[0] === "services" ||
     DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
   if (!isDirectoryRoute) return;
   event.preventDefault();
@@ -1960,7 +1903,7 @@ if (document.readyState === "loading") {
 }
 
 window.showView = (v) => {
-  ["home", "auth", "dashboard", "feed", "services"].forEach(id => {
+  ["home", "auth", "dashboard", "feed"].forEach(id => {
     const el = document.getElementById("view-" + id);
     if (el) el.classList.add("hidden");
   });
@@ -1979,16 +1922,19 @@ window.showView = (v) => {
     directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
     feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
   }
-  if (v === "services") {
-    document.title = "Vendor Services | SwiftFind HQ";
-    document.querySelector('meta[name="description"]')?.setAttribute("content", "Optional vendor services from SwiftFind HQ: business websites, Google Maps and WhatsApp catalog setup, and physical shop verification across Nigeria and Africa.");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  }
   if (v === "feed") {
     attachProductFeedHandlers();
     loadProductsFeed();
   }
   if (v === "dashboard" && currentUser) loadUserDashboard();
+};
+
+window.startBuyerSafetySearch = () => {
+  window.showView("home");
+  const input = document.getElementById("search-input");
+  if (!input) return;
+  input.scrollIntoView({ behavior: "smooth", block: "center" });
+  window.setTimeout(() => input.focus(), 250);
 };
 
 window.openGuideManual = (tab = "about") => {
@@ -2184,14 +2130,6 @@ async function loadUserDashboard() {
     const status = document.getElementById("verification-status-label");
     if (status) status.textContent = ownerBadgeStatusLabel(listing);
     applyBadgeFieldLocks(listing);
-    const upgradeButton = document.getElementById("upgrade-btn");
-    if (upgradeButton) {
-      upgradeButton.textContent = isFeaturedActive(listing)
-        ? "★ Top Featured · renew after expiry"
-        : listing.topFeaturedPaymentStatus === "paid"
-          ? "Renew ★ Top Featured"
-          : "Upgrade to ★ Top Featured";
-    }
   }, (err) => console.warn("Could not refresh owner dashboard metrics:", err));
   const claimRequestRaw = localStorage.getItem("swiftfind_claim_request");
   let claimRequest = null;
@@ -2267,7 +2205,7 @@ async function loadUserDashboard() {
   latestOwnerListing = initialListing ? { id: currentUser.uid, ...initialListing } : null;
   attachClaimPreviewListeners();
   if (initialListing) updateClaimTrustPreview({ reveal: true });
-  loadKycState().then(() => refreshSellerPayouts());
+  loadKycState();
 }
 
 window.copyVerificationLink = async () => {
@@ -2476,7 +2414,6 @@ function paintTrustCard(business, profileUrl, options = {}) {
   const ledgerRows = [
     `Status: ${pending ? "Pending Verification ⚠️" : meta.label}`,
     `Verified since: ${sinceLabel || "not verified yet"}`,
-    `Completed escrow: ${ledger.completedEscrow} deal${ledger.completedEscrow === 1 ? "" : "s"}`,
     ledger.badgeActive ? `Badge expiry: ${ledger.badgeDaysLeft} day(s) left` : "Badge expiry: no active badge",
     `Verification: ${verificationLevelLabel(level)} · ${verificationTypeBadgeLabel(business)}`
   ];
@@ -2507,13 +2444,13 @@ function paintTrustCard(business, profileUrl, options = {}) {
 
   context.fillStyle = "#ffffff";
   context.font = "800 36px Arial";
-  context.fillText("Scan to verify before you pay", 540, qrBoxY + 620, 860);
+  context.fillText("Scan to verify this business", 540, qrBoxY + 620, 860);
   context.fillStyle = "#cbd5e1";
   context.font = "500 22px Arial";
   context.fillText(profileUrl, 540, qrBoxY + 658, 930);
   context.fillStyle = "#fbbf24";
   context.font = "800 24px Arial";
-  context.fillText("Funds are held in Escrow until delivery is confirmed", 540, qrBoxY + 700, 900);
+  context.fillText("Verified free by admin review", 540, qrBoxY + 700, 900);
 
   return canvas;
 }
@@ -2823,7 +2760,7 @@ async function assertCacNumberAvailable(cac, ownId) {
   }
 }
 
-// Publishing is free and deliberately separate from billing: the badge checkout
+// Publishing is free and deliberately separate from verification: the admin review
 // runs only from the completed Trust Card preview.
 async function saveOwnerBusinessProfile() {
   if (!currentUser) throw new Error("Sign in first to save your profile.");
@@ -2921,7 +2858,7 @@ window.saveAndPublishBusiness = async (e) => {
   btn.textContent = "Save & Publish Business";
 };
 
-// --- Free ownership first, billing second ---------------------------------
+// --- Free ownership and free verification ---------------------------------
 
 const CLAIM_PREVIEW_FIELD_IDS = [
   "biz-name", "biz-category", "biz-hub", "biz-whatsapp", "biz-phone",
@@ -2988,57 +2925,25 @@ function updateClaimTrustPreview({ reveal = true } = {}) {
   setText("claim-preview-instagram", instagram || "Not added yet");
   setText("claim-preview-link", url);
   setText("claim-preview-status", pending ? "Pending Verification ⚠️" : trustStateMeta(businessTrustState(business)).label);
-  renderClaimBillingState(business);
+  renderClaimVerificationState(business);
   if (reveal) panel.classList.remove("hidden");
 }
 
-function renderClaimBillingState(business) {
-  const button = document.getElementById("claim-activate-btn");
-  if (!button) return;
-  const heading = document.getElementById("claim-activate-heading");
-  const note = document.getElementById("claim-activate-note");
-  const step = document.getElementById("claim-activate-step");
-  const admin = isAuthorizedAdmin(currentUser);
-  const active = admin ? isTopVerifiedActive(business) : isFeaturedActive(business);
+function renderClaimVerificationState(business) {
   const type = verificationTypeOf(business);
   const requirements = verificationRequirements(business, type);
   const missing = requirements.filter(requirement => !requirement.ok);
-
-  if (step) {
-    step.textContent = admin
-      ? "Admin · verify free"
-      : active ? "Step 3 · Featured placement active" : "Step 3 · Optional featured placement";
-  }
-  button.disabled = active && !admin;
-  button.classList.toggle("opacity-60", active && !admin);
-  button.classList.toggle("cursor-not-allowed", active && !admin);
-  if (admin) {
-    if (heading) heading.textContent = "Admin verification · ₦0";
-    button.textContent = active
-      ? "Extend verified badge free (Admin · ₦0)"
-      : "Verify this business free (Admin · ₦0)";
-    if (note) note.textContent = "Admin access bypasses Paystack entirely. The badge is granted for 30 days at ₦0.";
-  } else if (active) {
-    if (heading) heading.textContent = "Your featured placement is live";
-    button.textContent = "★ Top Featured Placement active";
-    if (note) note.textContent = "Paid and live for 30 days. Verification remains an admin review and is never bought with this payment.";
-  } else {
-    if (heading) heading.textContent = "Get seen above standard listings";
-    button.textContent = "Get ★ Top Featured Placement (₦5,000)";
-    if (note) note.textContent = "₦5,000 for 30 days · Paystack card checkout · placement activates after payment. Verified status stays admin-approved.";
-  }
-
   const list = document.getElementById("claim-verify-requirements");
   if (list) {
     list.innerHTML = requirements.map(requirement =>
       `<li class="${requirement.ok ? "text-emerald-700" : "text-amber-800"}">${requirement.ok ? "✅" : "○"} ${escapeHtml(requirement.label)}</li>`
     ).join("") +
-      `<li class="mt-1 border-t border-slate-100 pt-1 text-slate-600">Path: ${escapeHtml(verificationTypeOptionLabel(type))}${missing.length ? ` · ${missing.length} item(s) to add` : " · all requirements met"}</li>`;
+      `<li class="mt-1 border-t border-slate-100 pt-1 text-slate-600">Path: ${escapeHtml(verificationTypeOptionLabel(type))}${missing.length ? ` · ${missing.length} item(s) to add` : " · all requirements met"}</li>` +
+      `<li class="text-emerald-700">✅ Free · Admin review required · No payment</li>`;
   }
-
   const verificationRow = document.getElementById("claim-preview-verification");
   if (verificationRow) {
-    verificationRow.textContent = `${verificationTypeOptionLabel(type)}${active ? " · active" : missing.length ? " · pending details" : " · ready"}`;
+    verificationRow.textContent = `${verificationTypeOptionLabel(type)}${missing.length ? " · pending details" : " · ready for free admin review"}`;
   }
 }
 
@@ -3093,9 +2998,6 @@ window.saveFreeClaimAndPreview = async () => {
           claimantName: form.claimantName || values.name,
           claimantRole: form.claimantRole,
           claimantPhone: values.whatsapp || form.claimantPhone,
-          claimPlan: form.claimPlan,
-          paymentReference: form.paymentReference,
-          paymentProofUrl: form.paymentProofUrl,
           cacDocumentUrl: form.cacDocumentUrl,
           message: form.message
         });
@@ -3110,54 +3012,13 @@ window.saveFreeClaimAndPreview = async () => {
     document.getElementById("claim-trust-preview")?.scrollIntoView({ behavior: "smooth", block: "start" });
     showToast(
       "Saved Free · Trust Card Ready",
-      `${values.name} is live with a Pending Verification stamp. Activate the badge whenever you are ready — nothing is charged until you do.${claimNote}`,
+      `${values.name} is live with a Pending Verification stamp. Submit a claim for free admin review — there is no payment step.${claimNote}`,
       "success"
     );
     window.renderLiveDirectory();
   } catch (error) {
     setInlineFeedback("claim-verify-feedback", error.message || "Could not save your profile.");
   }
-};
-
-window.activateVerifiedBadgeFromPreview = async () => {
-  if (!currentUser) {
-    window.openAuth(true);
-    return;
-  }
-  const feedback = document.getElementById("claim-billing-feedback");
-  const say = (message, tone = "warn") => {
-    if (!feedback) return;
-    feedback.textContent = message;
-    feedback.className = tone === "success"
-      ? "mt-2 rounded-lg border border-emerald-300 bg-emerald-100 px-3 py-2 text-center text-[11px] font-semibold text-emerald-900"
-      : "mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-center text-[11px] font-semibold text-amber-900";
-    feedback.classList.remove("hidden");
-  };
-  if (!dashboardListingId) {
-    say("Save your free profile first — it costs ₦0 and takes one click.");
-    return;
-  }
-  const business = await loadOwnListing();
-  if (!business) {
-    say("Save your free profile first, then activate the badge.");
-    return;
-  }
-  if (isAuthorizedAdmin(currentUser)) {
-    say("Verifying this business for free as admin — Paystack is skipped…", "success");
-    try {
-      await adminGrantVerifiedBadge(await resolveOwnerBusinessRef());
-      showToast("Verified Free (Admin · ₦0)", "The badge is active for 30 days with no Paystack charge.", "success");
-      await loadUserDashboard();
-      window.renderLiveDirectory();
-      updateClaimTrustPreview({ reveal: true });
-    } catch (error) {
-      say(error.message || "Could not activate the badge.");
-    }
-    return;
-  }
-  await window.openVerifyModal();
-  say("Opening secure Paystack checkout…", "success");
-  await window.startTopVerifiedCheckout();
 };
 
 window.deleteMyBusiness = async () => {
@@ -3288,15 +3149,9 @@ function isVerifiedBusiness(business, now = Date.now()) {
   return isTopVerifiedActive(business, now);
 }
 
-function isFeaturedActive(business, now = Date.now()) {
-  if (business?.is_featured !== true && business?.isFeatured !== true && business?.featured !== true) return false;
-  const expiry = firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"]);
-  return !Number.isFinite(expiry) || expiry > now;
-}
-
 function badgeExpiryLabel(business) {
   const expiry = firstLedgerMillis(business, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
-  if (!Number.isFinite(expiry)) return "the end of the paid period";
+  if (!Number.isFinite(expiry)) return "the end of the review period";
   return new Date(expiry).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
 }
 
@@ -3344,62 +3199,8 @@ function cityCountryLabel(city) {
   return match ? businessCountryLabel(match) : "Nigeria";
 }
 
-function topVerifiedSlotSummary(businesses, { city = "", state = "", category = "" } = {}) {
-  const cityNeedle = String(city || "").toLowerCase();
-  const stateNeedle = String(state || "").toLowerCase();
-  const claimed = businesses.filter((business) => {
-    if (!isFeaturedActive(business)) return false;
-    if (category && business.category !== category) return false;
-    if (cityNeedle && businessCityLabel(business).toLowerCase() !== cityNeedle) return false;
-    if (stateNeedle && businessStateLabel(business).toLowerCase() !== stateNeedle) return false;
-    return true;
-  }).length;
-  const total = TOP_VERIFIED_SLOTS_PER_MARKET;
-  return { claimed: Math.min(claimed, total), remaining: Math.max(total - claimed, 0), total };
-}
-
-function updateScarcityBanner(businesses) {
-  const banner = document.getElementById("scarcity-banner");
-  if (!banner) return;
-  const route = currentDirectoryRoute;
-  const city = route.city || "";
-  const state = route.state || "";
-  const category = route.category || "";
-  const onProfile = Boolean(route.businessSlug || route.reviewSlug || route.businessId);
-  const locationLabel = city || state || "";
-  if (onProfile || !locationLabel) {
-    banner.classList.add("hidden");
-    return;
-  }
-  const summary = topVerifiedSlotSummary(businesses, { city, state, category });
-  const scope = category ? `${category} in ${locationLabel}` : locationLabel;
-  const headline = document.getElementById("scarcity-banner-headline");
-  const copy = document.getElementById("scarcity-banner-copy");
-  const dots = document.getElementById("scarcity-banner-dots");
-  if (headline) {
-    headline.textContent = `${summary.claimed} of ${summary.total} Top Featured Spots Claimed — ${summary.remaining} Spot${summary.remaining === 1 ? "" : "s"} Left`;
-  }
-  if (copy) {
-    copy.textContent = summary.remaining > 0
-      ? `Only ${summary.total} ★ Top Featured slots exist for ${scope}. Claimed shops get first place and every buyer request routed to them.`
-      : `All ${summary.total} ★ Top Featured slots for ${scope} are taken. The next opening is announced to the waiting list first.`;
-  }
-  if (dots) {
-    dots.innerHTML = Array.from({ length: summary.total }, (_, index) => {
-      const filled = index < summary.claimed;
-      return `<span class="inline-flex h-2.5 w-8 rounded-full ${filled ? "bg-amber-400" : "bg-white/25"}"></span>`;
-    }).join("");
-  }
-  banner.classList.remove("hidden");
-  banner.dataset.scope = scope;
-}
-
 function ownerBadgeStatusLabel(business) {
   if (isVerifiedBusiness(business)) return "Verified · Admin Approved";
-  if (isFeaturedActive(business)) return "★ Top Featured Placement";
-  if (business?.topFeaturedPaymentStatus === "paid" || business?.topVerifiedPaymentStatus === "paid") {
-    return "Featured placement lapsed · renew to relist at the top";
-  }
   return "Standard Free Listing";
 }
 
@@ -3416,7 +3217,6 @@ function downgradedBadgeFields(business, expiryMillis) {
     verificationLevel,
     badge_expires_at: Number.isFinite(expiryMillis) ? Timestamp.fromMillis(expiryMillis) : null,
     topVerifiedExpiredAt: serverTimestamp(),
-    paystackSubscriptionStatus: "expired",
     trust_status: "unverified"
   };
 }
@@ -3551,90 +3351,7 @@ function renderAdminNotificationQueue() {
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
 
-window.renderAdminPaymentSettings = async function () {
-  if (!isAuthorizedAdmin(currentUser)) return;
-  const feedback = document.getElementById("admin-payment-settings-feedback");
-  try {
-    const snapshot = await getDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC));
-    const settings = normalizeClaimPaymentSettings(snapshot.exists() ? snapshot.data() : {});
-    claimPaymentSettings = settings;
-    const setValue = (id, value) => {
-      const input = document.getElementById(id);
-      if (input) input.value = value;
-    };
-    setValue("admin-paystack-link", settings.paystackPaymentLink);
-    setValue("admin-flutterwave-link", settings.flutterwavePaymentLink);
-    setValue("admin-bank-name", settings.bankName);
-    setValue("admin-bank-account-name", settings.bankAccountName);
-    setValue("admin-bank-account-number", settings.bankAccountNumber);
-    setValue("admin-payment-note", settings.paymentNote);
-    setValue("admin-verified-price", settings.verifiedBadgePriceNgn);
-    setValue("admin-featured-price", settings.featuredBadgePriceNgn);
-    if (feedback) feedback.classList.add("hidden");
-  } catch (error) {
-    if (feedback) {
-      feedback.textContent = `Could not load payment settings: ${error.message}`;
-      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
-      feedback.classList.remove("hidden");
-    }
-  }
-};
-
-window.saveAdminPaymentSettings = async () => {
-  if (!isAuthorizedAdmin(currentUser)) return;
-  const feedback = document.getElementById("admin-payment-settings-feedback");
-  const read = (id) => String(document.getElementById(id)?.value || "").trim();
-  const paystackPaymentLink = read("admin-paystack-link");
-  const flutterwavePaymentLink = read("admin-flutterwave-link");
-  if (paystackPaymentLink && !isValidHttpsUrl(paystackPaymentLink)) {
-    if (feedback) {
-      feedback.textContent = "Paystack payment link must start with https://.";
-      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-  if (flutterwavePaymentLink && !isValidHttpsUrl(flutterwavePaymentLink)) {
-    if (feedback) {
-      feedback.textContent = "Flutterwave payment link must start with https://.";
-      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-  try {
-    const payload = normalizeClaimPaymentSettings({
-      paystackPaymentLink,
-      flutterwavePaymentLink,
-      bankName: read("admin-bank-name"),
-      bankAccountName: read("admin-bank-account-name"),
-      bankAccountNumber: read("admin-bank-account-number"),
-      paymentNote: read("admin-payment-note"),
-      verifiedBadgePriceNgn: Number(read("admin-verified-price")) || DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn,
-      featuredBadgePriceNgn: Number(read("admin-featured-price")) || DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn
-    });
-    await setDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC), {
-      ...payload,
-      updatedAt: serverTimestamp(),
-      updatedBy: currentUser.email || currentUser.uid
-    }, { merge: true });
-    claimPaymentSettings = payload;
-    window.renderClaimPaymentInstructions?.();
-    if (feedback) {
-      feedback.textContent = "Payment settings saved. Vendors now see these instructions on the claim form.";
-      feedback.className = "mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-800";
-      feedback.classList.remove("hidden");
-    }
-  } catch (error) {
-    if (feedback) {
-      feedback.textContent = `Could not save payment settings: ${error.message}`;
-      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
-      feedback.classList.remove("hidden");
-    }
-  }
-};
-
-function renderAdminRevenueOverview() {
+function renderAdminOverview() {
   const setText = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.textContent = String(value);
@@ -3644,7 +3361,6 @@ function renderAdminRevenueOverview() {
     business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
   )).length;
   const activeVerified = adminBusinesses.filter(business => isVerifiedBusiness(business)).length;
-  const activeFeatured = adminBusinesses.filter(business => isFeaturedActive(business)).length;
   const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
   const buyerRequests = Math.max(
     Number(adminPlatformOverview.total_buyer_requests || 0),
@@ -3657,59 +3373,15 @@ function renderAdminRevenueOverview() {
   setText("admin-stat-total-listings", totalListings.toLocaleString("en-NG"));
   setText("admin-stat-claimed-shops", claimedShops.toLocaleString("en-NG"));
   setText("admin-stat-active-verified", activeVerified.toLocaleString("en-NG"));
-  setText("admin-stat-mrr", `₦${(activeFeatured * TOP_VERIFIED_MONTHLY_NGN).toLocaleString("en-NG")}/mo`);
   setText("admin-stat-pending-outreach", pendingOutreach.toLocaleString("en-NG"));
   setText("admin-stat-buyer-leads", buyerLeads.toLocaleString("en-NG"));
   setText("admin-stat-buyer-requests", buyerRequests.toLocaleString("en-NG"));
 }
 
 function renderAdminControlCenter() {
-  renderAdminRevenueOverview();
+  renderAdminOverview();
   renderAdminListingReports();
   renderAdminNotificationQueue();
-  const requestsContainer = document.getElementById("admin-service-requests");
-  if (requestsContainer) {
-    requestsContainer.innerHTML = adminServiceRequests.length
-      ? adminServiceRequests.map(request => {
-          const phone = formatWhatsApp(request.phone);
-          const status = request.status === "completed" ? "completed" : "pending";
-          const createdAt = timestampMillis(request.createdAt);
-          const createdLabel = Number.isFinite(createdAt) ? new Date(createdAt).toLocaleString() : "Date unavailable";
-          const message = `Hello ${request.businessName || "there"}, following up on your ${request.service || "SwiftFind HQ"} request.`;
-          const paidLabel = request.paymentStatus === "paid"
-            ? `Paid ₦${(Number(request.amount || 0) / 100).toLocaleString()} · ${request.intakeStatus === "submitted" ? "intake complete" : "intake pending"}`
-            : "Unpaid legacy request";
-          const intakeDetails = [
-            request.streetAddress,
-            request.landmark ? `Near ${request.landmark}` : "",
-            request.preferredInspectionWindow ? `Preferred: ${request.preferredInspectionWindow}` : "",
-            request.businessAssets ? `Assets: ${request.businessAssets}` : "",
-            request.shopVideoUrl ? `Shop video: ${request.shopVideoUrl}` : ""
-          ].filter(Boolean).join(" · ");
-          const whatsapp = phone
-            ? `<a href="https://wa.me/${phone}?text=${encodeURIComponent(message)}" target="_blank" rel="noopener" class="rounded-lg bg-emerald-600 px-3 py-2 text-center text-xs font-bold text-white">Chat on WhatsApp</a>`
-            : `<span class="text-xs text-slate-400">No valid WhatsApp number</span>`;
-          return `
-            <article class="rounded-xl border border-slate-200 p-3">
-              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div class="min-w-0">
-                  <p class="text-xs font-bold text-slate-900">${escapeHtml(request.businessName)} · ${escapeHtml(request.city)}</p>
-                  <p class="mt-1 text-xs text-slate-600">${escapeHtml(request.service)}</p>
-                  <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(request.phone)} · ${escapeHtml(request.email || "Email unavailable")} · ${escapeHtml(createdLabel)}</p>
-                  <p class="mt-1 text-[11px] font-semibold ${request.paymentStatus === "paid" ? "text-emerald-700" : "text-amber-700"}">${escapeHtml(paidLabel)}</p>
-                  ${intakeDetails ? `<p class="mt-1 break-words text-[11px] text-slate-600">${escapeHtml(intakeDetails)}</p>` : ""}
-                  <span class="mt-2 inline-block rounded-full px-2 py-1 text-[10px] font-bold ${status === "completed" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}">${status === "completed" ? "Completed" : "Pending"}</span>
-                </div>
-                <div class="flex shrink-0 flex-wrap gap-2">
-                  ${whatsapp}
-                  <button type="button" data-admin-request-id="${escapeHtml(request.id)}" data-admin-next-status="${status === "completed" ? "pending" : "completed"}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">${status === "completed" ? "Reopen Request" : "Mark Completed"}</button>
-                </div>
-              </div>
-            </article>
-          `;
-        }).join("")
-      : `<p class="py-2 text-xs text-slate-500">No service requests yet.</p>`;
-  }
 
   const businessesContainer = document.getElementById("admin-businesses");
   if (!businessesContainer) return;
@@ -3721,9 +3393,7 @@ function renderAdminControlCenter() {
   businessesContainer.innerHTML = matches.length
     ? matches.map(business => {
         const active = isVerifiedBusiness(business);
-        const featured = isFeaturedActive(business);
         const expiry = timestampMillis(business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at);
-        const featuredExpiry = firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"]);
         const remainingLabel = (millis) => {
           if (!Number.isFinite(millis)) return "No active expiry";
           const remaining = Math.max(0, millis - Date.now());
@@ -3732,7 +3402,6 @@ function renderAdminControlCenter() {
           return `${days}d ${hours}h remaining`;
         };
         const expiryLabel = remainingLabel(expiry);
-        const featuredLabel = remainingLabel(featuredExpiry);
         const views = Number(business.profile_views ?? business.profileViews ?? 0);
         const inquiries = Number(business.buyer_inquiries ?? business.buyerInquiries ?? 0);
         const level = businessVerificationLevel({ ...business, verified: active });
@@ -3744,11 +3413,10 @@ function renderAdminControlCenter() {
                 <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(business.hub || business.city || "Location unavailable")} · ${escapeHtml(business.category || "Category unavailable")}</p>
                 <p class="mt-1 text-[11px] font-semibold text-slate-600">&#128065; ${views} profile views · &#128172; ${inquiries} buyer inquiries · ${escapeHtml(verificationLevelLabel(level))}</p>
                 <p class="mt-1 text-[11px] font-semibold ${active ? "text-emerald-700" : "text-slate-500"}">${active ? "✔ Admin Verified" : "Not verified"} · ${escapeHtml(expiryLabel)}</p>
-                <p class="mt-1 text-[11px] font-semibold ${featured ? "text-indigo-700" : "text-slate-500"}">${featured ? "★ Top Featured" : "Not featured"} · ${escapeHtml(featuredLabel)} · ${Number(business.referralCount || 0)} referrals</p>
+                <p class="mt-1 text-[11px] font-semibold text-slate-500">${Number(business.referralCount || 0)} referrals</p>
               </div>
               <div class="flex shrink-0 flex-wrap gap-2">
-                <button type="button" data-admin-badge-action="${active ? "revoke" : "activate"}" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg ${active ? "bg-red-600 hover:bg-red-700" : "bg-emerald-600 hover:bg-emerald-700"} px-3 py-2 text-xs font-bold text-white">${active ? "Remove Verification" : "Verify (Admin)"}</button>
-                <button type="button" data-admin-feature-action="${featured ? "unfeature" : "feature"}" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg ${featured ? "border border-indigo-300 bg-white text-indigo-800" : "bg-indigo-600 text-white"} px-3 py-2 text-xs font-bold">${featured ? "Remove Featured" : "Make Featured"}</button>
+                <button type="button" data-admin-badge-action="${active ? "revoke" : "activate"}" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg ${active ? "bg-red-600 hover:bg-red-700" : "bg-emerald-600 hover:bg-emerald-700"} px-3 py-2 text-xs font-bold text-white">${active ? "Remove Verification" : "Verify Free (Admin)"}</button>
               </div>
             </div>
           </article>
@@ -3766,26 +3434,6 @@ function startAdminControlCenter() {
       if (event.target.id === "admin-business-search") renderAdminControlCenter();
     });
     panel.addEventListener("click", async event => {
-      const requestButton = event.target.closest("[data-admin-request-id]");
-      if (requestButton) {
-        const nextStatus = requestButton.dataset.adminNextStatus;
-        if (!["pending", "completed"].includes(nextStatus)) return;
-        requestButton.disabled = true;
-        try {
-          await updateDoc(doc(db, "service_requests", requestButton.dataset.adminRequestId), { status: nextStatus });
-          if (nextStatus === "completed") {
-            const request = adminServiceRequests.find(item => item.id === requestButton.dataset.adminRequestId);
-            if (request?.service === "Physical Shop Verification") {
-              await markBusinessPhysicalVerified(request);
-            }
-          }
-        } catch (err) {
-          showToast("Could Not Update Service Request", err.message, "error");
-          requestButton.disabled = false;
-        }
-        return;
-      }
-
       const reportAction = event.target.closest("[data-admin-report-action]");
       if (reportAction) {
         const status = reportAction.dataset.adminReportAction;
@@ -3819,19 +3467,6 @@ function startAdminControlCenter() {
         return;
       }
 
-      const featureButton = event.target.closest("[data-admin-feature-action]");
-      if (featureButton) {
-        featureButton.disabled = true;
-        try {
-          await adminSetFeaturedPlacement(featureButton.dataset.adminBusinessId, featureButton.dataset.adminFeatureAction === "feature");
-          await reloadDirectoryListing(doc(db, "businesses", featureButton.dataset.adminBusinessId));
-        } catch (err) {
-          showToast("Could Not Update Featured Placement", err.message, "error");
-          featureButton.disabled = false;
-        }
-        return;
-      }
-
       const badgeButton = event.target.closest("[data-admin-badge-action]");
       if (!badgeButton) return;
       const businessId = badgeButton.dataset.adminBusinessId;
@@ -3852,7 +3487,6 @@ function startAdminControlCenter() {
         const now = Date.now();
         const tier2Active = targetBusiness?.tier2Verified === true || targetBusiness?.physicalVerified === true;
         if (action === "activate") {
-          // Admins verify shops for ₦0; no Paystack checkout and no subscription.
           await adminGrantVerifiedBadge(businessId);
         } else {
           await updateDoc(doc(db, "businesses", businessId), {
@@ -3868,14 +3502,14 @@ function startAdminControlCenter() {
             tier1Verified: false,
             verification_level: tier2Active ? "tier_2" : "standard",
             verificationLevel: tier2Active ? "tier_2" : "standard",
-            topVerifiedPaymentStatus: "revoked",
+            verificationSource: "admin_revoked",
             trust_status: "unverified",
             updatedAt: serverTimestamp()
           });
           await reloadDirectoryListing(doc(db, "businesses", businessId));
         }
-        showToast(action === "activate" ? "Verified Free (Admin · ₦0)" : "Badge Revoked", action === "activate"
-          ? "The badge is active for 30 days with no Paystack charge."
+        showToast(action === "activate" ? "Verified Free (Admin)" : "Badge Revoked", action === "activate"
+          ? "The free verified badge is active for 30 days."
           : "The business badge has been revoked.");
       } catch (err) {
         showToast("Could Not Update Business Badge", err.message, "error");
@@ -3885,16 +3519,6 @@ function startAdminControlCenter() {
     adminControlCenterListenersAttached = true;
   }
 
-  if (!adminServiceRequestsUnsubscribe) {
-    adminServiceRequestsUnsubscribe = onSnapshot(
-      query(collection(db, "service_requests"), orderBy("createdAt", "desc")),
-      snapshot => {
-        adminServiceRequests = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-        renderAdminControlCenter();
-      },
-      err => showAdminListenerError("Could Not Load Service Requests", err)
-    );
-  }
   if (!adminBusinessesUnsubscribe) {
     adminBusinessesUnsubscribe = onSnapshot(
       query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(300)),
@@ -3933,7 +3557,7 @@ function startAdminControlCenter() {
           total: snapshot.size,
           leads: snapshot.docs.reduce((sum, item) => sum + Number(item.data().matchedVendors || 0), 0)
         };
-        renderAdminRevenueOverview();
+        renderAdminOverview();
       },
       err => showAdminListenerError("Could Not Load Buyer Requests", err)
     );
@@ -3943,35 +3567,30 @@ function startAdminControlCenter() {
       doc(db, "platform_metrics", "overview"),
       snapshot => {
         adminPlatformOverview = snapshot.exists() ? snapshot.data() : {};
-        renderAdminRevenueOverview();
+        renderAdminOverview();
       },
-      err => showAdminListenerError("Could Not Load Revenue Metrics", err)
+      err => showAdminListenerError("Could Not Load Platform Metrics", err)
     );
   }
   if (!adminExpiryCountdownTimer) {
     adminExpiryCountdownTimer = setInterval(renderAdminControlCenter, 60 * 1000);
   }
   if (!adminOutreachLoaded && !adminOutreachLoading) window.refreshAdminOutreachQueue();
-  window.renderAdminEscrowPayouts();
   window.renderAdminClaimRequests();
-  window.renderAdminPaymentSettings();
 }
 
 function stopAdminControlCenter() {
-  adminServiceRequestsUnsubscribe?.();
   adminBusinessesUnsubscribe?.();
   adminListingReportsUnsubscribe?.();
   adminVendorNotificationsUnsubscribe?.();
   adminPlatformOverviewUnsubscribe?.();
   adminBuyerRequestsUnsubscribe?.();
-  adminServiceRequestsUnsubscribe = null;
   adminBusinessesUnsubscribe = null;
   adminListingReportsUnsubscribe = null;
   adminVendorNotificationsUnsubscribe = null;
   adminPlatformOverviewUnsubscribe = null;
   adminBuyerRequestsUnsubscribe = null;
   adminBuyerRequestStats = { total: 0, leads: 0 };
-  adminServiceRequests = [];
   adminBusinesses = [];
   adminListingReports = [];
   adminVendorNotifications = [];
@@ -4125,10 +3744,8 @@ window.renderLiveDirectory = () => {
           (!routeState || businessStateLabel(b) === routeState) &&
           (!cat || b.category === cat)
     )
-    .sort((a, b) => Number(isFeaturedActive(b)) - Number(isFeaturedActive(a)) ||
-      Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
+    .sort((a, b) => Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
   updateDirectoryMetadata(filtered);
-  updateScarcityBanner(directoryBusinesses);
   if (currentDirectoryRoute.businessSlug && profileBusiness?.id) {
     trackProfileView(profileBusiness.id);
     if (!claimInviteAutoOpened && new URLSearchParams(window.location.search).get("claim") === "1") {
@@ -4144,9 +3761,7 @@ window.renderLiveDirectory = () => {
 
   const grid = document.getElementById("directory-grid");
   if (!grid) return;
-  const onServicesRoute = window.location.pathname === "/services";
-  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(currentDirectoryRoute.reviewSlug) || onServicesRoute);
-  document.getElementById("view-services")?.classList.toggle("hidden", !onServicesRoute);
+  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(currentDirectoryRoute.reviewSlug));
   document.getElementById("view-review")?.classList.toggle("hidden", !currentDirectoryRoute.reviewSlug);
   if (currentDirectoryRoute.reviewSlug) renderReviewRoute(profileBusiness);
   if (!grid.dataset.inquiryHandlersAttached) {
@@ -4176,12 +3791,6 @@ window.renderLiveDirectory = () => {
           claimLink.dataset.businessHub,
           claimLink.dataset.businessCategory
         );
-        return;
-      }
-      const escrowButton = event.target.closest("[data-escrow-business-id]");
-      if (escrowButton) {
-        event.preventDefault();
-        window.openEscrowModal(escrowButton.dataset.escrowBusinessId);
         return;
       }
       const reportButton = event.target.closest("[data-report-business-id]");
@@ -4217,22 +3826,18 @@ window.renderLiveDirectory = () => {
       : `<span class="text-slate-500">No reviews yet</span>`;
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
-    const escrowDisabled = trustState === TRUST_STATES.SUSPENDED;
-    const cardFeatured = isFeaturedActive(b);
     // One verified flag for the whole card: the stored `verified` field can lag
     // behind an admin grant, while the ledger state is what buyers trust.
     const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
     return `
-    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : cardFeatured ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
+    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
         <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
           <span class="flex items-center gap-1 shrink-0">
             ${!isBusinessClaimed(b) ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200" title="The owner has not claimed this listing yet">Unclaimed Listing</span>` : ''}
-            ${isFeaturedActive(b) ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500 text-white">★ Top Featured</span>` : ''}
-            ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
-            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200" title="Buyers can pay through SwiftFind Escrow">🛡️ Escrow</span>
+            ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
           </span>
         </div>
         <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${escapeHtml(b.name)}</a></h3>
@@ -4253,12 +3858,6 @@ window.renderLiveDirectory = () => {
       ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
         ? `<div class="px-4 pb-2"><button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-2.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button></div>`
         : ""}
-      <div class="px-4 pb-2">
-        ${escrowDisabled
-          ? `<button type="button" disabled class="w-full rounded-xl bg-slate-200 py-2.5 text-[11px] font-extrabold text-slate-500">Escrow disabled · vendor suspended or flagged</button>`
-          : `<button type="button" data-escrow-business-id="${escapeHtml(b.id || "")}" class="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700">🛡️ Pay Safely via SwiftFind Escrow</button>`}
-        ${isProfileRoute ? `<ol class="mt-2 grid grid-cols-3 gap-1 text-center text-[9px] font-bold text-emerald-900"><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">1. Buyer locks funds</li><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">2. Vendor delivers</li><li class="rounded-lg border border-emerald-200 bg-emerald-50 px-1 py-1">3. Funds released</li></ol>` : ""}
-      </div>
       <div class="px-4 pb-4 grid grid-cols-3 gap-2">
             <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
             <button type="button" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</button>
@@ -4528,164 +4127,6 @@ async function ensureTierOneEligibility() {
   return ensureBadgeEligibility(business);
 }
 
-function createPaystackReference(prefix) {
-  const randomPart = (typeof crypto !== "undefined" && crypto.randomUUID
-    ? crypto.randomUUID()
-    : `${Date.now()}-${Math.random()}`).replace(/[^a-zA-Z0-9]/g, "").slice(0, 24);
-  return `${prefix}-${Date.now()}-${randomPart}`.slice(0, 100);
-}
-
-function openPaystackCheckout({ email, amountKobo, reference, planCode = "", metadata = {}, onSuccess, onCancel }) {
-  // A test/misconfigured key would only fail inside Paystack's iframe, after the
-  // buyer has already committed to paying, so refuse it before setup runs.
-  if (!PAYSTACK_LIVE_KEY_PATTERN.test(PAYSTACK_PUBLIC_KEY)) {
-    throw new Error("Card payments are not configured for live NGN checkout. Contact support before paying.");
-  }
-  if (!window.PaystackPop || typeof window.PaystackPop.setup !== "function") {
-    throw new Error("Paystack checkout could not load. Refresh and try again.");
-  }
-  const handler = window.PaystackPop.setup({
-    key: PAYSTACK_PUBLIC_KEY,
-    email,
-    amount: amountKobo,
-    currency: "NGN",
-    ref: reference,
-    ...(planCode ? { plan: planCode } : {}),
-    metadata,
-    callback: (response) => {
-      Promise.resolve(onSuccess(response)).catch((error) => {
-        console.error("[SwiftFind] Paystack callback handling failed", error);
-      });
-    },
-    onClose: () => {
-      if (typeof onCancel === "function") onCancel();
-    }
-  });
-  if (!handler || typeof handler.openIframe !== "function") {
-    throw new Error("Paystack checkout could not open. Refresh and try again.");
-  }
-  handler.openIframe();
-}
-
-function serviceAmountKobo(service) {
-  const amountNaira = Number(SERVICE_CHECKOUT_OPTIONS[service]?.amountNaira);
-  return Number.isSafeInteger(amountNaira) && amountNaira > 0 ? amountNaira * 100 : 0;
-}
-
-function readPendingServiceOrderDraft() {
-  try {
-    const raw = localStorage.getItem(PENDING_SERVICE_ORDER_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (error) {
-    console.warn("Could not read pending service order draft:", error);
-    return null;
-  }
-}
-
-function rememberPendingServiceOrderDraft(draft) {
-  pendingServiceOrderDraft = draft;
-  try {
-    localStorage.setItem(PENDING_SERVICE_ORDER_KEY, JSON.stringify(draft));
-  } catch (error) {
-    console.warn("Could not persist pending service order draft:", error);
-  }
-}
-
-function clearPendingServiceOrderDraft() {
-  pendingServiceOrderDraft = null;
-  try {
-    localStorage.removeItem(PENDING_SERVICE_ORDER_KEY);
-  } catch (error) {
-    console.warn("Could not clear pending service order draft:", error);
-  }
-}
-
-window.handleDashboardDeepLink = () => {
-  const params = new URLSearchParams(window.location.search);
-  const renewalRequested = ["1", "top_verified", "top-verified"].includes(params.get("renew") || "");
-  const upgradeRequested = ["1", "top_verified", "top-verified"].includes(params.get("upgrade") || "");
-  if (!currentUser) return;
-  if (window.location.pathname === "/admin") {
-    if (!isAuthorizedAdmin(currentUser)) {
-      showToast("Admin Access Only", "Sign in with the SwiftFind owner account to open the Admin Control Center.", "error");
-      return;
-    }
-    window.showView("dashboard");
-    setTimeout(() => document.getElementById("admin-control-center")?.scrollIntoView({ behavior: "smooth" }), 400);
-    return;
-  }
-  if (window.location.pathname !== "/dashboard" && !renewalRequested && !upgradeRequested) return;
-  window.showView("dashboard");
-  if (renewalRequested || upgradeRequested) {
-    setTimeout(() => window.openVerifyModal(), 600);
-  }
-};
-
-if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory();
-// Self-serve badge renewal: the paid Paystack reference is written first, then
-// firestore.rules checks that reference against paystack_subscriptions before
-// the owner is allowed to flip the badge fields, so no admin step is needed.
-async function activateSelfServeBadge(paidReference) {
-  const businessRef = await resolveOwnerBusinessRef();
-  const snapshot = await getDoc(businessRef);
-  if (!snapshot.exists()) throw new Error("Your business profile could not be found for featured placement.");
-  const business = snapshot.data();
-  const now = Date.now();
-  const subscriptionSnap = paidReference
-    ? await getDoc(doc(db, "paystack_subscriptions", paidReference))
-    : null;
-  const paidUntil = subscriptionSnap?.exists?.()
-    ? ledgerMillis(subscriptionSnap.data().featuredExpiresAt || subscriptionSnap.data().badgeExpiresAt)
-    : NaN;
-  const expiresAtMs = Math.min(
-    Number.isFinite(paidUntil) ? paidUntil : now + TOP_VERIFIED_DAYS_MS,
-    now + TOP_VERIFIED_DAYS_MS
-  );
-  if (expiresAtMs <= now) {
-    throw new Error("This payment reference has already covered its featured period. Contact support if you were charged twice.");
-  }
-  const expiresAt = Timestamp.fromMillis(expiresAtMs);
-  await updateDoc(businessRef, {
-    is_featured: true,
-    isFeatured: true,
-    featured: true,
-    featuredAt: Timestamp.fromMillis(now),
-    featured_expires_at: expiresAt,
-    featuredUntil: expiresAt,
-    featuredExpiresAt: expiresAt,
-    topFeaturedPaymentReference: paidReference,
-    topFeaturedPaymentStatus: "paid",
-    topFeaturedPaymentAt: serverTimestamp(),
-    paystackSubscriptionStatus: "active",
-    updatedAt: serverTimestamp()
-  });
-  await reloadDirectoryListing(businessRef);
-}
-
-// Admins verify a shop for ₦0 from the dashboard or the control center. This
-// never opens Paystack and never writes paystack_subscriptions; firestore.rules
-// lets the admin branch of the businesses update rule carry the badge fields.
-async function adminSetFeaturedPlacement(businessId, featured) {
-  if (!isAuthorizedAdmin(currentUser)) throw new Error("Admin access only.");
-  if (!businessId) throw new Error("Choose a business first.");
-  const now = Date.now();
-  const expiresAt = Timestamp.fromMillis(featured ? now + TOP_VERIFIED_DAYS_MS : now);
-  await updateDoc(doc(db, "businesses", businessId), {
-    is_featured: featured,
-    isFeatured: featured,
-    featured,
-    featured_expires_at: expiresAt,
-    featuredUntil: expiresAt,
-    featuredExpiresAt: expiresAt,
-    topFeaturedPaymentStatus: featured ? "admin_grant" : "revoked",
-    topFeaturedPaymentAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  });
-  showToast(featured ? "Featured Placement On" : "Featured Placement Off", featured
-    ? "The shop now sorts above non-featured listings in its category and city."
-    : "The shop is back in the standard listing order.");
-}
-
 async function adminGrantVerifiedBadge(target) {
   if (!isAuthorizedAdmin(currentUser)) throw new Error("Admin access only.");
   const businessRef = typeof target === "string"
@@ -4721,504 +4162,14 @@ async function adminGrantVerifiedBadge(target) {
     verificationLevel: tier2 ? "tier_2" : "tier_1",
     verification_type: type,
     cacVerified: type === VERIFICATION_TYPES.CAC,
-    topVerifiedPaymentStatus: "admin_grant",
-    topVerifiedPaymentAt: serverTimestamp(),
-    topVerifiedGrantedBy: currentUser.email || currentUser.uid,
+    verificationSource: "admin_grant",
+    verifiedGrantedBy: currentUser.email || currentUser.uid,
     trust_status: "verified",
     updatedAt: serverTimestamp()
   });
   await reloadDirectoryListing(businessRef);
   return { businessRef, business, type, expiresAt };
 }
-
-async function saveTopVerifiedSubscription(response, fallbackReference) {
-  const paidReference = String(response?.reference || response?.trxref || fallbackReference || "").trim();
-  if (!paidReference) throw new Error("Paystack did not return a payment reference.");
-  const business = await loadOwnListing();
-  const subscriptionRef = doc(db, "paystack_subscriptions", paidReference);
-  const existing = await getDoc(subscriptionRef);
-  if (existing.exists()) {
-    if (existing.data().ownerUid !== currentUser.uid) {
-      throw new Error("This Paystack reference belongs to a different account.");
-    }
-  } else {
-    await setDoc(subscriptionRef, {
-      ownerUid: currentUser.uid,
-      businessId: dashboardListingId || currentUser.uid,
-      businessName: business?.name || "",
-      email: currentUser.email || "",
-      planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE,
-      amount: TOP_VERIFIED_AMOUNT_KOBO,
-      currency: "NGN",
-      paymentReference: paidReference,
-      paymentType: "monthly",
-      status: "active",
-      verificationStatus: "paystack_inline_callback",
-      activationStatus: "auto_activated",
-      paymentChannel: String(response?.channel || ""),
-      createdAt: serverTimestamp(),
-      paidAt: serverTimestamp(),
-      badgeExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000),
-      featuredExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000)
-    });
-  }
-  await activateSelfServeBadge(paidReference);
-  return paidReference;
-}
-
-window.openVerifyModal = async () => {
-  document.getElementById("verify-modal").classList.remove("hidden");
-  const oneTimeOption = document.getElementById("badge-one-time-option");
-  oneTimeOption?.classList.add("hidden");
-  const paymentType = document.getElementById("badge-payment-type");
-  if (paymentType) paymentType.value = "monthly";
-  const feedback = document.getElementById("payment-feedback");
-  if (!currentUser) return;
-  feedback?.classList.add("hidden");
-  const business = await loadOwnListing();
-  if (!business) {
-    if (feedback) {
-      feedback.textContent = "Publish your business profile before starting payment.";
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-  if (isFeaturedActive(business)) {
-    if (feedback) {
-      feedback.textContent = `Your ★ Top Featured Placement is live until ${new Date(firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"])).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}. Nothing else to pay — renew after it expires.`;
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-};
-window.closeVerifyModal = () => document.getElementById("verify-modal").classList.add("hidden");
-
-window.startTopVerifiedCheckout = async () => {
-  const feedback = document.getElementById("payment-feedback");
-  if (!currentUser) {
-    window.closeVerifyModal();
-    window.openAuth(false);
-    return;
-  }
-  if (isAuthorizedAdmin(currentUser)) {
-    // Free admin verification: Paystack is bypassed completely.
-    try {
-      await adminGrantVerifiedBadge(await resolveOwnerBusinessRef());
-      showToast("Verified Free (Admin · ₦0)", "The badge is active for 30 days with no Paystack charge.", "success");
-      window.closeVerifyModal();
-      await loadUserDashboard();
-      window.renderLiveDirectory();
-      updateClaimTrustPreview({ reveal: true });
-    } catch (error) {
-      if (feedback) {
-        feedback.textContent = error.message || "Could not activate the badge.";
-        feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-        feedback.classList.remove("hidden");
-      }
-    }
-    return;
-  }
-  if (!dashboardListingId) {
-    if (feedback) {
-      feedback.textContent = "Publish your business profile before starting payment.";
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-  const email = currentUser.email || "";
-  if (!email) {
-    if (feedback) {
-      feedback.textContent = "Add a valid account email before starting payment.";
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-      feedback.classList.remove("hidden");
-    }
-    return;
-  }
-  const business = await loadOwnListing();
-  if (business && isFeaturedActive(business)) {
-    showToast(
-      "Featured Placement Active",
-      "Your Top Featured Placement is already live. You can renew it after it expires.",
-      "warning"
-    );
-    return;
-  }
-  const button = document.getElementById("paystack-checkout-btn");
-  if (button) {
-    button.disabled = true;
-    button.textContent = "Opening secure checkout…";
-  }
-  let paymentCompleted = false;
-  try {
-    const reference = createPaystackReference("SF-TV");
-    openPaystackCheckout({
-      email,
-      amountKobo: TOP_VERIFIED_AMOUNT_KOBO,
-      reference,
-      metadata: {
-        ownerUid: currentUser.uid,
-        businessId: dashboardListingId || currentUser.uid,
-        purpose: "top_verified_30_day_badge",
-        planCode: PAYSTACK_TOP_VERIFIED_PLAN_CODE
-      },
-      onSuccess: async (response) => {
-        paymentCompleted = true;
-        try {
-          const paidReference = await saveTopVerifiedSubscription(response, reference);
-          showToast("Badge Activated", `Payment ${paidReference} is saved and your Gold ★ Top Verified badge is live for 30 days.`, "success");
-          window.closeVerifyModal();
-          await loadUserDashboard();
-          window.renderLiveDirectory();
-        } catch (error) {
-          console.error("[SwiftFind] Could not save Top Verified subscription", error);
-          if (feedback) {
-            feedback.textContent = error.message || "Payment completed, but the subscription could not be saved. Contact support with your Paystack reference.";
-            feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-            feedback.classList.remove("hidden");
-          }
-        }
-      },
-      onCancel: () => {
-        if (paymentCompleted || !feedback) return;
-        feedback.textContent = "Checkout cancelled. No payment was taken.";
-        feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-        feedback.classList.remove("hidden");
-      }
-    });
-  } catch (error) {
-    console.error("[SwiftFind] Top Verified checkout initialization failed", error);
-    if (feedback) {
-      feedback.textContent = error.message || "Could not start Paystack checkout.";
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-red-50 border border-red-200 text-red-700";
-      feedback.classList.remove("hidden");
-    }
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = "Continue to secure Paystack checkout";
-    }
-  }
-};
-
-function servicePayLabel(service) {
-  const amount = SERVICE_CHECKOUT_OPTIONS[service]?.amountNaira;
-  return amount ? `Pay ₦${amount.toLocaleString("en-NG")} and continue` : "Pay and continue";
-}
-
-function setServiceFeedback(feedback, message, tone = "error") {
-  if (!feedback) return;
-  const tones = {
-    success: "bg-emerald-50 border border-emerald-200 text-emerald-800",
-    warning: "bg-amber-50 border border-amber-200 text-amber-800",
-    error: "bg-red-50 border border-red-200 text-red-700"
-  };
-  feedback.textContent = message;
-  feedback.className = `text-xs font-semibold rounded-lg px-3 py-2 text-center ${tones[tone] || tones.error}`;
-  feedback.classList.remove("hidden");
-}
-
-function serviceCheckoutErrorMessage(error, fallback = "Payment checkout could not start. Please refresh and retry; if it continues, contact support.") {
-  const code = String(error?.code || "").replace(/^functions\//, "");
-  const raw = typeof error?.message === "string" ? error.message.trim() : "";
-  const generic = !raw || /^(internal|internal error|unknown|error)$/i.test(raw);
-  if (!generic && code !== "internal") return raw;
-  return {
-    "failed-precondition": "Payment is not configured correctly on our side. Please contact support so we can finish your order.",
-    "unavailable": "The payment service is temporarily unavailable. Please try again in a moment.",
-    "invalid-argument": "Please check your service details and try again.",
-    "unauthenticated": "Please sign in again, then retry the service payment.",
-    "permission-denied": "This payment does not belong to your account.",
-    "not-found": "The payment service is not available. Please refresh and try again."
-  }[code] || fallback;
-}
-
-function logServiceError(action, error, extra = {}) {
-  console.error(`[SwiftFind] ${action}`, error, extra);
-}
-
-window.openServiceRequest = async (service) => {
-  const modal = document.getElementById("service-request-modal");
-  const selected = document.getElementById("service-request-selected");
-  const feedback = document.getElementById("service-request-feedback");
-  if (!modal || !selected) return;
-  if (!pendingServicePaymentReference) {
-    const draft = readPendingServiceOrderDraft();
-    if (draft?.reference) {
-      pendingServiceOrderDraft = draft;
-      pendingServicePaymentReference = draft.reference;
-      pendingServicePaymentService = draft.service || "";
-    }
-  }
-  if (pendingServicePaymentReference && pendingServicePaymentService !== service) {
-    showToast("Finish Saving Your Paid Order", "Retry saving your completed payment before starting another service order.", "error");
-    return;
-  }
-  selected.value = service;
-  feedback?.classList.add("hidden");
-  const requestForm = document.getElementById("service-request-form");
-  requestForm?.reset();
-  selected.value = service;
-  pendingServiceOrderId = "";
-  document.getElementById("service-intake-fields")?.classList.add("hidden");
-  document.getElementById("service-request-submit")?.classList.add("hidden");
-  document.getElementById("service-payment-retry")?.classList.toggle("hidden", !pendingServicePaymentReference);
-  document.getElementById("service-request-pay")?.classList.toggle("hidden", Boolean(pendingServicePaymentReference));
-  if (pendingServicePaymentReference && feedback) {
-    setServiceFeedback(feedback, "A payment was completed, but the paid order is not saved yet. Retry saving; do not pay again.", "warning");
-  }
-  const inspection = service === "Physical Shop Verification";
-  const addressInput = document.getElementById("service-request-address");
-  const landmarkInput = document.getElementById("service-request-landmark");
-  if (addressInput) addressInput.required = false;
-  if (landmarkInput) landmarkInput.required = false;
-  const windowInput = document.getElementById("service-request-window");
-  const assetsInput = document.getElementById("service-request-assets");
-  const videoInput = document.getElementById("service-request-video");
-  windowInput?.classList.toggle("hidden", !inspection);
-  if (windowInput) windowInput.required = inspection;
-  assetsInput?.classList.toggle("hidden", inspection);
-  if (assetsInput) assetsInput.required = !inspection;
-  videoInput?.classList.toggle("hidden", inspection);
-  document.getElementById("service-request-pay").textContent = servicePayLabel(service);
-  modal.classList.remove("hidden");
-  if (currentUser) {
-    try {
-      const snap = await getDoc(doc(db, "businesses", currentUser.uid));
-      if (snap.exists()) {
-        const business = snap.data();
-        document.getElementById("service-request-business").value = business.name || "";
-        document.getElementById("service-request-city").value = business.hub || business.city || "";
-        document.getElementById("service-request-phone").value = business.whatsapp || business.phone || "";
-        document.getElementById("service-request-email").value = currentUser.email || "";
-      }
-    } catch (err) {
-      console.warn("Could not prefill service request details:", err);
-    }
-  }
-};
-
-window.closeServiceRequest = () => document.getElementById("service-request-modal")?.classList.add("hidden");
-
-window.verifyPendingServicePayment = async (reference = pendingServicePaymentReference) => {
-  const feedback = document.getElementById("service-request-feedback");
-  const retryButton = document.getElementById("service-payment-retry");
-  const draft = pendingServiceOrderDraft || readPendingServiceOrderDraft();
-  if (!draft) {
-    setServiceFeedback(feedback, "No pending paid order was found. Start a new checkout.", "warning");
-    return;
-  }
-  const paidReference = String(reference || draft.reference || "").trim();
-  if (!paidReference) return;
-  pendingServicePaymentReference = paidReference;
-  pendingServicePaymentService = draft.service;
-  if (retryButton) {
-    retryButton.disabled = true;
-    retryButton.textContent = "Saving paid order…";
-  }
-  try {
-    const savedReference = await savePaidServiceOrder({ ...draft, reference: paidReference });
-    showServiceIntakeStep(savedReference);
-  } catch (error) {
-    logServiceError("Service order save failed", error);
-    setServiceFeedback(
-      feedback,
-      serviceCheckoutErrorMessage(error, "Payment was received but the order could not be saved yet. Retry saving; do not pay again."),
-      "error"
-    );
-    retryButton?.classList.remove("hidden");
-  } finally {
-    if (retryButton) {
-      retryButton.disabled = false;
-      retryButton.textContent = "Retry saving paid order";
-    }
-  }
-};
-
-async function savePaidServiceOrder(draft, response = {}) {
-  if (!currentUser) throw new Error("Sign in to save your paid service order.");
-  const paidReference = String(response?.reference || response?.trxref || draft.reference || "").trim();
-  if (!paidReference) throw new Error("Paystack did not return a payment reference.");
-  const orderRef = doc(db, "service_requests", paidReference);
-  const existing = await getDoc(orderRef);
-  if (existing.exists()) {
-    if (existing.data().requesterUid !== currentUser.uid) {
-      throw new Error("This Paystack reference belongs to a different account.");
-    }
-    return paidReference;
-  }
-  await setDoc(orderRef, {
-    businessName: draft.fields.businessName,
-    city: draft.fields.city,
-    phone: draft.fields.phone,
-    email: draft.fields.email,
-    service: draft.fields.service,
-    amount: draft.amountKobo,
-    currency: "NGN",
-    paymentReference: paidReference,
-    paymentStatus: "paid",
-    intakeStatus: "awaiting",
-    status: "pending",
-    requesterUid: currentUser.uid,
-    verificationStatus: "paystack_inline_callback",
-    paymentChannel: String(response?.channel || ""),
-    createdAt: serverTimestamp(),
-    paidAt: serverTimestamp()
-  });
-  return paidReference;
-}
-
-function showServiceIntakeStep(reference) {
-  const feedback = document.getElementById("service-request-feedback");
-  pendingServiceOrderId = reference;
-  pendingServicePaymentReference = "";
-  pendingServicePaymentService = "";
-  clearPendingServiceOrderDraft();
-  const addressInput = document.getElementById("service-request-address");
-  const landmarkInput = document.getElementById("service-request-landmark");
-  if (addressInput) addressInput.required = true;
-  if (landmarkInput) landmarkInput.required = true;
-  document.getElementById("service-intake-fields")?.classList.remove("hidden");
-  document.getElementById("service-request-submit")?.classList.remove("hidden");
-  document.getElementById("service-request-pay")?.classList.add("hidden");
-  document.getElementById("service-payment-retry")?.classList.add("hidden");
-  if (feedback) {
-    setServiceFeedback(feedback, "Payment received. Complete the intake form to send your paid order to our service team.", "success");
-  }
-}
-
-window.startServiceCheckout = async () => {
-  const button = document.getElementById("service-request-pay");
-  const feedback = document.getElementById("service-request-feedback");
-  const fields = {
-    businessName: document.getElementById("service-request-business").value.trim(),
-    city: document.getElementById("service-request-city").value.trim(),
-    phone: document.getElementById("service-request-phone").value.trim(),
-    email: document.getElementById("service-request-email").value.trim(),
-    service: document.getElementById("service-request-selected").value
-  };
-  if (!currentUser) {
-    setServiceFeedback(feedback, "Sign in before paying for a service so we can attach the order to your account.", "warning");
-    window.openAuth(false);
-    return;
-  }
-  if (!fields.businessName || !fields.city || !fields.phone || !fields.email) {
-    document.getElementById("service-request-form").reportValidity();
-    return;
-  }
-  const amountKobo = serviceAmountKobo(fields.service);
-  if (!amountKobo) {
-    setServiceFeedback(feedback, "Please choose a valid service and try again.", "error");
-    return;
-  }
-  if (button) {
-    button.disabled = true;
-    button.textContent = "Opening secure checkout…";
-  }
-  const reference = createPaystackReference("SF-SVC");
-  const draft = { reference, service: fields.service, amountKobo, fields };
-  rememberPendingServiceOrderDraft(draft);
-  pendingServicePaymentService = fields.service;
-  pendingServicePaymentReference = "";
-  let paymentCompleted = false;
-  try {
-    openPaystackCheckout({
-      email: fields.email,
-      amountKobo,
-      reference,
-      metadata: {
-        purpose: "paid_service",
-        service: fields.service,
-        businessName: fields.businessName,
-        city: fields.city,
-        phone: fields.phone,
-        ownerUid: currentUser.uid
-      },
-      onSuccess: async (response) => {
-        paymentCompleted = true;
-        const paidReference = String(response?.reference || response?.trxref || reference).trim();
-        const paidDraft = { ...draft, reference: paidReference };
-        rememberPendingServiceOrderDraft(paidDraft);
-        pendingServicePaymentReference = paidReference;
-        try {
-          const savedReference = await savePaidServiceOrder(paidDraft, response);
-          showServiceIntakeStep(savedReference);
-        } catch (error) {
-          logServiceError("Service order save failed after payment", error, { service: fields.service, reference: paidReference });
-          setServiceFeedback(
-            feedback,
-            serviceCheckoutErrorMessage(error, "Payment was received but the order could not be saved. Retry saving; do not pay again."),
-            "error"
-          );
-          document.getElementById("service-payment-retry")?.classList.remove("hidden");
-          document.getElementById("service-request-pay")?.classList.add("hidden");
-        }
-      },
-      onCancel: () => {
-        if (paymentCompleted) return;
-        pendingServicePaymentService = "";
-        pendingServicePaymentReference = "";
-        clearPendingServiceOrderDraft();
-        setServiceFeedback(feedback, "Checkout cancelled. No payment was taken.", "warning");
-      }
-    });
-  } catch (error) {
-    pendingServicePaymentService = "";
-    pendingServicePaymentReference = "";
-    clearPendingServiceOrderDraft();
-    logServiceError("Service checkout initialization failed", error, { service: fields.service });
-    setServiceFeedback(feedback, serviceCheckoutErrorMessage(error), "error");
-  } finally {
-    if (button) {
-      button.disabled = false;
-      button.textContent = servicePayLabel(fields.service);
-    }
-  }
-};
-
-window.submitServiceRequest = async (event) => {
-  event.preventDefault();
-  const submitButton = document.getElementById("service-request-submit");
-  const feedback = document.getElementById("service-request-feedback");
-  const service = document.getElementById("service-request-selected").value;
-  if (submitButton) {
-    submitButton.disabled = true;
-    submitButton.textContent = "Submitting paid order…";
-  }
-  try {
-    if (!pendingServiceOrderId) throw new Error("Complete Paystack payment before submitting service intake.");
-    await updateDoc(doc(db, "service_requests", pendingServiceOrderId), {
-      streetAddress: document.getElementById("service-request-address").value.trim(),
-      landmark: document.getElementById("service-request-landmark").value.trim(),
-      preferredInspectionWindow: document.getElementById("service-request-window").value.trim(),
-      businessAssets: document.getElementById("service-request-assets").value.trim(),
-      shopVideoUrl: document.getElementById("service-request-video").value.trim(),
-      intakeStatus: "submitted",
-      intakeSubmittedAt: serverTimestamp(),
-      updatedAt: serverTimestamp()
-    });
-    if (feedback) {
-      setServiceFeedback(feedback, "Paid order received! Your complete intake is now in the Admin Service Orders Feed.", "success");
-    }
-    document.getElementById("service-request-form").reset();
-    document.getElementById("service-request-selected").value = service;
-    document.getElementById("service-request-submit")?.classList.add("hidden");
-    pendingServiceOrderId = "";
-    pendingServicePaymentService = "";
-    clearPendingServiceOrderDraft();
-  } catch (err) {
-    logServiceError("Service intake submission failed", err, { service });
-    setServiceFeedback(feedback, serviceCheckoutErrorMessage(err, "Could not submit your request. Please try again; your payment is safe."), "error");
-  } finally {
-    feedback?.classList.remove("hidden");
-    if (submitButton) {
-      submitButton.disabled = false;
-      submitButton.textContent = "Submit paid service intake";
-    }
-  }
-};
 
 window.createSwiftRefLink = async () => {
   if (!currentUser) {
@@ -5271,34 +4222,25 @@ window.claimReferralReward = async () => {
     const claimableReferrals = Number(business.claimableReferrals ??
       Math.max(0, referrals - rewardsClaimed * REFERRALS_PER_REWARD));
     if (claimableReferrals < REFERRALS_PER_REWARD) {
-      throw new Error(`You need ${REFERRALS_PER_REWARD} verified referrals to claim this badge.`);
+      throw new Error(`You need ${REFERRALS_PER_REWARD} verified referrals to request priority verification.`);
     }
     if (!isValidCacNumber(business.cac) || !hasLiveShopProof(business)) {
-      throw new Error("Add a CAC RC/BN number and a live shop photo or shop-front video URL before activating Tier 1 · Digital Verified.");
+      throw new Error("Add a CAC RC/BN number and a live shop photo or shop-front video URL before requesting priority verification.");
     }
-    const verifiedAt = Timestamp.now();
-    const verifiedUntil = Timestamp.fromMillis(verifiedAt.toMillis() + TOP_VERIFIED_DAYS_MS);
-    const verificationLevel = business.tier2Verified === true || business.physicalVerified === true ? "tier_2" : "tier_1";
     await updateDoc(businessRef, {
       referralRewardsClaimed: rewardsClaimed + 1,
       claimableReferrals: claimableReferrals - REFERRALS_PER_REWARD,
-      is_featured: true,
-      isFeatured: true,
-      featured: true,
-      featuredAt: verifiedAt,
-      featured_expires_at: verifiedUntil,
-      featuredUntil: verifiedUntil,
-      featuredExpiresAt: verifiedUntil,
-      topFeaturedPaymentStatus: "referral_reward"
+      verificationPriority: true,
+      verificationPriorityRequestedAt: serverTimestamp()
     });
-    showToast("Free Featured Placement Activated", "Your referral reward gives 30 days of Top Featured placement. Verification is still reviewed by an admin.");
+    showToast("Priority Verification Requested", "An admin will review your free verified badge request. Referrals never buy a badge.");
     await loadUserDashboard();
   } catch (err) {
-    showToast("Could Not Claim Reward", err.message, "error");
+    showToast("Could Not Request Priority Review", err.message, "error");
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = "Claim Free 30-Day ★ Top Featured Placement";
+      button.textContent = "Request Free Priority Verification";
     }
   }
 };
@@ -5319,7 +4261,7 @@ window.sendThreeDayWhatsApp = async function (bizId, bizName, phone) {
     const cleanPhone = formatWhatsApp(phone);
   const msg = encodeURIComponent(
     `Hello ${bizName}! Your business has been live on SwiftFind Nigeria (swiftfindhq.com.ng) for 3 days now and local buyers can find you for free.\n\n` +
-    `Whenever you're ready to stand out at the top of search results with a Gold ★ Top Verified subscription (₦5,000/month), you can activate it anytime on your profile at swiftfindhq.com.ng.\n\n` +
+    `Claim your listing free and request admin verification whenever you're ready. The Verified badge is always free at swiftfindhq.com.ng.\n\n` +
     `No pressure at all—wishing your business great sales!`
   );
 
@@ -5332,7 +4274,7 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
   const body = encodeURIComponent(
     `Hello ${bizName},\n\n` +
     `Your business has been live on SwiftFind Nigeria (swiftfindhq.com.ng) for 3 days now, and buyers can already reach you for free.\n\n` +
-    `Whenever you'd like to rank at the top of search results with a Gold ★ Top Verified subscription (₦5,000/month), you can activate it anytime on swiftfindhq.com.ng.\n\n` +
+    `Claim your listing free and request admin verification whenever you're ready. The Verified badge is always free at swiftfindhq.com.ng.\n\n` +
     `Best regards,\nSwiftFind Support`
   );
 
@@ -5352,51 +4294,40 @@ const OUTREACH_TABS = [
 const OUTREACH_QUERY_LIMIT = 300;
 
 const OUTREACH_OPENERS = [
-  (b) => `Good day ${b.name}. I'm from SwiftFind HQ, the Africa-wide directory buyers use to find shops like yours in ${b.market}.\n\nWe keep only three Top Verified slots open for ${b.category} in ${b.market}. ${b.slotsLine} A customer searching there today reaches whichever shop holds the slot first.\n\nIf you want one of them, search "Swift Find" on Google and open your city page. No rush on my side either way.`,
-  (b) => `Hello ${b.name}, this is Swift Find. We list verified ${b.category.toLowerCase()} businesses in ${b.market} for buyers who search before they buy.\n\nThree Top Verified slots exist per category in ${b.market} and ${b.slotsLine} When a slot is taken the next shop behind you gets the customer.\n\nYou can see the page by searching "Swift Find" on Google and choosing ${b.city}. I'll leave the decision with you.`,
-  (b) => `${b.name}, good afternoon. Swift Find here — we route buyers who are searching for ${b.category.toLowerCase()} in ${b.market}.\n\nEach category in ${b.market} carries only three Top Verified slots. ${b.slotsLine} Shops that hold a slot are the ones buyers see first and message directly.\n\nIf it interests you, search "Swift Find" on Google and look at the ${b.city} page. If not, no problem at all.`,
-  (b) => `Good morning ${b.name}. I run listings at SwiftFind HQ, an Africa-wide business directory. Your shop came up while we were mapping ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe cap Top Verified at three per category in each city, and ${b.slotsLine} The remaining slot decides which shop a ready buyer is sent to first.\n\nHave a look by searching "Swift Find" on Google whenever you have a moment.`,
-  (b) => `Hello ${b.name}, Swift Find here. Quick note for ${b.market}: three Top Verified slots per category, no more. ${b.slotsLine}\n\nBuyers searching for ${b.category.toLowerCase()} are shown those shops first and message them directly on WhatsApp. When all three are taken, the rest of the category waits.\n\nIf you'd like to see it, search "Swift Find" on Google and open the ${b.city} page. Either way, I wish you good sales.`,
-  (b) => `${b.name}, good day. This is Swift Find — the directory that sends buyers to verified ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe keep the field tight: three Top Verified slots per category, per city. ${b.slotsLine} The shop holding the last slot takes the enquiries that come in.\n\nSearch "Swift Find" on Google if you want to look at the ${b.city} page. No follow-up needed if it's not for you.`,
-  (b) => `Good afternoon ${b.name}. I'm writing from Swift Find about ${b.category.toLowerCase()} listings in ${b.market}.\n\nThere are three Top Verified positions for your category in ${b.city}, and ${b.slotsLine} Buyers are routed to those positions first, so the last one usually goes to whoever moves on it.\n\nYou can check it yourself by searching "Swift Find" on Google. Thank you for your time.`,
-  (b) => `Hello ${b.name}, Swift Find here. We are the directory buyers check before they travel to a shop in ${b.market}.\n\nFor ${b.category.toLowerCase()} in ${b.city} we allow three Top Verified slots only. ${b.slotsLine} Once they are filled, the next shop in line gets the enquiries.\n\nIf you want to see the page, search "Swift Find" on Google. I'll leave it there.`
+  (b) => `Good day ${b.name}. I'm from SwiftFind HQ, the free Africa-wide directory buyers use to find shops like yours in ${b.market}.\n\nYour ${b.category.toLowerCase()} listing is already live. Claim it free to add your own WhatsApp, Instagram and shop details so buyers reach you directly. Verification is free and reviewed by an admin.\n\nNo card is needed to claim.`,
+  (b) => `Hello ${b.name}, this is SwiftFind HQ. We list ${b.category.toLowerCase()} businesses in ${b.market} for buyers who search before they buy.\n\nYour shop is already on the directory. Claim it free so the profile carries your own contact details and you can request the free Verified badge.\n\nNo payment is ever required.`,
+  (b) => `${b.name}, good afternoon. SwiftFind HQ here. Buyers searching for ${b.category.toLowerCase()} in ${b.market} can find your shop on our free directory.\n\nClaim the listing free to update your details and ask an admin to verify the business. The badge is free and based on authenticity, never payment.`,
+  (b) => `Good morning ${b.name}. I run listings at SwiftFind HQ, a free Africa-wide business directory. Your shop came up while we were mapping ${b.category.toLowerCase()} shops in ${b.market}.\n\nClaiming is free and takes one click. You can add your WhatsApp, Instagram and shop details, then request free admin verification.`,
+  (b) => `Hello ${b.name}, SwiftFind HQ here. Your ${b.category.toLowerCase()} listing in ${b.market} is live on our free directory.\n\nClaim it free to control the profile and request the Verified badge. Verification is admin-reviewed and costs nothing.`,
+  (b) => `${b.name}, good day. This is SwiftFind HQ — the free directory that helps buyers find ${b.category.toLowerCase()} shops in ${b.market}.\n\nYour listing is already live. Claim it free to add your direct contact details and request free verification.`,
+  (b) => `Good afternoon ${b.name}. I'm writing from SwiftFind HQ about ${b.category.toLowerCase()} listings in ${b.market}.\n\nYour shop is listed free. Claim it to update your profile and ask an admin to verify the business at no cost.`,
+  (b) => `Hello ${b.name}, SwiftFind HQ here. We help buyers in ${b.market} discover local shops like yours.\n\nClaim your free listing to add your WhatsApp and social handles, then request free admin verification.`
 ];
 
 const OUTREACH_FOLLOWUPS = {
   curious: [
-    (b) => `Thanks for asking, ${b.name}. SwiftFind HQ is an Africa-wide directory: buyers search their city and category, see the shops listed, and message them directly on WhatsApp.\n\nTop Verified is the paid position — three slots per category in ${b.market}. ${b.slotsLine} You can look at your own city page by searching "Swift Find" on Google.`,
-    (b) => `Appreciate the question, ${b.name}. In short: we put ${b.category.toLowerCase()} shops in front of buyers who are already searching in ${b.market}.\n\nThree Top Verified slots exist per category in ${b.city}, and ${b.slotsLine} The rest of the category stays below them.\n\nSearch "Swift Find" on Google to see how the ${b.city} page reads.`,
-    (b) => `Good question, ${b.name}. The directory is free to be listed in. Top Verified is the position that buyers see first, capped at three shops per category in ${b.market}.\n\n${b.slotsLine} If a slot is open and someone else takes it, the next enquiry goes to them.\n\nYou can review it yourself — search "Swift Find" on Google, then open ${b.city}.`,
-    (b) => `Happy to explain, ${b.name}. Buyers land on Swift Find, choose ${b.city} and ${b.category.toLowerCase()}, and message a shop straight from the page.\n\nOnly three Top Verified slots exist per category in ${b.market}. ${b.slotsLine} Everything else sits underneath.\n\nSearch "Swift Find" on Google if you'd like to see the layout.`,
-    (b) => `Fair question, ${b.name}. Nothing complicated: a buyer opens Swift Find, picks ${b.city}, and sees ${b.category.toLowerCase()} shops with the Top Verified ones first.\n\nThree slots per category in ${b.market}, and ${b.slotsLine} You can confirm all of it by searching "Swift Find" on Google.`
+    (b) => `Thanks for asking, ${b.name}. SwiftFind HQ is a free Africa-wide directory: buyers search their city and category, see the shops listed, and message them directly on WhatsApp.\n\nClaiming your ${b.category.toLowerCase()} listing in ${b.market} is free. Verification is also free and reviewed by an admin.`,
+    (b) => `Appreciate the question, ${b.name}. We put ${b.category.toLowerCase()} shops in front of buyers who are already searching in ${b.market}.\n\nYour listing is already live. Claim it free to add your contact details and request free verification.`,
+    (b) => `Good question, ${b.name}. The directory is free to join and free to claim. The Verified badge is granted by an admin after checking the business, never bought.\n\nYou can claim your ${b.category.toLowerCase()} listing in ${b.market} at no cost.`,
+    (b) => `Happy to explain, ${b.name}. Buyers land on SwiftFind HQ, choose ${b.city} and ${b.category.toLowerCase()}, and message a shop straight from the page.\n\nClaiming and verification are both free.`
   ],
   skeptic: [
-    (b) => `Fair point, ${b.name} — and no, I won't send links. If you want to check us, search "Swift Find" on Google and open the ${b.city} page yourself.\n\nThat page shows the three Top Verified slots for ${b.category.toLowerCase()} in ${b.market}. ${b.slotsLine} Judge it on what you see.`,
-    (b) => `Understood, ${b.name}. No links from me. Search "Swift Find" on Google, choose ${b.city}, and the page will show exactly which slots are taken in ${b.category.toLowerCase()}.\n\n${b.slotsLine} If it doesn't look right to you, ignore this message entirely.`,
-    (b) => `That's a healthy instinct, ${b.name}. I'd rather you verify it independently: search "Swift Find" on Google and look at the ${b.city} listings.\n\nThree Top Verified slots per category in ${b.market}, ${b.slotsLine} The page speaks for itself better than I can.`,
-    (b) => `Completely reasonable, ${b.name}. I won't push a link. Search "Swift Find" on Google and open ${b.city} — the ${b.category.toLowerCase()} section shows what a buyer sees.\n\n${b.slotsLine} If the page doesn't convince you, there's nothing more to discuss.`,
-    (b) => `No argument there, ${b.name}. Verify us on your own terms: search "Swift Find" on Google, then open the ${b.city} page.\n\n${b.slotsLine} for ${b.category.toLowerCase()} in ${b.market}. Take your time with it.`
-  ],
-  price: [
-    (b) => `Straight answer, ${b.name}: Top Verified is a monthly position, and it is capped at three shops per category in ${b.market}.\n\n${b.slotsLine} If you want the exact figure and what it covers, search "Swift Find" on Google, open ${b.city}, and the badge section shows it plainly.`,
-    (b) => `Fair question, ${b.name}. It's a monthly subscription rather than a one-off, which is why the slots stay limited to three per category in ${b.market}.\n\n${b.slotsLine} Search "Swift Find" on Google and open the ${b.city} page to see the details in writing.`,
-    (b) => `Understood, ${b.name}. I'd rather you read the terms than take my word: search "Swift Find" on Google, open ${b.city}, and the Top Verified section lists the monthly amount and what changes for your shop.\n\n${b.slotsLine} No pressure to decide today.`,
-    (b) => `Good to know you're weighing it, ${b.name}. The position is monthly and limited to three per category in ${b.market}, so ${b.slotsLine.toLowerCase()}\n\nSearch "Swift Find" on Google for the ${b.city} page and the exact terms.`,
-    (b) => `${b.name}, the honest summary: monthly, three slots per category in ${b.market}, and buyers are routed to those slots first.\n\n${b.slotsLine} If you want the figure in writing, search "Swift Find" on Google and open ${b.city}.`
+    (b) => `Fair point, ${b.name} — and no, I won't send links. Search "Swift Find" on Google and open the ${b.city} page yourself.\n\nYour ${b.category.toLowerCase()} listing is there. Claiming is free and so is admin verification.`,
+    (b) => `Understood, ${b.name}. No links from me. Search "Swift Find" on Google and choose ${b.city} to see the directory.\n\nIf the listing looks right, you can claim it free and request free verification.`,
+    (b) => `That's a healthy instinct, ${b.name}. Verify us independently: search "Swift Find" on Google and look at the ${b.city} listings.\n\nClaiming and the Verified badge cost nothing.`,
+    (b) => `Completely reasonable, ${b.name}. Search "Swift Find" on Google and open ${b.city} — the ${b.category.toLowerCase()} section shows what a buyer sees.\n\nYou can claim your own listing free at any time.`
   ],
   not_interested: [
-    (b) => `Noted, ${b.name} — thank you for the straight answer. I'll leave the ${b.category.toLowerCase()} slot in ${b.market} open for now.\n\nIf it stays unused, it goes to the next shop in line at the end of the month. No hard feelings either way.`,
-    (b) => `Understood, ${b.name}. I won't take more of your time.\n\nThe slot stays available until someone in ${b.market} takes it; after that the ${b.category.toLowerCase()} enquiries go to them. Wishing your shop a strong season.`,
-    (b) => `Appreciated, ${b.name}. Consider it closed on my side.\n\nJust so it isn't a surprise later: only three Top Verified slots exist for ${b.category.toLowerCase()} in ${b.market}, and unused ones pass to the next shop in line. All the best.`,
-    (b) => `Fair enough, ${b.name}. I'll step back.\n\nIf you change your mind, search "Swift Find" on Google and the ${b.city} page will show whether the slot is still open. Good sales to you.`,
-    (b) => `No problem at all, ${b.name}. Thanks for replying — most don't.\n\nThe ${b.category.toLowerCase()} slot in ${b.market} stays open until the next shop claims it. Wishing you well.`
+    (b) => `Noted, ${b.name} — thank you for the straight answer. Your free listing stays live in ${b.market}.\n\nIf you change your mind, claim it whenever you like. No payment is involved.`,
+    (b) => `Understood, ${b.name}. I won't take more of your time. Your ${b.category.toLowerCase()} listing remains on the free directory.`,
+    (b) => `Appreciated, ${b.name}. Consider it closed on my side. The listing and the Verified badge remain free whenever you want them.`,
+    (b) => `Fair enough, ${b.name}. I'll step back. If you change your mind, search "Swift Find" on Google and claim your ${b.city} listing free.`
   ]
 };
 
 const OUTREACH_INTENTS = [
   { id: "curious", label: "Curious / What's that?" },
   { id: "skeptic", label: "Link Skeptic / No links" },
-  { id: "price", label: "Asking Price / How it works" },
   { id: "not_interested", label: "Not Interested / Takeaway" }
 ];
 
@@ -5411,17 +4342,12 @@ function outreachContext(business) {
   const marketLabel = country && country !== "Nigeria" && !market.toLowerCase().includes(country.toLowerCase())
     ? `${market}, ${country}`
     : market;
-  const summary = topVerifiedSlotSummary(firebaseBusinesses.length ? firebaseBusinesses : adminOutreachRows, { city, state });
-  const slotsLine = summary.remaining === 0
-    ? `All ${summary.total} slots are currently taken, so the position only opens when one is released.`
-    : `${summary.remaining} of ${summary.total} slot${summary.remaining === 1 ? " is" : "s are"} still open.`;
   return {
     name: String(business.name || "there").trim(),
     category: business.category || "local business",
     city,
     country,
-    market: marketLabel,
-    slotsLine
+    market: marketLabel
   };
 }
 
@@ -5950,7 +4876,7 @@ window.closeSupportModal = () => {
   document.getElementById("support-modal")?.classList.add("hidden");
 };
 
-// --- Module 4: NIN KYC, payout bank lock, claim gate -----------------------
+// --- Module 4: NIN KYC, claim gate -----------------------------------------
 
 function calculateAge(dateOfBirth) {
   const today = new Date();
@@ -6033,7 +4959,7 @@ function renderKycState() {
   const copy = document.getElementById("kyc-status-copy");
   if (copy) {
     copy.textContent = status === "verified"
-      ? `Age gate passed${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your KYC submission is stored for review, and your account is ${sellerKyc?.trust_status || "probation"} until 3 completed escrow sales.`
+      ? `Age gate passed${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your identity is stored for trust review and product posting.`
       : status === "rejected_underage"
         ? "Registration denied: Sellers on Swift Find must be at least 17 years old."
         : status === "rejected_mismatch"
@@ -6042,14 +4968,7 @@ function renderKycState() {
   }
   const trust = document.getElementById("kyc-trust-status");
   if (trust) {
-    const completed = Number(sellerKyc?.completed_escrow_count || 0);
-    trust.textContent = `Trust status: ${sellerKyc?.trust_status || "probation"} · ${completed}/3 completed escrow sales${sellerKyc?.is_google_verified ? " · Google verified" : ""}.`;
-  }
-  const payoutStatus = document.getElementById("payout-account-status");
-  if (payoutStatus) {
-    payoutStatus.textContent = sellerKyc?.payout_account_name
-      ? `Payout account locked to ${sellerKyc.payout_account_name} · ${sellerKyc.payout_bank_code} · ****${String(sellerKyc.payout_account_number || "").slice(-4)}`
-      : "Add the bank account that should receive escrow payouts. The account name must match your verified NIN name.";
+    trust.textContent = `Trust status: ${sellerKyc?.trust_status || "probation"}${sellerKyc?.is_google_verified ? " · Google verified" : ""}.`;
   }
   const unlocked = status === "verified" || ownerBusinessClaimed;
   document.getElementById("inventory-lock")?.classList.toggle("hidden", unlocked);
@@ -6106,7 +5025,6 @@ async function persistSparkKyc({ nin, fullName, dateOfBirth, selfieFile, ninSlip
     kyc_status: "verified",
     is_google_verified: false,
     trust_status: "probation",
-    completed_escrow_count: Number(previousSeller?.completed_escrow_count || 0),
     kyc_verified_at: serverTimestamp(),
     verification_method: "spark_dob_age_gate",
     nimc_verified: false,
@@ -6151,7 +5069,7 @@ window.submitNinVerification = async (event) => {
     return;
   }
   if (sellerKyc?.kyc_status === "verified") {
-    setInlineFeedback("kyc-feedback", "Your NIN identity is already verified. Use Request Payout on a confirmed escrow sale.", "success");
+    setInlineFeedback("kyc-feedback", "Your NIN identity is already verified.", "success");
     return;
   }
   const selfieFile = document.getElementById("kyc-selfie")?.files?.[0];
@@ -6177,330 +5095,8 @@ window.submitNinVerification = async (event) => {
     });
     setInlineFeedback("kyc-feedback", `Age gate passed for ${identity.fullName}. NIN slip, selfie and NIN hash saved for review.`, "success");
     await loadKycState();
-    await refreshSellerPayouts();
   } catch (error) {
     setInlineFeedback("kyc-feedback", error.message || "Could not save your KYC submission.");
-  } finally {
-    if (button) button.disabled = false;
-  }
-};
-
-window.savePayoutAccount = async (event) => {
-  event.preventDefault();
-  if (!currentUser) {
-    window.openAuth(false);
-    return;
-  }
-  const bankCode = String(document.getElementById("payout-bank-code")?.value || "").trim();
-  const accountNumber = String(document.getElementById("payout-account-number")?.value || "").replace(/\D/g, "");
-  const accountName = String(document.getElementById("payout-account-name")?.value || "").trim().replace(/\s+/g, " ");
-  if (!bankCode || !/^\d{10}$/.test(accountNumber) || accountName.length < 3) {
-    setInlineFeedback("payout-feedback", "Select your bank, enter a 10-digit account number, and type the account name.");
-    return;
-  }
-  try {
-    const kycSnap = await getDoc(doc(db, "seller_kyc", currentUser.uid));
-    if (!kycSnap.exists() || kycSnap.data().kyc_status !== "verified") {
-      throw new Error("Complete the 17+ NIN age gate before adding a payout account.");
-    }
-    const verifiedName = kycSnap.data().verified_full_name || "";
-    if (normalizedName(accountName) !== normalizedName(verifiedName)) {
-      throw new Error("The bank account name must match your verified NIN name.");
-    }
-    await updateDoc(doc(db, "seller_kyc", currentUser.uid), {
-      payout_bank_code: bankCode,
-      payout_account_number: accountNumber,
-      payout_account_name: accountName,
-      payout_verified_at: serverTimestamp()
-    });
-    setInlineFeedback("payout-feedback", `Payout account saved for ${accountName}. Escrow payouts go to ****${accountNumber.slice(-4)}.`, "success");
-    await loadKycState();
-  } catch (error) {
-    setInlineFeedback("payout-feedback", error.message || "Could not save that bank account.");
-  }
-};
-
-let sellerPayoutOrders = [];
-let activePayoutOrder = null;
-
-function payoutRequestStatusLabel(status) {
-  return {
-    pending_admin_release: "Pending admin release",
-    approved: "Approved",
-    released: "Released",
-    rejected: "Rejected"
-  }[status] || status || "";
-}
-
-function setPayoutGateFeedback(message, tone = "error") {
-  setInlineFeedback("payout-gate-feedback", message, tone);
-}
-
-window.closePayoutGate = () => {
-  document.getElementById("payout-gate-modal")?.classList.add("hidden");
-  activePayoutOrder = null;
-};
-
-async function refreshSellerPayouts() {
-  if (!currentUser) return;
-  const container = document.getElementById("seller-payout-orders");
-  if (!container) return;
-  try {
-    const ownerRef = await resolveOwnerBusinessRef();
-    const businessId = ownerRef.id;
-    const [ordersSnap, requestsSnap] = await Promise.all([
-      getDocs(query(
-        collection(db, "escrow_orders"),
-        where("businessId", "==", businessId),
-        limit(80)
-      )),
-      getDocs(query(
-        collection(db, "payout_requests"),
-        where("sellerUid", "==", currentUser.uid),
-        limit(50)
-      ))
-    ]);
-    const requestsByOrder = new Map(requestsSnap.docs.map(item => [item.id, { id: item.id, ...item.data() }]));
-    sellerPayoutOrders = ordersSnap.docs
-      .map(item => ({ id: item.id, ...item.data() }))
-      .filter(order => normalizeEscrowStatus(order.status) === ESCROW_STATUS.DELIVERY_CONFIRMED)
-      .sort((a, b) => timestampMillis(b.buyerConfirmedAt) - timestampMillis(a.buyerConfirmedAt))
-      .map(order => ({ ...order, payoutRequest: requestsByOrder.get(order.id) || null }));
-    renderSellerPayouts();
-  } catch (error) {
-    container.innerHTML = `<p class="text-xs text-rose-600">Could not load escrow sales: ${escapeHtml(error.message)}</p>`;
-  }
-}
-
-function renderSellerPayouts() {
-  const container = document.getElementById("seller-payout-orders");
-  if (!container) return;
-  if (!sellerPayoutOrders.length) {
-    container.innerHTML = '<p class="text-xs text-slate-500">No buyer-confirmed escrow sales yet. When a buyer confirms receipt, the order appears here for payout.</p>';
-    return;
-  }
-  container.innerHTML = sellerPayoutOrders.map((order) => {
-    const item = Math.round(Number(order.itemAmount ?? order.itemPriceNgn ?? 0));
-    const fee = Number(order.escrowFee ?? order.feeNgn ?? escrowFeeFor(item));
-    const request = order.payoutRequest;
-    const action = request
-      ? `<span class="rounded-lg bg-slate-100 px-3 py-2 text-[10px] font-extrabold text-slate-600">${escapeHtml(payoutRequestStatusLabel(request.status))}</span>`
-      : `<button type="button" onclick="openPayoutGate('${escapeHtml(order.id)}')" class="rounded-lg bg-emerald-700 px-3 py-2 text-xs font-extrabold text-white hover:bg-emerald-800">Request Payout</button>`;
-    return `
-      <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
-        <div class="min-w-0">
-          <p class="truncate text-xs font-extrabold text-slate-900">${escapeHtml(order.itemTitle || order.businessName || "Escrow sale")}</p>
-          <p class="text-[11px] text-slate-500">Item ${formatNaira(item)} · fee ${formatNaira(fee)} · payout ${formatNaira(item)}</p>
-          <p class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · buyer confirmed</p>
-        </div>
-        ${action}
-      </div>`;
-  }).join("");
-}
-
-function payoutGateUsesVerifiedIdentity(kyc, submission) {
-  return Boolean(
-    kyc?.kyc_status === "verified"
-    && kyc.nin_hash
-    && kyc.verified_full_name
-    && submission?.selfie_data_url
-    && submission?.nin_slip_data_url
-  );
-}
-
-window.openPayoutGate = async (orderId) => {
-  const order = sellerPayoutOrders.find(item => item.id === orderId);
-  if (!order || !currentUser) return;
-  activePayoutOrder = order;
-  try {
-    const [kycSnap, submissionSnap] = await Promise.all([
-      getDoc(doc(db, "seller_kyc", currentUser.uid)),
-      getDoc(doc(db, "kyc_submissions", currentUser.uid))
-    ]);
-    const kyc = kycSnap.exists() ? kycSnap.data() : null;
-    const submission = submissionSnap.exists() ? submissionSnap.data() : null;
-    const bankComplete = Boolean(kyc?.payout_bank_code && kyc?.payout_account_number && kyc?.payout_account_name);
-    if (payoutGateUsesVerifiedIdentity(kyc, submission) && bankComplete) {
-      await createPayoutRequest(order, {
-        ninHash: kyc.nin_hash,
-        fullName: kyc.verified_full_name,
-        verifiedDob: kyc.verified_dob,
-        selfie: submission.selfie_data_url,
-        ninSlip: submission.nin_slip_data_url
-      }, {
-        bankCode: kyc.payout_bank_code,
-        accountNumber: kyc.payout_account_number,
-        accountName: kyc.payout_account_name
-      });
-      return;
-    }
-
-    const usesVerified = payoutGateUsesVerifiedIdentity(kyc, submission);
-    document.getElementById("payout-order-id").value = order.id;
-    document.getElementById("payout-order-summary").textContent = `${order.itemTitle || order.businessName || "Escrow sale"} · ${formatNaira(order.itemPriceNgn)}`;
-    document.getElementById("payout-summary-item").textContent = formatNaira(order.itemPriceNgn);
-    document.getElementById("payout-summary-fee").textContent = formatNaira(escrowFeeFor(order.itemPriceNgn));
-    document.getElementById("payout-summary-net").textContent = formatNaira(order.itemPriceNgn);
-    document.getElementById("payout-full-name").value = kyc?.verified_full_name || "";
-    document.getElementById("payout-dob").value = kyc?.verified_dob?.toDate
-      ? kyc.verified_dob.toDate().toISOString().slice(0, 10)
-      : "";
-    document.getElementById("payout-identity-fields").classList.toggle("hidden", usesVerified);
-    document.getElementById("payout-verified-note").classList.toggle("hidden", !usesVerified);
-    document.getElementById("payout-gate-bank-code").value = kyc?.payout_bank_code || "";
-    document.getElementById("payout-gate-account-number").value = kyc?.payout_account_number || "";
-    document.getElementById("payout-gate-account-name").value = kyc?.payout_account_name || kyc?.verified_full_name || "";
-    document.getElementById("payout-nin").value = "";
-    document.getElementById("payout-selfie").value = "";
-    document.getElementById("payout-nin-slip").value = "";
-    document.getElementById("payout-gate-feedback").classList.add("hidden");
-    document.getElementById("payout-gate-modal").classList.remove("hidden");
-  } catch (error) {
-    showToast("Payout Gate Error", error.message, "error");
-  }
-};
-
-async function createPayoutRequest(order, identity, bank) {
-  if (!currentUser) return;
-  const requestRef = doc(db, "payout_requests", order.id);
-  const existing = await getDoc(requestRef);
-  if (existing.exists()) {
-    showToast("Payout Already Requested", `Status: ${payoutRequestStatusLabel(existing.data().status)}.`, "success");
-    window.closePayoutGate();
-    await refreshSellerPayouts();
-    return;
-  }
-  const itemPriceNgn = Math.round(Number(order.itemPriceNgn || 0));
-  const feeNgn = escrowFeeFor(itemPriceNgn);
-  let verifiedDob = identity.verifiedDob;
-  if (!verifiedDob?.toDate) {
-    const dobDate = identity.dateOfBirth || (verifiedDob ? new Date(verifiedDob) : null);
-    if (!(dobDate instanceof Date) || Number.isNaN(dobDate.getTime())) {
-      throw new Error("Your verified date of birth is missing. Re-run the payout identity gate.");
-    }
-    verifiedDob = Timestamp.fromDate(dobDate);
-  }
-  await setDoc(requestRef, {
-    orderId: order.id,
-    businessId: order.businessId,
-    businessName: order.businessName || "",
-    buyerUid: order.buyerUid || "",
-    sellerUid: currentUser.uid,
-    itemPriceNgn,
-    feePercent: ESCROW_PLATFORM_FEE_PERCENT,
-    feeNgn,
-    sellerNetNgn: itemPriceNgn,
-    totalNgn: itemPriceNgn + feeNgn,
-    bank_code: bank.bankCode,
-    account_number: bank.accountNumber,
-    account_name: bank.accountName,
-    nin_hash: identity.ninHash,
-    verified_full_name: identity.fullName,
-    verified_dob: verifiedDob,
-    selfie_data_url: identity.selfie,
-    nin_slip_data_url: identity.ninSlip,
-    nimc_verified: false,
-    verification_method: "spark_payout_gate",
-    status: "pending_admin_release",
-    createdAt: serverTimestamp(),
-    requestedAt: serverTimestamp(),
-    updatedAt: serverTimestamp()
-  });
-  window.closePayoutGate();
-  showToast("Payout Requested", `Admin release queued. Fee ${formatNaira(feeNgn)} · payout ${formatNaira(itemPriceNgn)}.`, "success");
-  await refreshSellerPayouts();
-}
-
-window.submitPayoutGate = async (event) => {
-  event.preventDefault();
-  if (!currentUser || !activePayoutOrder) return;
-  const order = activePayoutOrder;
-  const button = document.getElementById("payout-gate-submit");
-  if (button) button.disabled = true;
-  setPayoutGateFeedback("Checking payout identity…", "success");
-  try {
-    const [kycSnap, submissionSnap] = await Promise.all([
-      getDoc(doc(db, "seller_kyc", currentUser.uid)),
-      getDoc(doc(db, "kyc_submissions", currentUser.uid))
-    ]);
-    const kyc = kycSnap.exists() ? kycSnap.data() : null;
-    const submission = submissionSnap.exists() ? submissionSnap.data() : null;
-    const identityHidden = document.getElementById("payout-identity-fields").classList.contains("hidden");
-    let identity;
-    if (identityHidden && payoutGateUsesVerifiedIdentity(kyc, submission)) {
-      identity = {
-        ninHash: kyc.nin_hash,
-        fullName: kyc.verified_full_name,
-        verifiedDob: kyc.verified_dob,
-        selfie: submission.selfie_data_url,
-        ninSlip: submission.nin_slip_data_url
-      };
-    } else {
-      const nin = assertPlausibleNin(document.getElementById("payout-nin")?.value || "");
-      const fullName = String(document.getElementById("payout-full-name")?.value || "").trim().replace(/\s+/g, " ");
-      const dobValue = String(document.getElementById("payout-dob")?.value || "");
-      if (fullName.length < 3) throw new Error("Enter your full legal name as it appears on your NIN.");
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(dobValue)) throw new Error("Enter your date of birth.");
-      const dateOfBirth = new Date(`${dobValue}T00:00:00Z`);
-      if (Number.isNaN(dateOfBirth.getTime()) || dateOfBirth > new Date()) throw new Error("Enter a valid date of birth.");
-      if (calculateAge(dateOfBirth) < 17) {
-        throw new Error("Registration denied: Sellers on Swift Find must be at least 17 years old.");
-      }
-      const selfieFile = document.getElementById("payout-selfie")?.files?.[0];
-      const slipFile = document.getElementById("payout-nin-slip")?.files?.[0];
-      if (!selfieFile) throw new Error("Upload a live selfie for the payout gate.");
-      if (!slipFile) throw new Error("Upload your official NIMC NIN slip or government ID.");
-
-      if (kyc?.kyc_status === "verified" && kyc.nin_hash) {
-        const ninHash = await hashNin(nin);
-        if (ninHash !== kyc.nin_hash) throw new Error("That NIN does not match the identity already verified on this account.");
-        const selfie = await compressImageFile(selfieFile, 480, 0.6);
-        const ninSlip = await compressImageFile(slipFile, 720, 0.55);
-        const age = calculateAge(kyc.verified_dob?.toDate ? kyc.verified_dob.toDate() : dateOfBirth);
-        await setDoc(doc(db, "kyc_submissions", currentUser.uid), {
-          uid: currentUser.uid,
-          nin_hash: kyc.nin_hash,
-          nin_last4: nin.slice(-4),
-          full_name: kyc.verified_full_name,
-          date_of_birth: kyc.verified_dob,
-          age_at_submission: age,
-          selfie_data_url: selfie,
-          nin_slip_data_url: ninSlip,
-          nin_pattern_ok: true,
-          nin_registry_reserved: true,
-          kyc_status: "verified",
-          verification_method: "spark_dob_age_gate",
-          nimc_verified: false,
-          created_at: submission?.created_at || serverTimestamp(),
-          updated_at: serverTimestamp()
-        });
-        const verifiedDob = kyc.verified_dob?.toDate ? kyc.verified_dob : Timestamp.fromDate(dateOfBirth);
-        identity = { ninHash: kyc.nin_hash, fullName: kyc.verified_full_name, verifiedDob, dateOfBirth, selfie, ninSlip };
-      } else {
-        identity = await persistSparkKyc({ nin, fullName, dateOfBirth, selfieFile, ninSlipFile });
-        identity.verifiedDob = Timestamp.fromDate(dateOfBirth);
-      }
-      await loadKycState();
-    }
-
-    const bankCode = String(document.getElementById("payout-gate-bank-code")?.value || "").trim();
-    const accountNumber = String(document.getElementById("payout-gate-account-number")?.value || "").replace(/\D/g, "");
-    const accountName = String(document.getElementById("payout-gate-account-name")?.value || "").trim().replace(/\s+/g, " ");
-    if (!/^\d{3,6}$/.test(bankCode) || !/^\d{10}$/.test(accountNumber) || accountName.length < 3) {
-      throw new Error("Select your bank, enter a 10-digit NUBAN, and type the account name.");
-    }
-    if (normalizedName(accountName) !== normalizedName(identity.fullName)) {
-      throw new Error("The bank account name must match your verified NIN name.");
-    }
-    await updateDoc(doc(db, "seller_kyc", currentUser.uid), {
-      payout_bank_code: bankCode,
-      payout_account_number: accountNumber,
-      payout_account_name: accountName,
-      payout_verified_at: serverTimestamp()
-    });
-    await createPayoutRequest(order, identity, { bankCode, accountNumber, accountName });
-  } catch (error) {
-    setPayoutGateFeedback(error.message || "Could not request this payout.");
   } finally {
     if (button) button.disabled = false;
   }
@@ -6520,7 +5116,6 @@ function setupClaimVerification(claimRequest) {
   }
   const claimantName = document.getElementById("claim-name");
   if (claimantName && !claimantName.value) claimantName.value = currentUser?.displayName || "";
-  loadClaimPaymentSettings();
   getDoc(doc(db, "businesses", currentClaim.businessId)).then(snapshot => {
     if (!snapshot.exists()) return;
     const business = { id: snapshot.id, ...snapshot.data() };
@@ -6560,9 +5155,6 @@ function readClaimRequestForm() {
     claimantName: String(document.getElementById("claim-name")?.value || "").trim(),
     claimantRole: String(document.getElementById("claim-role")?.value || "owner"),
     claimantPhone: String(document.getElementById("claim-phone")?.value || "").trim(),
-    claimPlan: String(document.getElementById("claim-plan")?.value || "free_claim"),
-    paymentReference: String(document.getElementById("claim-payment-reference")?.value || "").trim(),
-    paymentProofUrl: String(document.getElementById("claim-payment-proof")?.value || "").trim(),
     cacDocumentUrl: String(document.getElementById("claim-cac-url")?.value || "").trim(),
     message: String(document.getElementById("claim-message")?.value || "").trim()
   };
@@ -6579,10 +5171,6 @@ window.submitBusinessClaim = async () => {
     setInlineFeedback("claim-verify-feedback", "Enter a valid HTTPS CAC document link.");
     return;
   }
-  if (form.paymentProofUrl && !/^https:\/\/\S+$/i.test(form.paymentProofUrl)) {
-    setInlineFeedback("claim-verify-feedback", "Payment proof link must start with https://.");
-    return;
-  }
   setInlineFeedback("claim-verify-feedback", "Submitting your claim for admin review…", "success");
   try {
     await submitClaimRequest({
@@ -6590,9 +5178,6 @@ window.submitBusinessClaim = async () => {
       claimantName: form.claimantName,
       claimantRole: form.claimantRole,
       claimantPhone: form.claimantPhone,
-      claimPlan: form.claimPlan,
-      paymentReference: form.paymentReference,
-      paymentProofUrl: form.paymentProofUrl,
       cacDocumentUrl: form.cacDocumentUrl,
       message: form.message
     });
@@ -6600,8 +5185,7 @@ window.submitBusinessClaim = async () => {
     currentClaim = null;
     document.getElementById("claim-verify-panel")?.classList.add("hidden");
     updateClaimTrustPreview();
-    showToast("Claim Submitted · Profile Still Free", "An admin will review and hand the shop to your account. Your Trust Card keeps the Pending Verification stamp until the badge is activated.");
-    window.renderClaimPaymentInstructions?.();
+    showToast("Claim Submitted · Free Verification", "An admin will review the business and hand the shop to your account. There is no payment step.");
   } catch (error) {
     setInlineFeedback("claim-verify-feedback", error.message || "Could not submit your claim.");
   }
@@ -6903,13 +5487,6 @@ function productSeller(product) {
   return feedBusinessCache.get(product.business_id) || null;
 }
 
-function productIsEscrowOnly(product) {
-  const business = productSeller(product);
-  if (!business) return product.business_trust_status !== "verified";
-  const completed = Number(business.completed_escrow_count ?? 0);
-  return (business.trust_status || "probation") !== "verified" || completed < 3;
-}
-
 async function hydrateFeedBusinesses() {
   const ids = [...new Set(feedProducts.map(product => product.business_id).filter(Boolean))]
     .filter(id => !feedBusinessCache.has(id));
@@ -6980,25 +5557,19 @@ window.renderProductsFeed = () => {
   grid.innerHTML = visible.map(product => {
     const business = productSeller(product);
     const sellerName = business?.name || product.business_name || "Verified seller";
-    const escrowOnly = productIsEscrowOnly(product);
     return `
       <article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
         ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full object-cover border-b border-slate-100" />` : ""}
         <div class="p-3 flex-1 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
             <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">${escapeHtml(product.condition)}</span>
-            <span class="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">🛡️ Escrow</span>
           </div>
           <h3 class="text-sm font-extrabold text-slate-900 leading-snug">${escapeHtml(product.title)}</h3>
           <p class="text-lg font-extrabold text-slate-900">${formatNaira(product.price)}</p>
           <p class="text-[11px] text-slate-500">${escapeHtml(sellerName)} · ${escapeHtml(product.business_city || "Nigeria")}</p>
           ${business ? renderTrustLedger(business, { compact: true }) : ""}
-          ${escrowOnly ? '<p class="rounded-lg bg-amber-50 px-2 py-1 text-[10px] font-bold text-amber-800">New seller · Escrow only until 3 completed sales</p>' : ""}
           <div class="mt-auto grid grid-cols-1 gap-2 pt-1">
-            <button type="button" data-product-escrow="${escapeHtml(product.id)}" class="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700">Pay via Escrow</button>
-            ${escrowOnly
-              ? '<button type="button" disabled class="w-full rounded-xl bg-slate-100 py-2.5 text-xs font-extrabold text-slate-400">WhatsApp locked in probation</button>'
-              : `<button type="button" data-product-whatsapp="${escapeHtml(product.id)}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">WhatsApp Seller</button>`}
+            <button type="button" data-product-whatsapp="${escapeHtml(product.id)}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">WhatsApp Seller</button>
           </div>
         </div>
       </article>
@@ -7011,13 +5582,6 @@ function attachProductFeedHandlers() {
   if (!grid || grid.dataset.handlersAttached) return;
   grid.dataset.handlersAttached = "true";
   grid.addEventListener("click", (event) => {
-    const escrowButton = event.target.closest("[data-product-escrow]");
-    if (escrowButton) {
-      event.preventDefault();
-      const product = feedProducts.find(item => item.id === escrowButton.dataset.productEscrow);
-      if (product) window.openEscrowModal(product.business_id, { product });
-      return;
-    }
     const whatsappButton = event.target.closest("[data-product-whatsapp]");
     if (whatsappButton) {
       event.preventDefault();
@@ -7059,72 +5623,6 @@ window.switchMarketplaceView = (view) => {
   }
 };
 
-// ---------------------------------------------------------------------------
-// SwiftFind Escrow checkout (Paystack inline, 3% platform fee, min ₦400, max ₦5,000, release PIN)
-// ---------------------------------------------------------------------------
-
-let escrowBusiness = null;
-let escrowProduct = null;
-
-// Canonical escrow ledger statuses. Legacy orders written before this upgrade
-// used lowercase values, so reads normalise them instead of failing.
-const ESCROW_STATUS = Object.freeze({
-  HELD: "HELD_IN_ESCROW",
-  DELIVERY_CONFIRMED: "DELIVERY_CONFIRMED",
-  RELEASED: "RELEASED"
-});
-
-const ESCROW_LEGACY_STATUS = Object.freeze({
-  paid_in_escrow: ESCROW_STATUS.HELD,
-  ready_for_payout: ESCROW_STATUS.DELIVERY_CONFIRMED,
-  paid_out: ESCROW_STATUS.RELEASED
-});
-
-function normalizeEscrowStatus(status) {
-  return ESCROW_LEGACY_STATUS[status] || status || "";
-}
-
-async function sha256Hex(value) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(value)));
-  return Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function generateEscrowPin() {
-  const buffer = new Uint32Array(1);
-  crypto.getRandomValues(buffer);
-  return String(1000 + (buffer[0] % 9000));
-}
-
-function escrowFeeFor(itemPriceNgn) {
-  const price = Math.max(0, Math.round(Number(itemPriceNgn) || 0));
-  return Math.min(ESCROW_FEE_CAP_NGN, Math.max(ESCROW_FEE_MIN_NGN, Math.round(price * ESCROW_FEE_RATE)));
-}
-
-function rememberPendingEscrow(order) {
-  try {
-    localStorage.setItem(ESCROW_PENDING_KEY, JSON.stringify(order));
-  } catch (error) {
-    console.warn("Could not persist escrow order locally:", error);
-  }
-}
-
-function readPendingEscrow() {
-  try {
-    const raw = localStorage.getItem(ESCROW_PENDING_KEY);
-    return raw ? JSON.parse(raw) : null;
-  } catch (error) {
-    return null;
-  }
-}
-
-function clearPendingEscrow() {
-  try {
-    localStorage.removeItem(ESCROW_PENDING_KEY);
-  } catch (error) {
-    console.warn("Could not clear pending escrow order:", error);
-  }
-}
-
 async function resolveOwnerBusinessRef() {
   const ownRef = doc(db, "businesses", currentUser.uid);
   const ownSnap = await getDoc(ownRef);
@@ -7144,541 +5642,6 @@ function findDirectoryBusiness(businessId) {
     || null;
 }
 
-window.openEscrowModal = (businessId, options = {}) => {
-  const modal = document.getElementById("escrow-modal");
-  const business = findDirectoryBusiness(businessId);
-  if (!modal || !business) {
-    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
-    return;
-  }
-  if (businessTrustState(business) === TRUST_STATES.SUSPENDED) {
-    showToast("Vendor Suspended", "Escrow is disabled for suspended or flagged vendors. Report the listing instead.", "error");
-    return;
-  }
-  escrowBusiness = business;
-  escrowProduct = options.product || null;
-  const nameEl = document.getElementById("escrow-business-name");
-  const marketEl = document.getElementById("escrow-business-market");
-  const titleEl = document.getElementById("escrow-item-title");
-  if (nameEl) nameEl.textContent = business.name || "This shop";
-  if (marketEl) marketEl.textContent = `${businessMarketLabel(business)} • ${business.category || ""}`;
-  if (titleEl) {
-    titleEl.textContent = escrowProduct ? `Item: ${escrowProduct.title}` : "";
-    titleEl.classList.toggle("hidden", !escrowProduct);
-  }
-  const emailInput = document.getElementById("escrow-buyer-email");
-  if (emailInput && !emailInput.value) emailInput.value = currentUser?.email || "";
-  const buyerNameInput = document.getElementById("escrow-buyer-name");
-  if (buyerNameInput && !buyerNameInput.value) buyerNameInput.value = currentUser?.displayName || "";
-  const priceInput = document.getElementById("escrow-item-price");
-  if (priceInput) priceInput.value = escrowProduct ? String(escrowProduct.price) : "";
-  const trackingEl = document.getElementById("escrow-tracking-id");
-  if (trackingEl) trackingEl.textContent = "";
-  const feedback = document.getElementById("escrow-feedback");
-  if (feedback) feedback.classList.add("hidden");
-  const pinPanel = document.getElementById("escrow-pin-panel");
-  if (pinPanel) pinPanel.classList.add("hidden");
-  const payPanel = document.getElementById("escrow-pay-panel");
-  if (payPanel) payPanel.classList.remove("hidden");
-  const confirmPanel = document.getElementById("escrow-confirm-panel");
-  if (confirmPanel) confirmPanel.classList.add("hidden");
-  trackContactClick(business.id, "escrow_click");
-  updateEscrowSummary();
-  modal.classList.remove("hidden");
-};
-
-window.closeEscrowModal = () => {
-  document.getElementById("escrow-modal")?.classList.add("hidden");
-};
-
-window.openEscrowExplainer = () => {
-  document.getElementById("escrow-explainer-modal")?.classList.remove("hidden");
-};
-
-window.closeEscrowExplainer = () => {
-  document.getElementById("escrow-explainer-modal")?.classList.add("hidden");
-};
-
-window.startBuyerSafetySearch = () => {
-  window.showView("home");
-  switchMarketplaceView("directory");
-  const search = document.getElementById("search-input");
-  search?.scrollIntoView({ behavior: "smooth", block: "center" });
-  search?.focus();
-};
-
-window.showEscrowConfirm = () => {
-  document.getElementById("escrow-modal")?.classList.remove("hidden");
-  const payPanel = document.getElementById("escrow-pay-panel");
-  const confirmPanel = document.getElementById("escrow-confirm-panel");
-  const pinPanel = document.getElementById("escrow-pin-panel");
-  if (payPanel) payPanel.classList.add("hidden");
-  if (pinPanel) pinPanel.classList.add("hidden");
-  if (confirmPanel) confirmPanel.classList.remove("hidden");
-  const pending = readPendingEscrow();
-  const orderInput = document.getElementById("escrow-confirm-order");
-  if (orderInput && pending?.orderId && !orderInput.value) orderInput.value = pending.orderId;
-};
-
-function setEscrowFeedback(message, tone = "error") {
-  const feedback = document.getElementById("escrow-feedback");
-  if (!feedback) return;
-  feedback.textContent = message;
-  feedback.className = `mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center ${
-    tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
-  }`;
-}
-
-function updateEscrowSummary() {
-  const feeLabel = document.getElementById("escrow-fee-label");
-  if (feeLabel) feeLabel.textContent = `SwiftFind escrow fee (${ESCROW_PLATFORM_FEE_PERCENT}% · min ₦${ESCROW_FEE_MIN_NGN.toLocaleString("en-NG")} · max ₦${ESCROW_FEE_CAP_NGN.toLocaleString("en-NG")})`;
-  const input = document.getElementById("escrow-item-price");
-  const itemEl = document.getElementById("escrow-summary-item");
-  const feeEl = document.getElementById("escrow-summary-fee");
-  const totalEl = document.getElementById("escrow-summary-total");
-  const price = Math.round(Number(input?.value || 0));
-  const fee = Number.isFinite(price) && price > 0 ? escrowFeeFor(price) : 0;
-  const naira = (value) => `₦${Number(value || 0).toLocaleString("en-NG")}`;
-  if (itemEl) itemEl.textContent = naira(price);
-  if (feeEl) feeEl.textContent = naira(fee);
-  if (totalEl) totalEl.textContent = naira(price + fee);
-}
-
-// Inline oninput handlers live outside the module scope, so the summary updater
-// has to be reachable from the markup.
-window.updateEscrowSummary = updateEscrowSummary;
-
-window.startEscrowCheckout = async () => {
-  if (!currentUser) {
-    showToast("Sign In Required", "Escrow orders are tied to your account so only you can confirm delivery.", "error");
-    window.openAuth(true);
-    return;
-  }
-  const business = escrowBusiness;
-  if (!business?.id) {
-    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
-    return;
-  }
-  if (businessTrustState(business) === TRUST_STATES.SUSPENDED) {
-    setEscrowFeedback("This vendor is suspended or flagged. Escrow checkout is disabled.");
-    return;
-  }
-  const priceInput = document.getElementById("escrow-item-price");
-  const emailInput = document.getElementById("escrow-buyer-email");
-  const buyerName = String(document.getElementById("escrow-buyer-name")?.value || "").trim();
-  const deliveryDetails = String(document.getElementById("escrow-delivery-details")?.value || "").trim();
-  const itemAmount = Math.round(Number(priceInput?.value || 0));
-  const email = String(emailInput?.value || currentUser.email || "").trim();
-  if (!Number.isFinite(itemAmount) || itemAmount < ESCROW_MIN_ITEM_NGN) {
-    setEscrowFeedback(`Enter the agreed item amount of at least ₦${ESCROW_MIN_ITEM_NGN.toLocaleString("en-NG")}.`);
-    return;
-  }
-  if (itemAmount > ESCROW_MAX_ITEM_NGN) {
-    setEscrowFeedback(`Escrow is capped at ₦${ESCROW_MAX_ITEM_NGN.toLocaleString("en-NG")} per order. Contact support for larger deals.`);
-    return;
-  }
-  if (buyerName.length < 2 || buyerName.length > 120) {
-    setEscrowFeedback("Enter the buyer's full name (2-120 characters).");
-    return;
-  }
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    setEscrowFeedback("Enter a valid email address for your Paystack receipt.");
-    return;
-  }
-  if (deliveryDetails.length < 5 || deliveryDetails.length > 600) {
-    setEscrowFeedback("Add delivery details: what was agreed, where it goes, and the delivery deadline.");
-    return;
-  }
-
-  const escrowFee = escrowFeeFor(itemAmount);
-  const totalPaid = itemAmount + escrowFee;
-  const orderRef = doc(collection(db, "escrow_orders"));
-  const trackingId = orderRef.id;
-  const reference = createPaystackReference("ESCROW");
-  setEscrowFeedback("Opening Paystack checkout…", "success");
-
-  try {
-    openPaystackCheckout({
-      email,
-      amountKobo: totalPaid * 100,
-      reference,
-      metadata: {
-        type: "escrow_order",
-        businessId: business.id,
-        vendorId: business.id,
-        businessName: business.name || "",
-        itemAmountNgn: itemAmount,
-        escrowFeeNgn: escrowFee,
-        totalPaidNgn: totalPaid,
-        orderId: orderRef.id,
-        trackingId
-      },
-      onSuccess: async (response) => {
-        const paidReference = String(response?.reference || response?.trxref || reference).trim();
-        const pin = generateEscrowPin();
-        const pinHash = await sha256Hex(`${orderRef.id}:${pin}`);
-        await setDoc(orderRef, {
-          orderId: orderRef.id,
-          trackingId,
-          vendorId: business.id,
-          businessId: business.id,
-          businessName: business.name || "",
-          businessCity: businessCityLabel(business),
-          ...(escrowProduct ? { itemTitle: escrowProduct.title, productId: escrowProduct.id } : {}),
-          buyerUid: currentUser.uid,
-          buyerName,
-          buyerEmail: email,
-          itemAmount,
-          escrowFee,
-          totalPaid,
-          itemPriceNgn: itemAmount,
-          feeNgn: escrowFee,
-          totalNgn: totalPaid,
-          currency: "NGN",
-          deliveryDetails,
-          paystackReference: paidReference,
-          status: ESCROW_STATUS.HELD,
-          pinHash,
-          createdAt: serverTimestamp(),
-          paidAt: serverTimestamp()
-        });
-        rememberPendingEscrow({ orderId: orderRef.id, businessId: business.id, pin, itemPrice: itemAmount, feeNgn: escrowFee, totalNgn: totalPaid });
-        const pinEl = document.getElementById("escrow-pin-value");
-        if (pinEl) pinEl.textContent = pin;
-        const trackingEl = document.getElementById("escrow-tracking-id");
-        if (trackingEl) trackingEl.textContent = trackingId;
-        const refEl = document.getElementById("escrow-order-reference");
-        if (refEl) refEl.textContent = orderRef.id;
-        document.getElementById("escrow-pay-panel")?.classList.add("hidden");
-        document.getElementById("escrow-pin-panel")?.classList.remove("hidden");
-        setEscrowFeedback("Payment received. Your money is held in escrow until you confirm delivery.", "success");
-      },
-      onCancel: () => setEscrowFeedback("Checkout closed. Nothing was charged.")
-    });
-  } catch (error) {
-    setEscrowFeedback(error.message || "Could not start Paystack checkout. Please try again.");
-  }
-};
-
-window.confirmEscrowRelease = async () => {
-  if (!currentUser) {
-    showToast("Sign In Required", "Sign in with the account that paid for this order.", "error");
-    window.openAuth(true);
-    return;
-  }
-  const orderId = String(document.getElementById("escrow-confirm-order")?.value || "").trim();
-  const pin = String(document.getElementById("escrow-confirm-pin")?.value || "").trim();
-  if (!/^[A-Za-z0-9]{10,60}$/.test(orderId)) {
-    setEscrowFeedback("Enter the escrow order ID from your receipt.");
-    return;
-  }
-  if (!/^\d{4}$/.test(pin)) {
-    setEscrowFeedback("Enter the 4-digit release PIN shown after payment.");
-    return;
-  }
-  try {
-    const orderRef = doc(db, "escrow_orders", orderId);
-    const snapshot = await getDoc(orderRef);
-    if (!snapshot.exists()) {
-      setEscrowFeedback("No escrow order found with that ID.");
-      return;
-    }
-    const order = snapshot.data();
-    const status = normalizeEscrowStatus(order.status);
-    if (order.buyerUid !== currentUser.uid) {
-      setEscrowFeedback("This order belongs to a different account.");
-      return;
-    }
-    if (status === ESCROW_STATUS.DELIVERY_CONFIRMED) {
-      setEscrowFeedback("Delivery is already confirmed. SwiftFind will release the payout to the shop.", "success");
-      return;
-    }
-    if (status === ESCROW_STATUS.RELEASED) {
-      setEscrowFeedback("This order is already released and the shop has been paid.", "success");
-      return;
-    }
-    if (status !== ESCROW_STATUS.HELD) {
-      setEscrowFeedback(`This order is ${escrowStatusLabel(order.status)}.`);
-      return;
-    }
-    if (order.pinHash) {
-      const candidateHash = await sha256Hex(`${orderId}:${pin}`);
-      if (candidateHash !== order.pinHash) {
-        setEscrowFeedback("That PIN does not match this order. Check your receipt and try again.");
-        return;
-      }
-    }
-    await updateDoc(orderRef, {
-      status: ESCROW_STATUS.DELIVERY_CONFIRMED,
-      buyerConfirmedAt: serverTimestamp()
-    });
-    clearPendingEscrow();
-    setEscrowFeedback("Delivery confirmed. The shop will be paid out by SwiftFind.", "success");
-    document.getElementById("escrow-confirm-panel")?.classList.add("hidden");
-  } catch (error) {
-    setEscrowFeedback(error.message || "Could not confirm this order. Please try again.");
-  }
-};
-
-function escrowStatusLabel(status) {
-  return {
-    [ESCROW_STATUS.HELD]: "HELD_IN_ESCROW · money held",
-    [ESCROW_STATUS.DELIVERY_CONFIRMED]: "DELIVERY_CONFIRMED · payout due",
-    [ESCROW_STATUS.RELEASED]: "RELEASED · paid to vendor"
-  }[normalizeEscrowStatus(status)] || status || "unknown";
-}
-
-function escrowStatusPill(status) {
-  const normalized = normalizeEscrowStatus(status);
-  if (normalized === ESCROW_STATUS.RELEASED) return "bg-slate-100 text-slate-700";
-  if (normalized === ESCROW_STATUS.DELIVERY_CONFIRMED) return "bg-emerald-100 text-emerald-800";
-  return "bg-amber-100 text-amber-800";
-}
-
-window.openEscrowTracking = (orderId = "") => {
-  const input = document.getElementById("escrow-track-id");
-  const normalized = String(orderId || "").trim();
-  if (input && normalized) input.value = normalized;
-  const feedback = document.getElementById("escrow-track-feedback");
-  if (feedback) feedback.classList.add("hidden");
-  document.getElementById("escrow-track-modal")?.classList.remove("hidden");
-  if (normalized) window.lookupEscrowOrder();
-};
-
-window.closeEscrowTracking = () => {
-  document.getElementById("escrow-track-modal")?.classList.add("hidden");
-};
-
-function renderEscrowTracking(order) {
-  const container = document.getElementById("escrow-track-result");
-  if (!container) return;
-  const status = normalizeEscrowStatus(order.status);
-  const itemAmount = Number(order.itemAmount ?? order.itemPriceNgn ?? 0);
-  const escrowFee = Number(order.escrowFee ?? order.feeNgn ?? escrowFeeFor(itemAmount));
-  const totalPaid = Number(order.totalPaid ?? order.totalNgn ?? itemAmount + escrowFee);
-  const createdLabel = Number.isFinite(timestampMillis(order.createdAt))
-    ? new Date(timestampMillis(order.createdAt)).toLocaleString("en-NG")
-    : "Just now";
-  const steps = [
-    { key: ESCROW_STATUS.HELD, label: "Buyer locked funds" },
-    { key: ESCROW_STATUS.DELIVERY_CONFIRMED, label: "Delivery confirmed" },
-    { key: ESCROW_STATUS.RELEASED, label: "Funds released to vendor" }
-  ];
-  const orderIndex = steps.findIndex(step => step.key === status);
-  container.innerHTML = `
-    <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-      <div class="flex items-center justify-between gap-2">
-        <p class="text-xs font-extrabold text-slate-900">${escapeHtml(order.businessName || "Escrow order")}</p>
-        <span class="rounded-full px-2 py-0.5 text-[10px] font-extrabold ${escrowStatusPill(order.status)}">${escapeHtml(escrowStatusLabel(order.status))}</span>
-      </div>
-      <p class="mt-1 break-all text-[10px] text-slate-500">Tracking ID ${escapeHtml(order.trackingId || order.orderId || order.id)} · Paystack ${escapeHtml(order.paystackReference || "n/a")}</p>
-      <p class="mt-1 text-[10px] text-slate-500">Paid ${escapeHtml(createdLabel)}</p>
-      <dl class="mt-2 space-y-1 text-[11px] text-slate-700">
-        <div class="flex justify-between"><dt>Item amount</dt><dd class="font-bold">${formatNaira(itemAmount)}</dd></div>
-        <div class="flex justify-between"><dt>Escrow fee</dt><dd class="font-bold">${formatNaira(escrowFee)}</dd></div>
-        <div class="flex justify-between border-t border-slate-200 pt-1"><dt>Total paid</dt><dd class="font-extrabold">${formatNaira(totalPaid)}</dd></div>
-      </dl>
-      ${order.deliveryDetails ? `<p class="mt-2 text-[11px] text-slate-600"><span class="font-bold">Delivery:</span> ${escapeHtml(order.deliveryDetails)}</p>` : ""}
-      <ol class="mt-2 space-y-1 text-[10px] font-bold">
-        ${steps.map((step, index) => `<li class="${index <= orderIndex ? "text-emerald-700" : "text-slate-400"}">${index <= orderIndex ? "✅" : "○"} ${escapeHtml(step.label)}</li>`).join("")}
-      </ol>
-      ${status === ESCROW_STATUS.HELD
-        ? `<button type="button" onclick="confirmEscrowDelivery('${escapeHtml(order.id)}')" class="mt-3 w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700">Confirm Delivery</button>
-           <p class="mt-1 text-center text-[10px] text-slate-500">Only tap this after the item or service has been delivered as agreed.</p>`
-        : status === ESCROW_STATUS.DELIVERY_CONFIRMED
-          ? '<p class="mt-3 rounded-lg bg-emerald-50 px-2 py-1.5 text-center text-[10px] font-bold text-emerald-800">Delivery confirmed. SwiftFind is releasing the payout to the vendor.</p>'
-          : '<p class="mt-3 rounded-lg bg-slate-100 px-2 py-1.5 text-center text-[10px] font-bold text-slate-700">Payout released. This escrow order is closed.</p>'}
-    </div>
-  `;
-}
-
-window.lookupEscrowOrder = async () => {
-  const orderId = String(document.getElementById("escrow-track-id")?.value || "").trim();
-  const feedback = document.getElementById("escrow-track-feedback");
-  const showFeedback = (message, tone = "error") => {
-    if (!feedback) return;
-    feedback.textContent = message;
-    feedback.className = `mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold ${
-      tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
-    }`;
-    feedback.classList.remove("hidden");
-  };
-  if (!/^[A-Za-z0-9]{10,60}$/.test(orderId)) {
-    showFeedback("Enter the escrow tracking ID from your receipt.");
-    return;
-  }
-  if (!currentUser) {
-    showFeedback("Sign in with the account that paid for this order.");
-    window.openAuth(false);
-    return;
-  }
-  try {
-    const snapshot = await getDoc(doc(db, "escrow_orders", orderId));
-    if (!snapshot.exists()) {
-      showFeedback("No escrow order found with that tracking ID.");
-      return;
-    }
-    const order = { id: snapshot.id, ...snapshot.data() };
-    if (isAuthorizedAdmin(currentUser) || order.buyerUid === currentUser.uid) {
-      renderEscrowTracking(order);
-      showFeedback("Order loaded.", "success");
-    } else {
-      showFeedback("This escrow order belongs to a different buyer account.");
-    }
-  } catch (error) {
-    showFeedback(error.message || "Could not load this escrow order.");
-  }
-};
-
-window.confirmEscrowDelivery = async (orderId) => {
-  const feedback = document.getElementById("escrow-track-feedback");
-  const showFeedback = (message, tone = "error") => {
-    if (!feedback) return;
-    feedback.textContent = message;
-    feedback.className = `mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold ${
-      tone === "success" ? "bg-emerald-50 text-emerald-800 border border-emerald-200" : "bg-red-50 text-red-700 border border-red-200"
-    }`;
-    feedback.classList.remove("hidden");
-  };
-  if (!currentUser) {
-    window.openAuth(false);
-    return;
-  }
-  try {
-    const orderRef = doc(db, "escrow_orders", orderId);
-    const snapshot = await getDoc(orderRef);
-    if (!snapshot.exists()) {
-      showFeedback("No escrow order found with that tracking ID.");
-      return;
-    }
-    const order = snapshot.data();
-    if (order.buyerUid !== currentUser.uid) {
-      showFeedback("Only the buyer who paid can confirm delivery.");
-      return;
-    }
-    const status = normalizeEscrowStatus(order.status);
-    if (status !== ESCROW_STATUS.HELD) {
-      showFeedback(`This order is ${escrowStatusLabel(order.status)}.`, status === ESCROW_STATUS.RELEASED ? "success" : "error");
-      return;
-    }
-    await updateDoc(orderRef, {
-      status: ESCROW_STATUS.DELIVERY_CONFIRMED,
-      buyerConfirmedAt: serverTimestamp()
-    });
-    clearPendingEscrow();
-    renderEscrowTracking({ id: orderId, ...order, status: ESCROW_STATUS.DELIVERY_CONFIRMED });
-    showFeedback("Delivery confirmed. SwiftFind will release the payout to the vendor.", "success");
-    window.renderLiveDirectory();
-  } catch (error) {
-    showFeedback(error.message || "Could not confirm delivery for this order.");
-  }
-};
-
-window.renderAdminEscrowPayouts = async function () {
-  if (!isAuthorizedAdmin(currentUser)) return;
-  const container = document.getElementById("admin-escrow-payouts");
-  if (!container) return;
-  try {
-    const [snapshot, requestsSnap, kycSnap] = await Promise.all([
-      getDocs(query(
-        collection(db, "escrow_orders"),
-        where("status", "in", [
-          ESCROW_STATUS.HELD,
-          ESCROW_STATUS.DELIVERY_CONFIRMED,
-          "paid_in_escrow",
-          "ready_for_payout"
-        ]),
-        limit(40)
-      )),
-      getDocs(query(
-        collection(db, "payout_requests"),
-        where("status", "==", "pending_admin_release"),
-        limit(100)
-      )).catch(() => ({ docs: [] })),
-      getDocs(collection(db, "seller_kyc")).catch(() => ({ docs: [] }))
-    ]);
-    const payoutRequests = new Map(requestsSnap.docs.map(item => [item.id, item.data()]));
-    const kycBySeller = new Map(kycSnap.docs.map(item => [item.id, item.data()]));
-    const orders = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
-      .sort((a, b) => timestampMillis(b.createdAt) - timestampMillis(a.createdAt));
-    if (!orders.length) {
-      container.innerHTML = `<p class="text-xs text-slate-500 py-2">No escrow orders are waiting for payout.</p>`;
-      return;
-    }
-    container.innerHTML = orders.map((order) => {
-      const request = payoutRequests.get(order.id);
-      const kyc = kycBySeller.get(order.buyerUid) || kycBySeller.get(order.vendorId) || kycBySeller.get(order.businessId);
-      const bankCode = request?.bank_code || kyc?.payout_bank_code || "";
-      const accountNumber = String(request?.account_number || kyc?.payout_account_number || "");
-      const accountName = request?.account_name || kyc?.payout_account_name || request?.verified_full_name || kyc?.verified_full_name || "";
-      const bankLabel = bankCode && accountNumber
-        ? `Payout bank: ${escapeHtml(bankCode)} ****${escapeHtml(accountNumber.slice(-4))} · ${escapeHtml(accountName || "name on file")}`
-        : "Vendor payout bank details missing — complete the payout gate first.";
-      const status = normalizeEscrowStatus(order.status);
-      return `
-      <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div class="min-w-0">
-          <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(order.businessName || "Shop")} · ${escapeHtml(order.businessCity || "")}</div>
-          <div class="text-[11px] text-slate-500">Item ${formatNaira(order.itemAmount ?? order.itemPriceNgn)} · fee ${formatNaira(order.escrowFee ?? order.feeNgn)} · total ${formatNaira(order.totalPaid ?? order.totalNgn)}</div>
-          <div class="text-[10px] font-bold ${escrowStatusPill(order.status)} inline-block rounded-full px-2 py-0.5">${escapeHtml(escrowStatusLabel(order.status))}</div>
-          <div class="text-[10px] ${bankCode ? "text-emerald-700" : "text-amber-700"}">${bankLabel}</div>
-          <div class="text-[10px] text-slate-400">Order ${escapeHtml(order.id)} · buyer ${escapeHtml(order.buyerEmail || "")} · ref ${escapeHtml(order.paystackReference || "")}</div>
-          ${request ? '<div class="text-[10px] text-emerald-700">NIN slip + selfie on file for this payout.</div>' : ""}
-        </div>
-        ${status === ESCROW_STATUS.DELIVERY_CONFIRMED
-          ? `<button type="button" onclick="markEscrowReleased('${escapeHtml(order.id)}')" class="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Mark Released</button>`
-          : `<span class="text-[10px] font-bold text-amber-700">Awaiting buyer delivery confirmation</span>`}
-      </div>`;
-    }).join("");
-  } catch (error) {
-    container.innerHTML = `<p class="text-xs text-rose-600">Could not load escrow orders: ${escapeHtml(error.message)}</p>`;
-  }
-};
-
-window.markEscrowReleased = async (orderId) => {
-  if (!isAuthorizedAdmin(currentUser)) return;
-  try {
-    const orderRef = doc(db, "escrow_orders", orderId);
-    const snapshot = await getDoc(orderRef);
-    if (!snapshot.exists()) throw new Error("This escrow order no longer exists.");
-    const order = snapshot.data();
-    await updateDoc(orderRef, {
-      status: ESCROW_STATUS.RELEASED,
-      releasedAt: serverTimestamp()
-    });
-    const requestRef = doc(db, "payout_requests", orderId);
-    const requestSnap = await getDoc(requestRef);
-    if (requestSnap.exists()) {
-      await updateDoc(requestRef, {
-        status: "released",
-        reviewedAt: serverTimestamp(),
-        paidAt: serverTimestamp(),
-        adminNote: "Released from the SwiftFind escrow release center"
-      });
-    }
-    if (order.businessId) {
-      const businessRef = doc(db, "businesses", order.businessId);
-      const businessSnap = await getDoc(businessRef);
-      if (businessSnap.exists()) {
-        const business = businessSnap.data();
-        const completed = Number(business.completed_escrow_count || 0) + 1;
-        await updateDoc(businessRef, {
-          completed_escrow_count: completed,
-          trust_status: completed >= 3 ? "verified" : (business.trust_status || "probation"),
-          last_completed_escrow_at: serverTimestamp()
-        });
-      }
-    }
-    showToast("Payout Released", "The seller payout was recorded, marked RELEASED and the public escrow ledger was updated.");
-    window.renderAdminEscrowPayouts();
-    window.renderLiveDirectory();
-  } catch (error) {
-    showToast("Could Not Release Payout", error.message, "error");
-  }
-};
-
-window.markEscrowPaidOut = window.markEscrowReleased;
-
 function readPendingClaim() {
   try {
     const raw = localStorage.getItem(CLAIM_REQUEST_KEY);
@@ -7696,73 +5659,6 @@ function clearPendingClaim() {
   }
 }
 
-function normalizeClaimPaymentSettings(data = {}) {
-  const numberOr = (value, fallback) => {
-    const parsed = Number(value);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
-  };
-  return {
-    paystackPaymentLink: isValidHttpsUrl(data.paystackPaymentLink) ? data.paystackPaymentLink : "",
-    flutterwavePaymentLink: isValidHttpsUrl(data.flutterwavePaymentLink) ? data.flutterwavePaymentLink : "",
-    bankName: String(data.bankName || "").slice(0, 120),
-    bankAccountName: String(data.bankAccountName || "").slice(0, 120),
-    bankAccountNumber: String(data.bankAccountNumber || "").replace(/[^0-9]/g, "").slice(0, 20),
-    paymentNote: String(data.paymentNote || DEFAULT_CLAIM_PAYMENT_SETTINGS.paymentNote).slice(0, 500),
-    verifiedBadgePriceNgn: numberOr(data.verifiedBadgePriceNgn, DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn),
-    featuredBadgePriceNgn: numberOr(data.featuredBadgePriceNgn, DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn)
-  };
-}
-
-async function loadClaimPaymentSettings({ force = false } = {}) {
-  if (claimPaymentSettings && !force) return claimPaymentSettings;
-  try {
-    const snapshot = await getDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC));
-    claimPaymentSettings = normalizeClaimPaymentSettings(snapshot.exists() ? snapshot.data() : {});
-  } catch (error) {
-    console.warn("Could not load claim payment settings:", error);
-    claimPaymentSettings = normalizeClaimPaymentSettings({});
-  }
-  window.renderClaimPaymentInstructions?.();
-  return claimPaymentSettings;
-}
-
-function claimPlanPriceNgn(plan, settings = claimPaymentSettings || DEFAULT_CLAIM_PAYMENT_SETTINGS) {
-  if (plan === "featured_badge") return Number(settings.featuredBadgePriceNgn) || DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn;
-  if (plan === "verified_badge") return Number(settings.verifiedBadgePriceNgn) || DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn;
-  return 0;
-}
-
-window.renderClaimPaymentInstructions = () => {
-  const container = document.getElementById("claim-payment-instructions");
-  if (!container) return;
-  const plan = document.getElementById("claim-plan")?.value || "free_claim";
-  const settings = claimPaymentSettings || normalizeClaimPaymentSettings({});
-  if (plan === "free_claim") {
-    container.innerHTML = `<p class="text-[11px] font-semibold text-emerald-800">Free claim: ₦0. Your profile and Trust Card stay free forever; the badge is optional.</p>`;
-    return;
-  }
-  const price = claimPlanPriceNgn(plan, settings);
-  const links = [
-    settings.paystackPaymentLink
-      ? `<a href="${escapeHtml(settings.paystackPaymentLink)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-sky-600 px-3 py-2 text-[11px] font-bold text-white">Pay with Paystack</a>`
-      : "",
-    settings.flutterwavePaymentLink
-      ? `<a href="${escapeHtml(settings.flutterwavePaymentLink)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-orange-600 px-3 py-2 text-[11px] font-bold text-white">Pay with Flutterwave</a>`
-      : ""
-  ].filter(Boolean).join("");
-  const bank = settings.bankName || settings.bankAccountNumber
-    ? `<p class="mt-2 text-[11px] text-slate-700"><strong>Bank transfer:</strong> ${escapeHtml(settings.bankName || "Bank")} · ${escapeHtml(settings.bankAccountName || "Account name pending")} · <span class="font-mono font-bold">${escapeHtml(settings.bankAccountNumber || "Number pending")}</span></p>`
-    : "";
-  container.innerHTML = `
-    <div class="space-y-2">
-      <p class="text-[11px] font-bold text-slate-900">${escapeHtml((CLAIM_PLANS.find(item => item.id === plan) || CLAIM_PLANS[1]).label)} · ₦${price.toLocaleString("en-NG")}</p>
-      ${links ? `<div class="flex flex-wrap gap-2">${links}</div>` : `<p class="text-[11px] font-semibold text-amber-800">Payment link is being configured. Pay to the bank details below and paste your reference.</p>`}
-      ${bank}
-      <p class="text-[10px] text-slate-500">${escapeHtml(settings.paymentNote)}</p>
-    </div>
-  `;
-};
-
 async function submitClaimRequest(payload) {
   if (!currentUser || !payload?.businessId) return false;
   const phone = sanitizeInternationalPhone(payload.claimantPhone);
@@ -7771,12 +5667,6 @@ async function submitClaimRequest(payload) {
   const claimantName = String(payload.claimantName || payload.name || "").trim().slice(0, 120);
   if (claimantName.length < 2) throw new Error("Enter the name of the person claiming this listing.");
   const claimantRole = CLAIM_ROLES.some(item => item.id === payload.claimantRole) ? payload.claimantRole : "owner";
-  const claimPlan = CLAIM_PLANS.some(item => item.id === payload.claimPlan) ? payload.claimPlan : "free_claim";
-  const paymentReference = String(payload.paymentReference || "").trim().slice(0, 200);
-  const paymentProofUrl = String(payload.paymentProofUrl || "").trim().slice(0, 500);
-  if (paymentProofUrl && !isValidHttpsUrl(paymentProofUrl)) {
-    throw new Error("Payment proof link must start with https://.");
-  }
   const existing = await getDocs(query(
     collection(db, "claim_requests"),
     where("claimantUid", "==", currentUser.uid),
@@ -7793,9 +5683,7 @@ async function submitClaimRequest(payload) {
     claimantRole,
     claimantEmail: String(currentUser.email || "").slice(0, 160),
     claimantPhone: phone,
-    claimPlan,
-    paymentReference,
-    paymentProofUrl,
+    claimType: "free_verification",
     message: String(payload.message || "").slice(0, 400),
     cacDocumentUrl: String(payload.cacDocumentUrl || "").slice(0, 500),
     status: "pending",
@@ -7836,10 +5724,6 @@ window.startBusinessClaim = async (businessId, name, hub, category) => {
   }, 250);
 };
 
-function claimPlanLabel(plan) {
-  return (CLAIM_PLANS.find(item => item.id === plan) || CLAIM_PLANS[0]).label;
-}
-
 function claimRoleLabel(role) {
   return (CLAIM_ROLES.find(item => item.id === role) || CLAIM_ROLES[0]).label;
 }
@@ -7861,10 +5745,7 @@ window.renderAdminClaimRequests = async function () {
     container.innerHTML = snapshot.docs.map((item) => {
       const request = item.data();
       const phone = formatWhatsApp(request.claimantPhone || "");
-      const planLabel = claimPlanLabel(request.claimPlan || "free_claim");
-      const paymentLine = request.paymentReference
-        ? ` · Ref: <span class="font-mono">${escapeHtml(request.paymentReference)}</span>`
-        : "";
+      const planLabel = "Free verification request";
       return `
         <div class="rounded-xl border border-slate-200 bg-white p-3">
           <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
@@ -7872,7 +5753,7 @@ window.renderAdminClaimRequests = async function () {
               <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(request.businessName || "Listing")}</div>
               <div class="mt-0.5 text-[11px] text-slate-600">${escapeHtml(request.claimantName || "Name not supplied")} · ${escapeHtml(claimRoleLabel(request.claimantRole || "owner"))}${phone ? ` · <a href="https://wa.me/${phone}" target="_blank" rel="noopener noreferrer" class="font-semibold text-emerald-700 underline">WhatsApp</a>` : ""}</div>
               <div class="text-[11px] text-slate-500 truncate">${escapeHtml(request.claimantEmail || "")} · listing ${escapeHtml(request.businessId || "")}</div>
-              <div class="mt-1 text-[11px] font-semibold text-amber-800">${escapeHtml(planLabel)}${paymentLine}${request.paymentProofUrl ? ` · <a href="${escapeHtml(request.paymentProofUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline">Payment proof</a>` : ""}</div>
+              <div class="mt-1 text-[11px] font-semibold text-emerald-800">${escapeHtml(planLabel)} · no payment</div>
               ${request.message ? `<div class="mt-1 text-[11px] text-slate-600">${escapeHtml(request.message)}</div>` : ""}
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
@@ -7897,8 +5778,6 @@ window.approveClaimRequest = async (requestId, businessId, claimantUid, grantBad
     if (!businessSnap.exists()) throw new Error("That listing no longer exists.");
     const business = businessSnap.data();
     const claimSnap = await getDoc(doc(db, "claim_requests", requestId));
-    const claimData = claimSnap.exists() ? claimSnap.data() : {};
-    const featured = claimData.claimPlan === "featured_badge" && grantBadge !== false;
     const now = Date.now();
     const type = verificationTypeOf(business);
     const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
@@ -7921,16 +5800,9 @@ window.approveClaimRequest = async (requestId, businessId, claimantUid, grantBad
       verificationLevel: tier2 ? "tier_2" : "tier_1",
       verification_type: type,
       cacVerified: type === VERIFICATION_TYPES.CAC,
-      topVerifiedPaymentStatus: "claim_approved",
-      topVerifiedPaymentAt: serverTimestamp(),
-      topVerifiedGrantedBy: currentUser.email || currentUser.uid,
-      trust_status: "verified",
-      ...(featured ? {
-        featured: true,
-        isFeatured: true,
-        featuredSince: Timestamp.fromMillis(now),
-        featuredUntil: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS)
-      } : {})
+      verificationSource: "admin_claim_approval",
+      verifiedGrantedBy: currentUser.email || currentUser.uid,
+      trust_status: "verified"
     };
     await updateDoc(businessRef, {
       ownerUid: claimantUid,
@@ -7979,7 +5851,6 @@ window.dismissClaimRequest = async (requestId) => {
 };
 
 loadProductSearchIndex();
-document.getElementById("escrow-item-price")?.addEventListener("input", updateEscrowSummary);
 
 document.getElementById("buyer-request-city")?.addEventListener("change", updateBuyerRequestCityLabel);
 document.getElementById("buyer-request-modal")?.addEventListener("click", (event) => {

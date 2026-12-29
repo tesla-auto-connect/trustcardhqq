@@ -48,10 +48,10 @@ function loadOwnerHelpers(names, extraSandbox = {}) {
   return sandbox;
 }
 
-test("claim requests capture the owner, role, WhatsApp and optional payment proof", async () => {
+test("claim requests capture the owner, role, WhatsApp and are always free", async () => {
   const owner = readRepoFile("owner.js");
   const names = [
-    "CLAIM_ROLES", "CLAIM_PLANS", "sanitizeNigerianPhone", "sanitizeInternationalPhone",
+    "CLAIM_ROLES", "sanitizeNigerianPhone", "sanitizeInternationalPhone",
     "isValidNigerianMobile", "NIGERIAN_MOBILE_PREFIXES", "isValidHttpsUrl", "submitClaimRequest"
   ];
   const added = [];
@@ -76,9 +76,6 @@ test("claim requests capture the owner, role, WhatsApp and optional payment proo
     claimantName: "Ama Mensah",
     claimantRole: "manager",
     claimantPhone: "+233 20 123 4567",
-    claimPlan: "verified_badge",
-    paymentReference: "PSK-123456789",
-    paymentProofUrl: "https://paystack.com/receipt/PSK-123456789",
     cacDocumentUrl: "",
     message: "I manage this shop."
   });
@@ -88,27 +85,30 @@ test("claim requests capture the owner, role, WhatsApp and optional payment proo
   assert.equal(added[0].payload.claimantName, "Ama Mensah");
   assert.equal(added[0].payload.claimantRole, "manager");
   assert.equal(added[0].payload.claimantPhone, "233201234567", "international WhatsApp numbers are stored in E.164 digits");
-  assert.equal(added[0].payload.claimPlan, "verified_badge");
-  assert.equal(added[0].payload.paymentReference, "PSK-123456789");
-  assert.equal(added[0].payload.paymentProofUrl, "https://paystack.com/receipt/PSK-123456789");
+  assert.equal(added[0].payload.claimType, "free_verification");
+  assert.equal(added[0].payload.paymentReference, undefined);
+  assert.equal(added[0].payload.paymentProofUrl, undefined);
   assert.equal(added[0].payload.status, "pending");
   assert.equal(added[0].payload.verificationStatus, "client_submitted");
 });
 
-test("the claim form and admin payment settings are present in the page", () => {
+test("the claim form is free and the admin payment settings are gone", () => {
   const index = readRepoFile("index.html");
+  for (const id of ["claim-name", "claim-role", "claim-phone", "claim-cac-url", "claim-verify-feedback"]) {
+    assert.match(index, new RegExp(`id="${id}"`), `index.html must contain #${id}`);
+  }
+  assert.match(index, /Submit Free Claim \/ Verification Request/);
+  assert.match(index, /No payment, card, bank transfer or checkout is required/);
   for (const id of [
-    "claim-name", "claim-role", "claim-phone", "claim-plan",
-    "claim-payment-reference", "claim-payment-proof", "claim-payment-instructions",
+    "claim-plan", "claim-payment-reference", "claim-payment-proof", "claim-payment-instructions",
     "admin-paystack-link", "admin-flutterwave-link", "admin-bank-name",
     "admin-bank-account-name", "admin-bank-account-number",
     "admin-payment-note", "admin-verified-price", "admin-featured-price",
     "admin-payment-settings-feedback"
   ]) {
-    assert.match(index, new RegExp(`id="${id}"`), `index.html must contain #${id}`);
+    assert.doesNotMatch(index, new RegExp(`id="${id}"`), `index.html must not contain #${id}`);
   }
-  assert.match(index, /Submit Claim \/ Verification Request/);
-  assert.match(index, /Save Claim Payment Settings/);
+  assert.doesNotMatch(index, /Save Claim Payment Settings/);
 });
 
 test("one-click approval claims the listing and turns on the verified badge", () => {
@@ -134,8 +134,8 @@ test("one-click approval claims the listing and turns on the verified badge", ()
   }
   assert.match(owner, /Approve Claim \/ Verify/);
   assert.match(owner, /reviewedBy:/);
-  assert.match(approve, /claimData\.claimPlan === "featured_badge"/);
-  assert.match(approve, /featuredUntil: Timestamp\.fromMillis/);
+  assert.doesNotMatch(approve, /featuredUntil/);
+  assert.doesNotMatch(approve, /topVerifiedPaymentStatus/);
 });
 
 test("the WhatsApp outreach queue filters by country, city, category and status", () => {

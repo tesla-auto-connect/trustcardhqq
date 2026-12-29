@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=51">
+    <link rel="modulepreload" href="/owner.js?v=52">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -84,22 +84,22 @@
 
     <!-- BUYER-FIRST HERO: verification is a necessity, not an upsell -->
     <section id="buyer-hero" class="overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-[#0B132B] via-[#122a45] to-[#0d3b2e] p-6 text-white shadow-lg" aria-labelledby="hero-headline">
-      <p class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-emerald-300">Buyer protection first</p>
-      <h1 id="hero-headline" class="mt-2 text-2xl font-extrabold leading-tight sm:text-3xl">Verify Any Vendor Before You Transfer Money</h1>
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-emerald-300">Free verified directory</p>
+      <h1 id="hero-headline" class="mt-2 text-2xl font-extrabold leading-tight sm:text-3xl">Find Trusted Local Businesses Across Africa</h1>
       <p id="hero-subheadline" class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-200">
-        Don't send funds to strangers—check their SwiftFind Trust Card or lock payment in Escrow. Every shop profile shows when the vendor was verified, how many escrow deals they have completed, and whether the badge is still live.
+        Browse free business listings, check each shop's Trust Card, and contact the owner directly on WhatsApp. Claiming a listing and the Verified badge are both free and reviewed by an admin.
       </p>
       <div class="mt-4 flex flex-col gap-2 sm:flex-row">
         <button id="hero-primary-cta" type="button" onclick="startBuyerSafetySearch()" class="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-extrabold text-slate-950 shadow transition hover:bg-emerald-400">
           Find a Verified Vendor
         </button>
-        <button type="button" onclick="openEscrowExplainer()" class="rounded-xl border border-emerald-300/70 bg-white/5 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-white/10">
-          See how Escrow protects you
+        <button type="button" onclick="startAddBusinessFlow()" class="rounded-xl border border-emerald-300/70 bg-white/5 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-white/10">
+          Claim Your Business Free
         </button>
       </div>
       <ul class="mt-4 grid grid-cols-1 gap-2 text-[11px] font-semibold text-slate-200 sm:grid-cols-3">
-        <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">🛡️ Funds held until you confirm delivery</li>
         <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">✅ Verified-since date on every shop</li>
+        <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">💬 Direct WhatsApp contact, no middleman</li>
         <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">⚠️ Suspended vendors are clearly flagged</li>
       </ul>
     </section>
@@ -140,20 +140,6 @@
       </div>
     </section>
 
-    <section id="scarcity-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#101828] via-[#1b2a41] to-[#233a54] p-5 text-white shadow-lg" aria-labelledby="scarcity-banner-headline">
-      <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">Top Featured slots · live counter</p>
-          <h2 id="scarcity-banner-headline" class="mt-1 text-lg font-extrabold">0 of 3 Top Featured Spots Claimed — 3 Spots Left</h2>
-          <p id="scarcity-banner-copy" class="mt-1 max-w-xl text-xs text-slate-300">Only three Top Featured slots exist for this category in this city.</p>
-          <div id="scarcity-banner-dots" class="mt-2 flex items-center gap-1.5" aria-hidden="true"></div>
-        </div>
-        <button type="button" onclick="openVerifyModal()" class="shrink-0 rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 shadow transition hover:bg-amber-300">
-          Claim a Top Featured Slot →
-        </button>
-      </div>
-    </section>
-
     <!-- Live Directory Section -->
     <div>
       <div class="flex items-center justify-between mb-3">
@@ -162,34 +148,6 @@
       <div id="directory-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
       <button id="load-more-btn" type="button" onclick="loadMoreListings()" class="hidden mx-auto mt-5 bg-white border border-slate-300 text-slate-700 font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm hover:bg-slate-50">
         Load More
-      </button>
-    </div>
-
-    <!-- SERVICES LINK (cards live on /services) -->
-    <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-center">
-      <p class="text-sm font-extrabold text-blue-950">Need a website, Google Maps setup or a physical shop inspection?</p>
-      <p class="mt-1 text-xs text-blue-800">These optional vendor services now live on their own page so the directory stays focused on browsing businesses and products.</p>
-      <a href="/services" onclick="event.preventDefault(); history.pushState({}, '', '/services'); initializeDirectoryRouting(); showView('services')" class="mt-3 inline-block rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800">View vendor services →</a>
-    </div>
-
-    <!-- ★ TOP FEATURED PLACEMENT CARD -->
-    <div class="bg-white rounded-3xl border-2 border-blue-600 p-6 shadow-md max-w-xl mx-auto">
-      <p class="text-sm font-extrabold text-slate-900 mb-1">★ Top Featured Placement</p>
-      <div class="flex items-baseline gap-1.5 mb-3">
-        <span class="text-3xl font-extrabold text-slate-900">Featured</span>
-        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/month)</span>
-      </div>
-      <p class="text-xs text-slate-600 leading-relaxed mb-4">
-        Pin your business above standard listings in your city to capture urgent leads first.
-      </p>
-      <ul class="text-xs text-slate-700 space-y-2.5 mb-6">
-        <li>✓ Pinned #1 above standard listings</li>
-        <li>✓ ★ Top Featured badge pinned above standard listings</li>
-        <li>✓ Highlighted border for higher clicks</li>
-        <li>✓ Priority visibility in search results</li>
-      </ul>
-      <button type="button" onclick="openVerifyModal()" class="block text-center w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3.5 rounded-xl shadow transition">
-        Get ★ Top Featured →
       </button>
     </div>
 
@@ -212,9 +170,9 @@
       </details>
 
       <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Verified badge or ★ Top Featured placement?</summary>
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Verified badge?</summary>
         <p class="text-xs text-slate-600 mt-2 leading-relaxed">
-          Claim your listing free, then submit CAC details or a live shop video for admin verification. The Verified badge is never sold. Separately, you can buy 30 days of ★ Top Featured placement for ₦5,000 through Paystack to pin your shop above standard listings in its city and category.
+          Claim your listing free, then submit CAC details or a live shop video for admin review. The Verified badge is always free, is never sold, and is granted or revoked manually by an admin based on business authenticity.
         </p>
       </details>
     </div>
@@ -223,9 +181,9 @@
   <!-- VIEW 1B: PRODUCTS FEED -->
   <main id="view-feed" class="hidden max-w-5xl mx-auto px-4 py-6 space-y-5">
     <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg">
-      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">Buyer marketplace · escrow protected</p>
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">Free buyer marketplace</p>
       <h1 class="mt-1 text-lg font-extrabold">Products &amp; Services Feed</h1>
-      <p class="mt-1 max-w-2xl text-xs text-slate-300">Browse active items from verified sellers across Nigeria and Africa. Pay via SwiftFind Escrow to hold your money until you confirm delivery.</p>
+      <p class="mt-1 max-w-2xl text-xs text-slate-300">Browse active items from sellers across Nigeria and Africa, then contact the seller directly on WhatsApp.</p>
     </div>
 
     <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -247,62 +205,10 @@
   </main>
 
   <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
-    <!-- SERVICES MOVED OFF THE HOMEPAGE -->
-    <section id="view-services" class="hidden max-w-3xl mx-auto px-4 py-8 space-y-5">
-      <div class="flex items-center justify-between gap-3">
-        <div>
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-blue-700">SwiftFind vendor services</p>
-          <h1 class="mt-1 text-2xl font-extrabold text-slate-900">Get your business online and easier to trust</h1>
-          <p class="mt-1 text-sm text-slate-600">Optional paid add-ons for vendors. Claiming your listing, adding products and receiving WhatsApp leads stay free.</p>
-        </div>
-        <button type="button" onclick="showView('home')" class="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700">Back to directory</button>
-      </div>
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
-        <div>
-          <h3 class="font-extrabold text-base text-slate-900 mb-2">Custom Business Website</h3>
-          <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            Get your own fast, mobile-ready website with a <strong>.com.ng</strong> domain and direct WhatsApp order routing. Fixed package: ₦35,000.
-          </p>
-        </div>
-        <button type="button" onclick="openServiceRequest('Custom .com.ng Website')" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
-          Order website
-        </button>
-      </div>
-
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
-        <div>
-          <span class="text-[11px] font-extrabold text-amber-600 uppercase tracking-wide">TRUST BADGE • ONE-TIME</span>
-          <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Physical Shop Verification</h3>
-          <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            We inspect your physical store/office and CAC details in your city so distant buyers trust you immediately. One-time inspection: ₦20,000.
-          </p>
-        </div>
-        <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3 rounded-xl transition">
-          Request verification
-        </button>
-      </div>
-
-      <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
-        <div>
-          <span class="text-[11px] font-extrabold text-blue-600 uppercase tracking-wide">LOCAL SEO & SALES</span>
-          <h3 class="font-extrabold text-base text-slate-900 mt-1 mb-2">Google Maps & WhatsApp Catalog</h3>
-          <p class="text-xs text-slate-600 leading-relaxed mb-5">
-            Appear on Google Maps searches in your city and turn your WhatsApp into an automated product catalog. Fixed package: ₦15,000.
-          </p>
-        </div>
-        <button type="button" onclick="openServiceRequest('Google Maps & WhatsApp Catalog Setup')" class="w-full bg-[#0B132B] hover:bg-slate-800 text-white font-bold text-sm py-3 rounded-xl text-center block transition">
-          Book Setup →
-        </button>
-      </div>
-    </div>
-
-    </section>
-
   <section id="view-auth" class="hidden max-w-md mx-auto px-4 py-10">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6">
       <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-1" id="auth-title">Create Business Account</h2>
-      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can edit your shop anytime, add products, or upgrade to ★ Top Featured placement.</p>
+      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can claim your shop, edit details and add products.</p>
 
       <form onsubmit="handleEmailAuth(event)" class="space-y-4 mt-6">
         <input id="auth-email" type="email" required placeholder="Your email address" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
@@ -331,15 +237,6 @@
         <button onclick="showView('home')" class="px-3.5 py-2 text-xs font-semibold border border-slate-300 bg-white rounded-xl">Back to Home</button>
         <button onclick="logoutUser()" class="px-3.5 py-2 text-xs font-semibold text-red-600 border border-red-200 bg-white rounded-xl">Log Out</button>
       </div>
-    </div>
-
-    <div class="bg-amber-50 border border-amber-300 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-      <div>
-        <span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ TOP FEATURED</span>
-        <span class="text-xs font-semibold text-amber-800 ml-2" id="verification-status-label">Standard Free Listing</span>
-        <h3 class="font-bold text-slate-900 text-sm mt-1">Stand out with ★ Top Featured Placement</h3>
-      </div>
-      <button id="upgrade-btn" onclick="openVerifyModal()" class="gold-badge font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">Upgrade to ★ Top Featured</button>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
@@ -372,9 +269,9 @@
     <div id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <p class="text-sm font-bold text-emerald-900">Referral rewards</p>
-        <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals · <span id="owner-referral-claimable">0</span> claimable. Every 15 unlocks a free 30-day badge.</p>
+        <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals · <span id="owner-referral-claimable">0</span> claimable. Every 15 verified referrals lets you request free priority admin verification.</p>
       </div>
-      <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Claim Free 30-Day ★ Top Featured Placement</button>
+      <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Request Free Priority Verification</button>
     </div>
 
     <section class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
@@ -397,18 +294,17 @@
         <div class="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2">
           <div>
             <span class="text-xs font-bold text-slate-900">Tier 2 · Physical Shop Inspected</span>
-            <p class="text-[10px] text-slate-600">One-time ₦20,000 Paystack checkout, then a shop address and preferred inspection window intake.</p>
+            <p class="text-[10px] text-slate-600">Admin-arranged physical inspection. Free and never required to claim your listing.</p>
           </div>
           <span id="owner-tier-2-status" class="ml-auto rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">Not inspected</span>
         </div>
       </div>
-      <button type="button" onclick="openServiceRequest('Physical Shop Verification')" class="mt-3 rounded-lg bg-amber-600 px-3 py-2 text-xs font-bold text-white">Book physical inspection</button>
     </section>
 
-    <!-- KYC + PAYOUT BANK LOCK (NIN identity, 17+ age gate, bank name match) -->
-    <section id="kyc-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Identity and payout verification">
+    <!-- KYC: NIN identity and 17+ age gate for product posting -->
+    <section id="kyc-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Identity verification">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-extrabold text-slate-900">Seller Identity &amp; Payout Verification</h2>
+        <h2 class="text-sm font-extrabold text-slate-900">Seller Identity Verification</h2>
         <span id="kyc-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Unverified</span>
       </div>
       <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Submit your 11-digit NIN, full name, date of birth, live selfie and NIMC NIN slip to unlock inventory posting. Sellers must be at least 17 years old.</p>
@@ -435,51 +331,18 @@
         <button id="kyc-submit-btn" type="submit" class="md:col-span-2 rounded-xl bg-[#0B132B] py-2.5 text-xs font-extrabold text-white hover:bg-slate-800">Save NIN KYC Submission</button>
       </form>
 
-      <div class="mt-4 border-t border-slate-100 pt-3">
-        <h3 class="text-xs font-extrabold text-slate-900">Payout bank account (locked to your NIN name)</h3>
-        <p id="payout-account-status" class="mt-1 text-[11px] text-slate-500">Add the bank account that should receive escrow payouts. The account name must match your verified NIN name.</p>
-        <form id="payout-form" onsubmit="savePayoutAccount(event)" class="mt-2 grid grid-cols-1 gap-2 md:grid-cols-2">
-          <select id="payout-bank-code" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-            <option value="">Select Bank</option>
-            <option value="044">Access Bank</option>
-            <option value="058">GTBank</option>
-            <option value="057">Zenith Bank</option>
-            <option value="033">UBA</option>
-            <option value="011">First Bank</option>
-            <option value="032">Union Bank</option>
-            <option value="070">Fidelity Bank</option>
-            <option value="214">FCMB</option>
-            <option value="221">Stanbic IBTC</option>
-            <option value="232">Sterling Bank</option>
-            <option value="035">Wema Bank</option>
-            <option value="076">Polaris Bank</option>
-            <option value="082">Keystone Bank</option>
-            <option value="050">Ecobank</option>
-            <option value="215">Unity Bank</option>
-            <option value="101">Providus Bank</option>
-            <option value="50211">Kuda Bank</option>
-            <option value="50515">Moniepoint</option>
-            <option value="999992">OPay</option>
-            <option value="999991">PalmPay</option>
-          </select>
-          <input id="payout-account-number" type="text" inputmode="numeric" maxlength="10" pattern="\d{10}" required placeholder="10-digit account number" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          <input id="payout-account-name" type="text" maxlength="120" required placeholder="Account name (must match NIN name)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          <button type="submit" class="md:col-span-2 rounded-xl bg-emerald-600 py-2 text-xs font-extrabold text-white hover:bg-emerald-700">Save Payout Account</button>
-          <p id="payout-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
-        </form>
-      </div>
-      <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Trust status: probation until 3 completed escrow sales.</p>
+      <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Trust status: identity checked for product posting. Verification is separate and free.</p>
     </section>
 
-    <!-- CLAIM VERIFICATION: free ownership first, billing second -->
+    <!-- CLAIM VERIFICATION: 100% free, admin reviewed -->
     <section id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
-      <h2 class="text-sm font-extrabold text-slate-900">Claim &amp; Verify — free to start</h2>
-      <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Step 1 costs <strong>₦0</strong>: sign in, complete your business details, add your WhatsApp and Instagram handles, and save. You only pay later if you decide to activate the verified badge.</p>
+      <h2 class="text-sm font-extrabold text-slate-900">Claim &amp; Verify — 100% free</h2>
+      <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Sign in, complete your business details, add your WhatsApp and Instagram handles, and save. Claiming and the Verified badge are always free; an admin reviews the business before granting the badge.</p>
       <div id="claim-business-snapshot" aria-live="polite"></div>
       <ol class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-blue-900">
-        <li class="rounded-full border border-blue-300 bg-white px-2.5 py-1">1 · Claim &amp; customize · ₦0</li>
+        <li class="rounded-full border border-blue-300 bg-white px-2.5 py-1">1 · Claim &amp; customize · Free</li>
         <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">2 · Preview Trust Card</li>
-        <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">3 · Activate badge (optional)</li>
+        <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">3 · Free admin review</li>
       </ol>
       <p class="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
         <span id="claim-lead-count" class="text-base font-extrabold">0</span> buyers tried to contact this shop before it was claimed.
@@ -500,28 +363,15 @@
         <label class="block text-xs font-bold text-slate-700">WhatsApp number
           <input id="claim-phone" type="tel" placeholder="e.g. +2348031234567 or +233201234567" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </label>
-        <label class="block text-xs font-bold text-slate-700">Claim or upgrade
-          <select id="claim-plan" onchange="renderClaimPaymentInstructions()" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-            <option value="free_claim">Free claim · ₦0</option>
-            <option value="verified_badge">Verified badge</option>
-            <option value="featured_badge">Featured badge</option>
-          </select>
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Payment reference (optional)
-          <input id="claim-payment-reference" type="text" maxlength="200" placeholder="Paystack / Flutterwave ref or bank transfer ref" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Payment proof link (optional)
-          <input id="claim-payment-proof" type="url" maxlength="500" placeholder="https://..." class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
         <label class="block text-xs font-bold text-slate-700 md:col-span-2">CAC document link (optional)
           <input id="claim-cac-url" type="url" placeholder="https://..." class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </label>
-        <div id="claim-payment-instructions" class="md:col-span-2 rounded-xl border border-blue-200 bg-white px-3 py-2"></div>
         <label class="block text-xs font-bold text-slate-700 md:col-span-2">Message to the admin
           <textarea id="claim-message" rows="2" maxlength="400" placeholder="Explain your relationship to this shop" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>
         </label>
-        <button type="button" onclick="saveFreeClaimAndPreview()" class="md:col-span-2 rounded-xl bg-emerald-700 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800">Save Profile Free &amp; Preview Trust Card (₦0)</button>
-        <button type="button" onclick="submitBusinessClaim()" class="md:col-span-2 rounded-xl border border-emerald-300 bg-white py-2 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-50">Submit Claim / Verification Request</button>
+        <p class="md:col-span-2 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[11px] font-semibold text-emerald-900">No payment, card, bank transfer or checkout is required at any step.</p>
+        <button type="button" onclick="saveFreeClaimAndPreview()" class="md:col-span-2 rounded-xl bg-emerald-700 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-800">Save Profile Free &amp; Preview Trust Card</button>
+        <button type="button" onclick="submitBusinessClaim()" class="md:col-span-2 rounded-xl border border-emerald-300 bg-white py-2 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-50">Submit Free Claim / Verification Request</button>
         <p id="claim-verify-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
       </div>
     </section>
@@ -559,7 +409,7 @@
 
       <fieldset class="rounded-xl border border-emerald-200 bg-emerald-50 p-3.5">
         <legend class="px-1 text-xs font-extrabold text-emerald-900">How should SwiftFind verify this business?</legend>
-        <p class="text-[10px] text-emerald-800">Pick one path. It changes what buyers see on your Trust Card, and what you must provide before the badge can be paid for.</p>
+        <p class="text-[10px] text-emerald-800">Pick one path. It changes what buyers see on your Trust Card and what an admin reviews for the free Verified badge.</p>
         <label class="mt-2 flex cursor-pointer gap-2 rounded-xl border border-emerald-300 bg-white p-3">
           <input type="radio" name="verification-type" value="cac" checked onchange="handleVerificationTypeChange()" class="mt-0.5" />
           <span>
@@ -610,8 +460,8 @@
       <p class="text-center text-[11px] font-semibold text-emerald-800">Saving and publishing is free — no card, no payment.</p>
     </form>
 
-    <!-- FREE CLAIM STEP 2: live Trust Card preview, billing underneath -->
-    <section id="claim-trust-preview" class="hidden mb-5 rounded-2xl border border-amber-300 bg-white p-4 shadow-sm" aria-label="Trust card preview and badge activation">
+    <!-- FREE CLAIM STEP 2: live Trust Card preview, then admin review -->
+    <section id="claim-trust-preview" class="hidden mb-5 rounded-2xl border border-amber-300 bg-white p-4 shadow-sm" aria-label="Trust card preview and free verification review">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p class="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">Step 2 · Live Trust Card preview</p>
@@ -619,7 +469,7 @@
         </div>
         <span id="claim-preview-status" class="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[10px] font-extrabold text-amber-800">Pending Verification ⚠️</span>
       </div>
-      <p class="mt-1 text-[11px] text-slate-600">Everything below is already yours, at ₦0. The pending stamp disappears the moment you activate the badge.</p>
+      <p class="mt-1 text-[11px] text-slate-600">Everything below is already yours, free. The pending stamp disappears when an admin approves your free verification request.</p>
 
       <div class="mt-3 grid grid-cols-1 gap-4 md:grid-cols-[280px_minmax(0,1fr)]">
         <canvas id="claim-trust-preview-canvas" width="1080" height="1920" class="w-full max-w-[280px] rounded-2xl border border-slate-200 shadow-lg" aria-label="Your 1080 by 1920 SwiftFind Trust Card preview"></canvas>
@@ -632,21 +482,15 @@
             <div class="flex justify-between gap-2"><dt class="font-bold">Live link</dt><dd id="claim-preview-link" class="break-all text-right font-semibold text-emerald-700">—</dd></div>
           </dl>
           <button type="button" onclick="downloadClaimTrustCard()" class="w-full rounded-xl border border-slate-300 bg-white py-2 text-[11px] font-extrabold text-slate-800 hover:bg-slate-50">Download Trust Card PNG (free)</button>
-          <p class="text-[10px] text-slate-500">The card carries the Pending Verification stamp until your badge is paid for and activated.</p>
+          <p class="text-[10px] text-slate-500">The card carries the Pending Verification stamp until an admin approves the business.</p>
         </div>
       </div>
 
-      <!-- BILLING: sits directly under the completed preview -->
-      <div id="claim-activate-billing" class="mt-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
-        <p id="claim-activate-step" class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
-        <h3 id="claim-activate-heading" class="mt-0.5 text-sm font-extrabold text-slate-900">Get seen above standard listings</h3>
-        <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay for 30 days of ★ Top Featured placement above standard listings. Verification is always reviewed by an admin.</p>
+      <div class="mt-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
+        <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Free admin review</p>
+        <h3 class="mt-0.5 text-sm font-extrabold text-slate-900">Verification is free and admin-approved</h3>
+        <p class="mt-1 text-[11px] text-slate-700">Submit your claim and proof for review. There is no checkout, no card and no bank transfer. An admin grants or revokes the badge based on business authenticity.</p>
         <ul id="claim-verify-requirements" class="mt-2 space-y-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700" aria-label="Badge requirements"></ul>
-        <button id="claim-activate-btn" type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
-          Get ★ Top Featured Placement (₦5,000)
-        </button>
-        <p id="claim-activate-note" class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 for 30 days · Paystack card checkout · placement activates after payment · verified status remains admin-approved</p>
-        <p id="claim-billing-feedback" class="hidden mt-2 rounded-lg px-3 py-2 text-center text-[11px] font-semibold"></p>
       </div>
     </section>
 
@@ -657,7 +501,7 @@
         <span id="inventory-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Locked</span>
       </div>
       <div id="inventory-lock" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-        Claim your shop to unlock up to 10 product uploads. NIN verification is optional and only needed for payouts.
+        Claim your shop to unlock up to 10 product uploads. NIN verification is optional and used only for trust and product posting.
       </div>
       <div id="inventory-tools" class="mt-3 hidden">
         <form onsubmit="postProduct(event)" class="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
@@ -683,18 +527,6 @@
       </div>
     </section>
 
-    <!-- SELLER ESCROW SALES & PAYOUT GATE -->
-    <section id="seller-payout-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Escrow sales and payouts">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-sm font-extrabold text-slate-900">Escrow Sales &amp; Payouts</h2>
-        <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-800">3% fee · min ₦400 · max ₦5,000</span>
-      </div>
-      <p class="mt-1 text-[11px] text-slate-500">Buyer-confirmed escrow orders appear here. Complete the payout identity gate once, then request payment to your NIN-matched bank account.</p>
-      <div id="seller-payout-orders" class="mt-3 space-y-2">
-        <p class="text-xs text-slate-500">Loading escrow sales…</p>
-      </div>
-    </section>
-
     <!-- WHATSAPP SHARE KIT + TRUST CARD -->
     <section id="share-kit-panel" class="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm" aria-label="WhatsApp share kit">
       <h2 class="text-sm font-extrabold text-slate-900">WhatsApp Share Kit &amp; Trust Card</h2>
@@ -710,7 +542,7 @@
     <section id="admin-control-center" class="hidden mt-6 space-y-4" aria-labelledby="admin-control-center-title">
       <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Revenue and conversion overview">
         <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <h2 class="text-sm font-extrabold text-slate-900">Revenue &amp; Conversion Overview</h2>
+          <h2 class="text-sm font-extrabold text-slate-900">Directory &amp; Conversion Overview</h2>
           <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live Firestore totals</p>
         </div>
         <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -727,7 +559,6 @@
           <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
             <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Verified Shops</p>
             <p id="admin-stat-active-verified" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
-            <p class="text-[10px] font-semibold text-amber-700">MRR <span id="admin-stat-mrr">₦0</span></p>
           </div>
           <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
             <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Pending Outreach</p>
@@ -744,15 +575,8 @@
 
       <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
         <h2 id="admin-control-center-title" class="text-lg font-extrabold text-slate-900">Admin Control Center</h2>
-        <p class="mt-1 text-xs text-slate-600">Manage claims, independent verification and featured placement.</p>
+        <p class="mt-1 text-xs text-slate-600">Manage free claims, admin verification and trust reports.</p>
       </div>
-
-      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <h3 class="text-sm font-extrabold text-slate-900">Service Orders Feed</h3>
-        <div id="admin-service-requests" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading service requests...</p>
-        </div>
-      </section>
 
       <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -791,19 +615,6 @@
         </div>
       </section>
 
-      <section class="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Escrow Orders · Release Center</h3>
-            <p class="mt-1 text-xs text-slate-500">Every HELD_IN_ESCROW and DELIVERY_CONFIRMED order with the vendor payout bank details. Mark an order released once you have settled the vendor.</p>
-          </div>
-          <button type="button" onclick="renderAdminEscrowPayouts()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Refresh</button>
-        </div>
-        <div id="admin-escrow-payouts" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading escrow orders...</p>
-        </div>
-      </section>
-
       <section class="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
         <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -817,98 +628,11 @@
         </div>
       </section>
 
-      <section class="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Claim Payment Settings · Free-tier checkout</h3>
-            <p class="mt-1 text-xs text-slate-500">Vendors see these instructions on the claim form. Use a Paystack / Flutterwave payment link or your bank transfer details. Saving is admin-only and costs nothing.</p>
-          </div>
-          <button type="button" onclick="renderAdminPaymentSettings()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Reload</button>
-        </div>
-        <div class="mt-3 grid grid-cols-1 gap-2 md:grid-cols-2">
-          <label class="block text-xs font-bold text-slate-700">Paystack payment link
-            <input id="admin-paystack-link" type="url" placeholder="https://paystack.com/pay/..." class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Flutterwave payment link
-            <input id="admin-flutterwave-link" type="url" placeholder="https://flutterwave.com/pay/..." class="mt-1 w-full border border-slate-300 px-3 py-2 text-sm rounded-xl" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Bank name
-            <input id="admin-bank-name" type="text" maxlength="120" placeholder="e.g. Moniepoint" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Bank account name
-            <input id="admin-bank-account-name" type="text" maxlength="120" placeholder="Account name" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Bank account number
-            <input id="admin-bank-account-number" type="text" inputmode="numeric" maxlength="20" placeholder="Account number" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Verified badge price (NGN)
-            <input id="admin-verified-price" type="number" min="1" step="100" value="5000" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700">Featured badge price (NGN)
-            <input id="admin-featured-price" type="number" min="1" step="100" value="10000" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-          </label>
-          <label class="block text-xs font-bold text-slate-700 md:col-span-2">Payment note shown to vendors
-            <textarea id="admin-payment-note" rows="2" maxlength="500" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>
-          </label>
-          <button type="button" onclick="saveAdminPaymentSettings()" class="md:col-span-2 rounded-xl bg-amber-500 py-2.5 text-xs font-extrabold text-white hover:bg-amber-600">Save Claim Payment Settings</button>
-          <p id="admin-payment-settings-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-[11px] font-semibold" aria-live="polite"></p>
-        </div>
-      </section>
-
       <section id="admin-outreach-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <p class="text-xs text-slate-500">Loading outreach queue...</p>
       </section>
     </section>
   </section>
-
-  <!-- VERIFIED BADGE PAYSTACK CHECKOUT -->
-  <div id="verify-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-      <div class="flex justify-between items-center mb-3">
-        <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP FEATURED</span>
-        <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
-      </div>
-      <h3 class="text-lg font-extrabold text-slate-900 mb-2">★ Top Featured Placement · ₦5,000/month</h3>
-      <p class="text-xs text-slate-600 mb-4">Self-serve Paystack checkout. The featured slot activates instantly after payment; the Verified badge is a separate admin review.</p>
-      <label for="badge-payment-type" class="mb-1 block text-xs font-semibold text-slate-700">Payment option</label>
-      <select id="badge-payment-type" class="mb-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <option value="monthly">30-day featured placement · ₦5,000</option>
-        <option id="badge-one-time-option" value="one-time" class="hidden">One-time 30-day badge</option>
-      </select>
-      <button id="paystack-checkout-btn" type="button" onclick="startTopVerifiedCheckout()" class="block text-center w-full gold-badge font-bold py-3 rounded-xl shadow">
-        Continue to secure Paystack checkout
-      </button>
-      <p id="payment-feedback" role="status" aria-live="polite" class="hidden mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
-    </div>
-  </div>
-
-  <div id="service-request-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="service-request-title">
-    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
-      <div class="flex justify-between items-center mb-3">
-        <h2 id="service-request-title" class="text-lg font-extrabold text-slate-900">Request a Service</h2>
-        <button type="button" onclick="closeServiceRequest()" aria-label="Close" class="text-slate-400">✕</button>
-      </div>
-      <p id="service-request-description" class="text-xs text-slate-600 mb-4">Sign in, pay securely with Paystack, then submit the onboarding details for your Admin Service Orders Feed.</p>
-      <form id="service-request-form" onsubmit="submitServiceRequest(event)" class="space-y-3">
-        <input id="service-request-business" required maxlength="120" type="text" placeholder="Business Name" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <input id="service-request-city" required maxlength="100" type="text" placeholder="City" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <input id="service-request-phone" required maxlength="40" type="tel" placeholder="Phone / WhatsApp Number" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <input id="service-request-email" required maxlength="254" type="email" placeholder="Email for your paid order" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <input id="service-request-selected" type="text" readonly class="w-full px-3.5 py-2.5 border border-slate-200 bg-slate-50 rounded-xl text-sm" />
-        <div id="service-intake-fields" class="hidden space-y-3">
-          <input id="service-request-address" maxlength="200" type="text" placeholder="Full shop street address" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-          <input id="service-request-landmark" maxlength="160" type="text" placeholder="Nearby landmark" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-          <input id="service-request-window" maxlength="160" type="text" placeholder="Preferred inspection window" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-          <textarea id="service-request-assets" rows="3" maxlength="2000" placeholder="Business assets and setup requirements" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm"></textarea>
-          <input id="service-request-video" maxlength="500" type="url" placeholder="Optional live shop video URL" class="hidden w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        </div>
-        <p id="service-request-feedback" role="status" aria-live="polite" class="hidden text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
-        <button id="service-request-pay" type="button" onclick="startServiceCheckout()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl">Pay and continue</button>
-        <button id="service-payment-retry" type="button" onclick="verifyPendingServicePayment()" class="hidden w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3 rounded-xl">Retry saving paid order</button>
-        <button id="service-request-submit" type="submit" class="hidden w-full bg-blue-700 hover:bg-blue-800 text-white font-bold py-3 rounded-xl">Submit paid service intake</button>
-      </form>
-    </div>
-  </div>
 
   <!-- BROADCAST BUYER REQUEST MODAL -->
   <div id="buyer-request-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4" role="dialog" aria-modal="true" aria-labelledby="buyer-request-title">
@@ -1053,10 +777,6 @@
     <span>•</span>
     <a href="mailto:support@swiftfindhq.com.ng" class="text-emerald-600 hover:underline font-semibold">Email Us</a>
     <span>•</span>
-    <a href="javascript:void(0)" onclick="openEscrowTracking()" class="text-emerald-600 hover:underline font-semibold">Track Escrow Order</a>
-    <span>•</span>
-    <a href="javascript:void(0)" onclick="showEscrowConfirm()" class="text-emerald-600 hover:underline font-semibold">Confirm Escrow Release</a>
-    <span>•</span>
     <a href="javascript:void(0)" onclick="openGuideManual('about')" class="text-emerald-600 hover:underline font-semibold">Guide Manual</a>
   </div>
 </footer>
@@ -1097,8 +817,8 @@
         <p>SwiftFind HQ reviews basic business details of listed vendors; however, we are not a party to any transaction, repair, delivery, or service agreement made directly between a customer and a vendor. Customers are advised to confirm pricing and request live video verification before sending direct payments to vendors.</p>
       </div>
       <div>
-        <h3 class="font-bold text-slate-900 text-sm">3. Vendor Activation &amp; Paystack Payments</h3>
-        <p>Business owners paying for listing activation or featured placement via Paystack agree to provide accurate, lawful business details. Activation fees are non-refundable once a listing is reviewed and published.</p>
+        <h3 class="font-bold text-slate-900 text-sm">3. Free Listings &amp; Verification</h3>
+        <p>Creating, claiming and publishing a business listing is free. The Verified badge is also free and is granted or revoked manually by an admin based on business authenticity. SwiftFind HQ does not charge for listings or verification.</p>
       </div>
       <div>
         <h3 class="font-bold text-slate-900 text-sm">4. Prohibited Activities</h3>
@@ -1123,15 +843,15 @@
     <div class="space-y-3 text-xs text-slate-600 leading-relaxed">
       <div>
         <h3 class="font-bold text-slate-900 text-sm">1. Information We Collect</h3>
-        <p>When you browse SwiftFind HQ, submit a business listing, or pay for activation, we collect your name, business name, WhatsApp phone number, email address, city/country, and payment confirmation details.</p>
+        <p>When you browse SwiftFind HQ or submit a business listing, we collect your name, business name, WhatsApp phone number, email address, city/country and the details you choose to publish.</p>
       </div>
       <div>
         <h3 class="font-bold text-slate-900 text-sm">2. How We Use Your Information</h3>
-        <p>We use your information to verify and publish business listings, connect customers with service providers, process activation payments via Paystack, and prevent fraud.</p>
+        <p>We use your information to review and publish business listings, connect customers with service providers, and prevent fraud.</p>
       </div>
       <div>
-        <h3 class="font-bold text-slate-900 text-sm">3. Payment Security</h3>
-        <p>All online payments are processed securely by <strong>Paystack</strong>. SwiftFind HQ does not store your debit or credit card details on our servers.</p>
+        <h3 class="font-bold text-slate-900 text-sm">3. No Payment Data</h3>
+        <p>SwiftFind HQ does not collect card details or process payments. Listings and verification are free.</p>
       </div>
       <div>
         <h3 class="font-bold text-slate-900 text-sm">4. Data Sharing &amp; Protection</h3>
@@ -1341,7 +1061,7 @@
       <div>
         <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Swift Find</span>
         <h2 id="guide-manual-title" class="text-lg font-extrabold text-slate-900">Guide Manual</h2>
-        <p class="mt-0.5 text-[11px] text-slate-500">Everything buyers and sellers need, in one place.</p>
+        <p class="mt-0.5 text-[11px] text-slate-500">A free directory for buyers and business owners across Africa.</p>
       </div>
       <button type="button" onclick="closeGuideManual()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close guide manual">✕</button>
     </div>
@@ -1354,45 +1074,45 @@
     <div class="overflow-y-auto px-5 py-4 text-slate-700">
       <section data-guide-panel="about" class="space-y-3">
         <h3 class="text-base font-extrabold text-slate-900">About Swift Find</h3>
-        <p class="text-sm leading-relaxed">Swift Find connects Nigerians to verified repair technicians, gadget stores, and local shops. Search the directory, chat directly on WhatsApp, or pay safely through SwiftFind Escrow so your money stays protected until you inspect and receive what you ordered.</p>
+        <p class="text-sm leading-relaxed">Swift Find connects buyers with local businesses across Africa. Browse the directory, check each shop's Trust Card, and contact the owner directly on WhatsApp. Listing, claiming and verification are all free.</p>
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-          <div class="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><p class="text-xs font-extrabold text-emerald-900">Verified shops</p><p class="mt-1 text-[11px] text-emerald-800">NIN, age and bank-name checks reduce impersonation.</p></div>
-          <div class="rounded-xl border border-blue-100 bg-blue-50 p-3"><p class="text-xs font-extrabold text-blue-900">Direct contact</p><p class="mt-1 text-[11px] text-blue-800">WhatsApp and Call Direct buttons reach real mobile numbers.</p></div>
-          <div class="rounded-xl border border-amber-100 bg-amber-50 p-3"><p class="text-xs font-extrabold text-amber-900">Escrow safety</p><p class="mt-1 text-[11px] text-amber-800">Funds release only after the buyer confirms receipt.</p></div>
+          <div class="rounded-xl border border-emerald-100 bg-emerald-50 p-3"><p class="text-xs font-extrabold text-emerald-900">Free listings</p><p class="mt-1 text-[11px] text-emerald-800">Claim and manage your shop at no cost.</p></div>
+          <div class="rounded-xl border border-blue-100 bg-blue-50 p-3"><p class="text-xs font-extrabold text-blue-900">Direct contact</p><p class="mt-1 text-[11px] text-blue-800">WhatsApp and Call Direct reach real mobile numbers.</p></div>
+          <div class="rounded-xl border border-amber-100 bg-amber-50 p-3"><p class="text-xs font-extrabold text-amber-900">Free verification</p><p class="mt-1 text-[11px] text-amber-800">Admins review authenticity, never payment.</p></div>
         </div>
       </section>
       <section data-guide-panel="buyers" class="hidden space-y-3">
         <h3 class="text-base font-extrabold text-slate-900">Buyer Guide</h3>
         <ul class="space-y-2 text-sm leading-relaxed">
           <li><strong>Shops Directory</strong> lists businesses and services. Use search, city and category filters to find a trusted shop.</li>
-          <li><strong>Products Feed</strong> shows active items posted by sellers. Filter by city and condition, then open Escrow checkout from the product card.</li>
+          <li><strong>Products Feed</strong> shows active items posted by sellers. Filter by city and condition, then contact the seller directly on WhatsApp.</li>
           <li><strong>WhatsApp</strong> opens a chat with a pre-filled inquiry. <strong>Call Direct</strong> dials the shop. <strong>Support</strong> opens a ticket with the listing ID, name and address already attached.</li>
           <li>Only shops with a verified Nigerian mobile number appear in the directory, so every WhatsApp button opens a direct chat with the seller.</li>
-          <li><strong>SwiftFind Escrow</strong> holds your payment safely. Confirm delivery or inspection with your 4-digit PIN only when you are satisfied. The seller is paid after confirmation.</li>
+          <li>Inspect the item and shop in person before paying. SwiftFind HQ does not process product payments.</li>
         </ul>
-        <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Never send money outside Escrow when the seller asks you to “pay outside” or “avoid escrow”. You lose payment protection.</div>
+        <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Never send a deposit to a stranger. Visit the shop, request a live video, and confirm the item before paying.</div>
       </section>
       <section data-guide-panel="sellers" class="hidden space-y-3">
         <h3 class="text-base font-extrabold text-slate-900">Seller &amp; Shop Guide</h3>
         <ol class="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
-          <li><strong>Claim This Business</strong> from the listing, then submit the shop phone and claim details for admin review.</li>
-          <li>Complete the <strong>17+ NIN identity check</strong>: 11-digit NIN, full legal name, date of birth, live selfie and a photo of your official NIMC NIN slip or government ID.</li>
-          <li>Add a payout bank account whose name matches your verified NIN name. Swift Find locks the bank name to prevent impersonation.</li>
-          <li>Open <strong>My Dashboard</strong> to post products with photos, price, condition, category and description. Inventory unlocks only after KYC is verified.</li>
-          <li>When a buyer confirms an escrow sale, click <strong>Request Payout</strong>. The payout gate checks your NIN, NIN slip, selfie and bank details before queueing payment.</li>
+          <li><strong>Claim This Business</strong> from the listing, then submit your name, role and WhatsApp number for admin review.</li>
+          <li>Complete the profile with your shop address, hours and public social links.</li>
+          <li>Optionally complete the <strong>17+ NIN identity check</strong> to unlock product posting.</li>
+          <li>Open <strong>My Dashboard</strong> to post products with photos, price, condition, category and description.</li>
+          <li>Request the <strong>free Verified badge</strong> by adding CAC details or a live shop photo/video. An admin approves or rejects it.</li>
         </ol>
-        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">Escrow fee: <strong>3%</strong> of the item price, with a minimum of <strong>₦400</strong> and capped at <strong>₦5,000</strong>. High-value phone and laptop sales keep most of the sale value.</div>
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-900">Listing, claiming and verification are free. There are no subscriptions, checkout pages or bank transfers.</div>
       </section>
       <section data-guide-panel="trust" class="hidden space-y-3">
         <h3 class="text-base font-extrabold text-slate-900">Trust &amp; Anti-Fraud Rules</h3>
         <ul class="space-y-2 text-sm leading-relaxed">
-          <li><strong>17+ age rule:</strong> sellers below 17 are rejected immediately and cannot receive payouts.</li>
+          <li><strong>17+ age rule:</strong> sellers below 17 are rejected immediately.</li>
           <li><strong>One NIN, one account:</strong> NINs are hashed, fake patterns are blocked, and a NIN cannot be reused on another account.</li>
-          <li><strong>Bank-to-NIN name matching:</strong> payout account names must match the verified NIN name. A mismatch blocks release.</li>
-          <li><strong>Off-platform payments:</strong> “pay outside”, “no escrow”, Telegram links, external URLs and phone numbers typed into product descriptions are blocked by moderation.</li>
+          <li><strong>Admin verification:</strong> the Verified badge is granted only after an admin checks CAC details, a live shop photo/video, an address or a social handle.</li>
+          <li><strong>Off-platform payment requests:</strong> “pay outside”, Telegram links, external URLs and phone numbers typed into product descriptions are blocked by moderation.</li>
           <li><strong>Report listing</strong> flags suspicious accounts. Three unique reports in seven days can automatically suspend a business and hide its products.</li>
         </ul>
-        <div class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">If a seller asks for a deposit before delivery or refuses Escrow, stop and report the listing.</div>
+        <div class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">If a seller asks for a deposit before delivery, stop and report the listing.</div>
       </section>
     </div>
     <div class="flex flex-wrap items-center gap-2 border-t border-slate-100 bg-slate-50 px-5 py-3">
@@ -1400,82 +1120,6 @@
       <button type="button" onclick="closeGuideManual(); startAddBusinessFlow();" class="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold text-slate-800 hover:bg-slate-100">Claim Your Shop</button>
       <button type="button" onclick="closeGuideManual()" class="ml-auto rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-emerald-700">Got it, Start Exploring</button>
     </div>
-  </div>
-</div>
-
-<!-- PAYOUT IDENTITY GATE MODAL -->
-<div id="payout-gate-modal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-3" role="dialog" aria-modal="true" aria-labelledby="payout-gate-title">
-  <div class="bg-white rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Payout Identity Gate</span>
-        <h2 id="payout-gate-title" class="text-lg font-extrabold text-slate-900">Verify once, then get paid</h2>
-        <p id="payout-order-summary" class="mt-1 text-xs text-slate-500"></p>
-      </div>
-      <button type="button" onclick="closePayoutGate()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close payout gate">✕</button>
-    </div>
-    <p id="payout-verified-note" class="mt-3 hidden rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-900">Your NIN identity is already verified. Add the payout bank details below to finish this request.</p>
-    <form id="payout-gate-form" onsubmit="submitPayoutGate(event)" class="mt-3 space-y-3">
-      <input id="payout-order-id" type="hidden" />
-      <div id="payout-identity-fields" class="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
-        <label class="block text-xs font-bold text-slate-700">11-digit NIN
-          <input id="payout-nin" type="text" inputmode="numeric" maxlength="11" pattern="\d{11}" placeholder="e.g. 12345678901" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Full legal name (as on NIN)
-          <input id="payout-full-name" type="text" maxlength="120" placeholder="e.g. Chinedu Okafor" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Date of birth (17+ only)
-          <input id="payout-dob" type="date" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Live selfie
-          <input id="payout-selfie" type="file" accept="image/*" capture="user" class="mt-1 w-full text-xs" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700 md:col-span-2">Official NIMC NIN slip / Government ID
-          <input id="payout-nin-slip" type="file" accept="image/*" class="mt-1 w-full text-xs" />
-        </label>
-      </div>
-      <div class="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-3 md:grid-cols-2">
-        <label class="block text-xs font-bold text-slate-700 md:col-span-2">Payout bank
-          <select id="payout-gate-bank-code" required class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
-            <option value="">Select Bank</option>
-            <option value="044">Access Bank</option>
-            <option value="058">GTBank</option>
-            <option value="057">Zenith Bank</option>
-            <option value="033">UBA</option>
-            <option value="011">First Bank</option>
-            <option value="032">Union Bank</option>
-            <option value="070">Fidelity Bank</option>
-            <option value="214">FCMB</option>
-            <option value="221">Stanbic IBTC</option>
-            <option value="232">Sterling Bank</option>
-            <option value="035">Wema Bank</option>
-            <option value="076">Polaris Bank</option>
-            <option value="082">Keystone Bank</option>
-            <option value="050">Ecobank</option>
-            <option value="215">Unity Bank</option>
-            <option value="101">Providus Bank</option>
-            <option value="50211">Kuda Bank</option>
-            <option value="50515">Moniepoint</option>
-            <option value="999992">OPay</option>
-            <option value="999991">PalmPay</option>
-          </select>
-        </label>
-        <label class="block text-xs font-bold text-slate-700">10-digit NUBAN
-          <input id="payout-gate-account-number" type="text" inputmode="numeric" maxlength="10" pattern="\d{10}" required placeholder="0123456789" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Account name (must match NIN name)
-          <input id="payout-gate-account-name" type="text" maxlength="120" required placeholder="As printed on your bank account" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-      </div>
-      <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 text-[11px] text-slate-600">
-        <div class="flex justify-between"><span>Item price</span><span id="payout-summary-item">₦0</span></div>
-        <div class="flex justify-between"><span>Escrow fee (3% · min ₦400 · max ₦5,000)</span><span id="payout-summary-fee">₦0</span></div>
-        <div class="flex justify-between font-extrabold text-slate-900"><span>Your payout</span><span id="payout-summary-net">₦0</span></div>
-      </div>
-      <p id="payout-gate-feedback" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
-      <button id="payout-gate-submit" type="submit" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Verify &amp; Request Payout</button>
-      <p class="text-center text-[10px] text-slate-500">NIMC verification and Paystack bank-name matching run automatically when Cloud Functions are enabled. On Spark, the admin reviews this request for 1-click release.</p>
-    </form>
   </div>
 </div>
 
@@ -1495,133 +1139,8 @@
   </div>
 </div>
 
-<div id="escrow-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="escrow-modal-title">
-  <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow Protected</span>
-        <h2 id="escrow-modal-title" class="text-lg font-extrabold text-slate-900">Pay Safely via SwiftFind Escrow</h2>
-        <p class="mt-1 text-xs text-slate-500"><span id="escrow-business-name"></span> · <span id="escrow-business-market"></span></p>
-        <p id="escrow-item-title" class="mt-1 hidden text-xs font-bold text-emerald-800"></p>
-      </div>
-      <button type="button" onclick="closeEscrowModal()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close escrow checkout">✕</button>
-    </div>
-
-    <div id="escrow-pay-panel" class="mt-4 space-y-3">
-      <ol id="escrow-steps" class="grid grid-cols-3 gap-1.5 text-center text-[10px] font-bold leading-tight">
-        <li class="rounded-xl border border-emerald-200 bg-emerald-50 px-1.5 py-2 text-emerald-900"><span class="block text-base font-extrabold">1</span>Buyer locks funds</li>
-        <li class="rounded-xl border border-emerald-200 bg-emerald-50 px-1.5 py-2 text-emerald-900"><span class="block text-base font-extrabold">2</span>Vendor delivers</li>
-        <li class="rounded-xl border border-emerald-200 bg-emerald-50 px-1.5 py-2 text-emerald-900"><span class="block text-base font-extrabold">3</span>Funds released</li>
-      </ol>
-      <label class="block text-xs font-bold text-slate-700">Item / service amount (₦)
-        <input id="escrow-item-price" type="number" min="500" step="50" inputmode="numeric" oninput="updateEscrowSummary()" placeholder="e.g. 85000" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </label>
-      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label class="block text-xs font-bold text-slate-700">Buyer name
-          <input id="escrow-buyer-name" type="text" maxlength="120" required placeholder="Your full name" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-        <label class="block text-xs font-bold text-slate-700">Email for your Paystack receipt
-          <input id="escrow-buyer-email" type="email" placeholder="Your email address" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </label>
-      </div>
-      <label class="block text-xs font-bold text-slate-700">Delivery details
-        <textarea id="escrow-delivery-details" rows="2" maxlength="600" required placeholder="Item agreed, delivery address / pickup point, and delivery deadline" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"></textarea>
-      </label>
-      <div class="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
-        <div class="flex justify-between"><span>Item price</span><span id="escrow-summary-item">₦0</span></div>
-        <div class="flex justify-between"><span id="escrow-fee-label">SwiftFind escrow fee (3% · min ₦400 · max ₦5,000)</span><span id="escrow-summary-fee">₦0</span></div>
-        <div class="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-slate-900"><span>Total to pay (item + 3% fee)</span><span id="escrow-summary-total">₦0</span></div>
-      </div>
-      <button type="button" onclick="startEscrowCheckout()" class="w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Pay into escrow with Paystack</button>
-      <p class="text-center text-[10px] text-slate-500">SwiftFind holds your money until you confirm delivery. The shop is paid only after your confirmation.</p>
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <button type="button" onclick="openEscrowTracking()" class="text-xs font-bold text-blue-700 hover:underline">Track an escrow order</button>
-        <button type="button" onclick="showEscrowConfirm()" class="text-xs font-bold text-blue-700 hover:underline">Already paid? Confirm receipt with your PIN</button>
-      </div>
-    </div>
-
-    <div id="escrow-pin-panel" class="hidden mt-4 space-y-3">
-      <div class="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-center">
-        <p class="text-[11px] font-bold uppercase tracking-wide text-emerald-800">Your escrow tracking ID</p>
-        <p id="escrow-tracking-id" class="mt-1 break-all font-mono text-sm font-extrabold text-emerald-900"></p>
-        <p class="mt-2 text-[11px] font-bold uppercase tracking-wide text-emerald-800">Your 4-digit release PIN</p>
-        <p id="escrow-pin-value" class="mt-1 text-3xl font-extrabold tracking-[0.4em] text-emerald-900">0000</p>
-        <p class="mt-1 text-[11px] text-emerald-800">Keep this safe. Only this PIN releases the money to the shop.</p>
-      </div>
-      <p class="text-[11px] text-slate-600">Order ID: <span id="escrow-order-reference" class="font-mono font-bold"></span></p>
-      <button type="button" onclick="openEscrowTracking(document.getElementById('escrow-order-reference')?.textContent || '')" class="w-full rounded-xl bg-slate-900 py-2.5 text-xs font-extrabold text-white">View escrow tracking</button>
-      <button type="button" onclick="showEscrowConfirm()" class="w-full rounded-xl border border-slate-300 py-2.5 text-xs font-bold text-slate-800">Confirm receipt now</button>
-      <button type="button" onclick="closeEscrowModal()" class="w-full text-xs font-bold text-slate-500">Done</button>
-    </div>
-
-    <div id="escrow-confirm-panel" class="hidden mt-4 space-y-3">
-      <label class="block text-xs font-bold text-slate-700">Escrow order ID
-        <input id="escrow-confirm-order" type="text" placeholder="Paste the order ID from your receipt" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
-      </label>
-      <label class="block text-xs font-bold text-slate-700">4-digit release PIN
-        <input id="escrow-confirm-pin" type="text" inputmode="numeric" maxlength="4" placeholder="••••" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-center text-lg font-extrabold tracking-[0.5em]" />
-      </label>
-      <button type="button" onclick="confirmEscrowRelease()" class="w-full rounded-xl bg-slate-900 py-3 text-sm font-extrabold text-white hover:bg-slate-800">Release payment to shop</button>
-      <p class="text-center text-[10px] text-slate-500">Only confirm after you have received and checked the item.</p>
-    </div>
-
-    <p id="escrow-feedback" class="hidden mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
-  </div>
-</div>
-
-<!-- ESCROW 3-STEP EXPLAINER -->
-<div id="escrow-explainer-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="escrow-explainer-title">
-  <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow, step by step</span>
-        <h2 id="escrow-explainer-title" class="text-lg font-extrabold text-slate-900">How SwiftFind Escrow protects a buyer</h2>
-      </div>
-      <button type="button" onclick="closeEscrowExplainer()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close escrow explainer">✕</button>
-    </div>
-    <ol class="mt-4 space-y-2 text-xs text-slate-700">
-      <li class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-        <p class="font-extrabold text-emerald-900">1. Buyer locks funds</p>
-        <p class="mt-1">You pay the item price plus the 3% escrow fee (min ₦400, max ₦5,000) through Paystack. SwiftFind holds the money — the vendor receives nothing yet.</p>
-      </li>
-      <li class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-        <p class="font-extrabold text-emerald-900">2. Vendor delivers</p>
-        <p class="mt-1">The vendor hands over the item or completes the service. Your escrow tracking page shows the order as held in escrow the whole time.</p>
-      </li>
-      <li class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-        <p class="font-extrabold text-emerald-900">3. Funds released</p>
-        <p class="mt-1">Only after you tap "Confirm Delivery" does SwiftFind release the payout to the vendor's bank account. Disputes are reported before you confirm.</p>
-      </li>
-    </ol>
-    <button type="button" onclick="closeEscrowExplainer(); startBuyerSafetySearch();" class="mt-4 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white hover:bg-emerald-700">Find a verified vendor to pay safely</button>
-    <p class="mt-2 text-center text-[10px] text-slate-500">Escrow range ₦500 – ₦5,000,000. Fee is 3% with a ₦400 minimum and ₦5,000 cap.</p>
-  </div>
-</div>
-
-<!-- ESCROW TRACKING (buyer confirm-delivery view) -->
-<div id="escrow-track-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="escrow-track-title">
-  <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[90vh] overflow-y-auto">
-    <div class="flex items-start justify-between gap-3">
-      <div>
-        <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow tracking</span>
-        <h2 id="escrow-track-title" class="text-lg font-extrabold text-slate-900">Track your escrow order</h2>
-      </div>
-      <button type="button" onclick="closeEscrowTracking()" class="text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close escrow tracking">✕</button>
-    </div>
-    <div class="mt-3 flex gap-2">
-      <input id="escrow-track-id" type="text" placeholder="Escrow tracking ID / order ID" class="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-sm" />
-      <button type="button" onclick="lookupEscrowOrder()" class="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-xs font-extrabold text-white">Track</button>
-    </div>
-    <div id="escrow-track-result" class="mt-3 space-y-2 text-xs text-slate-700" aria-live="polite">
-      <p class="text-slate-500">Paste the tracking ID you received after paying into escrow.</p>
-    </div>
-    <p id="escrow-track-feedback" class="hidden mt-3 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
-  </div>
-</div>
-
-<script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=51"></script>
+<script type="module" src="/owner.js?v=52"></script>
   
   
 </body>

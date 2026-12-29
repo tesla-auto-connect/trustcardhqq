@@ -67,32 +67,50 @@ test("product catalogs cap at ten items and expose the requested fields", () => 
   assert.match(rules, /kyc_status in \["verified", "claimed_owner"\]/);
 });
 
-test("homepage stays a directory while vendor services live on /services", () => {
+test("homepage stays a directory and paid vendor services are gone", () => {
   const index = readRepoFile("index.html");
   const homeStart = index.indexOf('id="view-home"');
   const homeEnd = index.indexOf('id="view-feed"');
   const home = index.slice(homeStart, homeEnd);
   assert.doesNotMatch(home, /Custom Business Website/);
   assert.doesNotMatch(home, /Google Maps & WhatsApp Catalog/);
-  const servicesStart = index.indexOf('id="view-services"');
-  const servicesEnd = index.indexOf('id="view-auth"');
-  const services = index.slice(servicesStart, servicesEnd);
-  assert.match(services, /Custom Business Website/);
-  assert.match(services, /Google Maps & WhatsApp Catalog/);
+  assert.doesNotMatch(index, /id="view-services"/);
+  assert.doesNotMatch(index, /openServiceRequest/);
   assert.match(index, /support@swiftfindhq\.com\.ng/);
   assert.doesNotMatch(index, /victoraustin09967@gmail\.com/);
   assert.match(index, /Nigeria &amp; Africa · verified local businesses/);
   assert.match(index, /✅ Link copied!/);
+  assert.equal(fs.existsSync(path.join(repoRoot, "services.html")), false);
+  const sitemap = readRepoFile("sitemap.xml");
+  assert.doesNotMatch(sitemap, /\/services</);
+  const sitemapSource = readRepoFile("scripts/build-sitemap.mjs");
+  assert.doesNotMatch(sitemapSource, /Custom Business Website|Physical Shop Verification|₦35,000|₦20,000|₦15,000/);
 });
 
-test("verification is admin-only while payment toggles featured placement", () => {
+test("verification is free and admin-only", () => {
   const owner = readRepoFile("owner.js");
   const rules = readRepoFile("firestore.rules");
-  assert.match(owner, /async function adminSetFeaturedPlacement/);
-  assert.match(owner, /is_featured: true/);
+  assert.match(owner, /async function adminGrantVerifiedBadge/);
   assert.match(owner, /is_verified: true/);
-  assert.match(rules, /function ownerSelfServeFeaturedPlacement\(\)/);
-  const businessRule = rules.slice(rules.indexOf("match /businesses/{businessId}"), rules.indexOf("match /products/"));
-  assert.match(businessRule, /ownerSelfServeFeaturedPlacement\(\)/);
-  assert.doesNotMatch(businessRule, /ownerSelfServeBadgeRenewal\(\)/);
+  assert.match(owner, /verificationSource: "admin_grant"/);
+  assert.doesNotMatch(owner, /adminSetFeaturedPlacement/);
+  assert.doesNotMatch(owner, /startTopVerifiedCheckout/);
+  assert.match(rules, /function adminFreeBadgeActivation\(\)/);
+  assert.doesNotMatch(rules, /function ownerSelfServeFeaturedPlacement\(\)/);
+  assert.doesNotMatch(rules, /function ownerSelfServeBadgeRenewal\(\)/);
+  assert.doesNotMatch(rules, /paystack_subscriptions/);
+});
+
+test("every inline UI handler resolves to a shipped function", () => {
+  const index = readRepoFile("index.html");
+  const client = `${readRepoFile("owner.js")}\n${readRepoFile("app.js")}\n${index}`;
+  const handlers = new Set(
+    [...index.matchAll(/on(?:click|change|input|submit)="([A-Za-z_$][\w$]*)\s*\(/g)].map(match => match[1])
+  );
+  const missing = [...handlers].filter((name) => {
+    if (name === "if") return false;
+    const declared = new RegExp(`(?:function\\s+${name}\\b|(?:window\\.)?${name}\\s*=\\s*(?:async\\s*)?(?:function|\\())`);
+    return !declared.test(client);
+  });
+  assert.deepEqual(missing, []);
 });

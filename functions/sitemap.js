@@ -74,7 +74,6 @@ function buildSitemapEntries(businesses = []) {
     }
   };
   addEntry("/");
-  addEntry("/services");
 
   const countries = new Set(AFRICA_COUNTRIES.map(directorySlug));
   const categories = new Set(DIRECTORY_CATEGORIES.map(directorySlug));
@@ -240,7 +239,7 @@ function buildStaticSeoPages(businesses = []) {
     } catch {
       return "";
     }
-  }))].filter((path) => path && path !== "/" && path !== "/services" && !path.startsWith("/business/"));
+  }))].filter((path) => path && path !== "/" && !path.startsWith("/business/"));
 
   const landingPages = landingPaths.map((path) => {
     const segments = path.split("/").filter(Boolean);

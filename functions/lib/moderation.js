@@ -7,8 +7,8 @@ const AUTO_SUSPEND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const IMAGE_NEAR_DUPLICATE_DISTANCE = 6;
 
 const BANNED_PATTERNS = [
-  { code: "pay_outside", pattern: /\bpay\s*(?:me\s*)?outside(?:\s+(?:the\s+)?(?:app|escrow|platform))?\b/i },
-  { code: "no_escrow", pattern: /\bno\s+escrow\b/i },
+  { code: "pay_outside", pattern: /\bpay\s*(?:me\s*)?outside(?:\s+(?:the\s+)?(?:app|platform))?\b/i },
+  { code: "no_buyer_protection", pattern: /\bno\s+(?:buyer\s+)?protection\b/i },
   { code: "telegram", pattern: /\btelegram\b/i },
   { code: "deposit_before_delivery", pattern: /\bdeposit\s+(?:before|prior\s+to)\s+delivery\b/i },
   { code: "external_url", pattern: /(?:https?:\/\/|www\.)[^\s]+/i },
