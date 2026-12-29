@@ -1,5 +1,5 @@
-// Zero-cost sitemap builder. Reads the public `businesses` collection through the
-// Firestore REST API using the public web API key, then writes sitemap.xml and
+// Zero-cost sitemap builder. Reads the public `businesses` table through the
+// Supabase REST API using the publishable key, then writes sitemap.xml and
 // robots.txt into the repository root for GitHub Pages / Firebase Hosting.
 import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -11,52 +11,39 @@ const { SITE_ORIGIN, buildSitemapXml, buildStaticSeoPages } = require("../functi
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..");
-const projectId = process.env.FIREBASE_PROJECT_ID || "swiftfind-cacc3";
-const apiKey = process.env.FIREBASE_API_KEY || "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk";
-const pageSize = 300;
-
-function decodeValue(value = {}) {
-  if (value.stringValue !== undefined) return value.stringValue;
-  if (value.integerValue !== undefined) return Number(value.integerValue);
-  if (value.doubleValue !== undefined) return Number(value.doubleValue);
-  if (value.booleanValue !== undefined) return value.booleanValue;
-  if (value.timestampValue !== undefined) return new Date(value.timestampValue);
-  if (value.nullValue !== undefined) return null;
-  if (value.mapValue) return decodeFields(value.mapValue.fields);
-  if (value.arrayValue) return (value.arrayValue.values || []).map(decodeValue);
-  return undefined;
-}
-
-function decodeFields(fields = {}) {
-  const data = {};
-  for (const [key, value] of Object.entries(fields)) data[key] = decodeValue(value);
-  return data;
-}
-
-async function fetchPage(pageToken = "") {
-  const url = new URL(`https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/businesses`);
-  url.searchParams.set("pageSize", String(pageSize));
-  url.searchParams.set("key", apiKey);
-  if (pageToken) url.searchParams.set("pageToken", pageToken);
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`Firestore REST ${response.status}: ${await response.text()}`);
-  return response.json();
-}
+const supabaseUrl = process.env.SUPABASE_URL || "https://smrympbavogsjzauzudq.supabase.co";
+const supabaseKey = process.env.SUPABASE_ANON_KEY || "sb_publishable_qrcDMVb1NgHFsl089hhmnw_9wvUzwf7";
+const pageSize = 1000;
 
 async function loadBusinesses() {
   const businesses = [];
-  let pageToken = "";
-  do {
-    const page = await fetchPage(pageToken);
-    for (const document of page.documents || []) {
-      businesses.push({
-        id: String(document.name || "").split("/").pop(),
-        ...decodeFields(document.fields)
+  let offset = 0;
+  try {
+    while (true) {
+      const url = new URL(`${supabaseUrl}/rest/v1/businesses`);
+      url.searchParams.set("select", "id,data");
+      url.searchParams.set("limit", String(pageSize));
+      url.searchParams.set("offset", String(offset));
+      url.searchParams.set("order", "id.asc");
+      const response = await fetch(url, {
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`
+        }
       });
+      if (!response.ok) throw new Error(`Supabase REST ${response.status}: ${await response.text()}`);
+      const rows = await response.json();
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      for (const row of rows) businesses.push({ id: row.id, ...(row.data || {}) });
+      if (rows.length < pageSize) break;
+      offset += rows.length;
     }
-    pageToken = page.nextPageToken || "";
-  } while (pageToken);
-  return businesses;
+  } catch (error) {
+    console.warn(`Supabase sitemap source unavailable (${error.message}); using data/listings.json.`);
+  }
+  if (businesses.length) return businesses;
+  const payload = JSON.parse(await readFile(path.join(repoRoot, "data", "listings.json"), "utf8"));
+  return (Array.isArray(payload) ? payload : payload.listings || []).map(item => ({ ...item }));
 }
 
 function escapeHtml(value) {
@@ -307,7 +294,7 @@ async function writeListingFeed(businesses) {
   await mkdir(feedDir, { recursive: true });
   await writeFile(path.join(feedDir, "listings.json"), `${JSON.stringify({
     generatedAt: new Date().toISOString(),
-    source: "firestore",
+    source: "supabase",
     count: listings.length,
     listings
   })}\n`, "utf8");

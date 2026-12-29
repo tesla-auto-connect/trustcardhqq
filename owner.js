@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, setSupabaseAuthTokenProvider } from "/supabase/db.js";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -16,7 +16,6 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
-const db = getFirestore(app);
 const ADMIN_EMAIL = "swiftfindhq@gmail.com";
 // Firebase Auth surfaces messages like "Firebase: Error (auth/invalid-credential)."
 // Users get these instead; unknown codes fall back to a generic line so a raw
@@ -180,6 +179,7 @@ const CATEGORY_ROUTE_ALIASES = Object.freeze({
 
 let isSignupMode = true;
 let currentUser = null;
+setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
@@ -444,6 +444,10 @@ function ledgerMillis(value) {
     const nanos = Number(value.nanoseconds ?? value._nanoseconds ?? 0);
     return seconds * 1000 + (Number.isFinite(nanos) ? Math.floor(nanos / 1e6) : 0);
   }
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
   const numeric = Number(value);
   return Number.isFinite(numeric) ? numeric : NaN;
 }
@@ -676,6 +680,10 @@ function leadExpiryMillis(business) {
   if (typeof expiry.toMillis === "function") return expiry.toMillis();
   if (typeof expiry.toDate === "function") return expiry.toDate().getTime();
   if (expiry instanceof Date) return expiry.getTime();
+  if (typeof expiry === "string") {
+    const parsed = Date.parse(expiry);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
   return Number(expiry);
 }
 
@@ -1599,10 +1607,11 @@ function initializeDirectoryRouting() {
   }
 }
 
-window.handleDirectoryFilterChange = () => {
+window.handleDirectoryFilterChange = async () => {
   const nextPath = routePathFromFilters();
   window.history.pushState({}, "", nextPath);
   applyDirectoryRoute(parseDirectoryRoute());
+  await window.refreshDirectoryFromServer?.({ reset: true });
   window.renderLiveDirectory?.();
 };
 
@@ -1737,8 +1746,21 @@ initializeDirectoryRouting();
     return [...bySlug.values()];
   }
 
-  function loadStaticDirectoryFeed({ persist = true } = {}) {
-    if (staticFeedPromise) return staticFeedPromise;
+  function applyStaticDirectoryFeed({ persist = true } = {}) {
+    if (!staticDirectoryFeed.length) return false;
+    firebaseBusinesses = mergeDirectoryListings(firebaseBusinesses, staticDirectoryFeed);
+    hasMoreBusinesses = true;
+    if (persist) window.saveSwiftFindCache?.(firebaseBusinesses);
+    triggerDirectoryRender();
+    return true;
+  }
+
+  function loadStaticDirectoryFeed({ persist = true, merge = false } = {}) {
+    if (staticFeedPromise) {
+      return merge
+        ? staticFeedPromise.then(() => applyStaticDirectoryFeed({ persist }))
+        : staticFeedPromise;
+    }
     staticFeedPromise = fetch(STATIC_FEED_URL, { cache: "no-cache" })
       .then((response) => response.ok ? response.json() : null)
       .then((payload) => {
@@ -1756,9 +1778,8 @@ initializeDirectoryRouting();
         })).filter((item) => listingPhone(item));
         if (staticDirectoryFeed.length) {
           firebaseBusinesses = mergeDirectoryListings(firebaseBusinesses, staticDirectoryFeed);
-          hasMoreBusinesses = true;
           if (persist) window.saveSwiftFindCache?.(firebaseBusinesses);
-          triggerDirectoryRender();
+          if (merge) applyStaticDirectoryFeed({ persist });
         }
         return staticDirectoryFeed;
       })
@@ -1787,67 +1808,87 @@ initializeDirectoryRouting();
     }
   }
 
+  let directoryOffset = 0;
+  let directoryTotal = 0;
+  let directoryServerFiltersKey = "";
+  let directoryServerOffline = false;
+  let directoryServerMode = false;
+  let serverDirectoryRows = [];
+  let directorySearchTimer = null;
+
+  function currentDirectoryServerFilters() {
+    return {
+      search: String(document.getElementById("search-input")?.value || "").trim(),
+      country: currentDirectoryRoute.country || "",
+      state: currentDirectoryRoute.state || "",
+      city: currentDirectoryRoute.city || "",
+      category: currentDirectoryRoute.category || ""
+    };
+  }
+
+  async function refreshDirectoryFromServer({ reset = false, render = true } = {}) {
+    const filters = currentDirectoryServerFilters();
+    const key = JSON.stringify(filters);
+    if (!reset && key !== directoryServerFiltersKey) reset = true;
+    if (reset) {
+      directoryOffset = 0;
+      directoryTotal = 0;
+      visibleDirectoryLimit = DIRECTORY_RENDER_PAGE_SIZE;
+      directoryServerFiltersKey = key;
+    }
+    try {
+      const page = await fetchBusinessPage({
+        ...filters,
+        offset: directoryOffset,
+        pageSize: DIRECTORY_PAGE_SIZE
+      });
+      directoryTotal = page.total;
+      directoryOffset += page.rows.length;
+      directoryServerOffline = false;
+      directoryServerMode = true;
+      serverDirectoryRows = reset
+        ? page.rows
+        : mergeDirectoryListings(serverDirectoryRows, page.rows);
+      hasMoreOrderedBusinesses = directoryOffset < directoryTotal;
+      hasMoreLegacyBusinesses = false;
+      hasMoreBusinesses = hasMoreOrderedBusinesses || lastFilteredBusinessCount > visibleDirectoryLimit;
+      if (render) triggerDirectoryRender();
+      return page;
+    } catch (error) {
+      directoryServerOffline = true;
+      directoryServerMode = false;
+      console.warn("Supabase directory page failed; using the offline feed:", error);
+      if (reset) serverDirectoryRows = [];
+      if (!applyStaticDirectoryFeed({ persist: true })) {
+        await loadStaticDirectoryFeed({ persist: true, merge: true }).catch(() => []);
+      }
+      return { rows: [], total: 0 };
+    }
+  }
+
+  window.refreshDirectoryFromServer = refreshDirectoryFromServer;
+  window.handleDirectorySearchInput = () => {
+    clearTimeout(directorySearchTimer);
+    directorySearchTimer = setTimeout(() => {
+      refreshDirectoryFromServer({ reset: true }).catch(err => console.warn("Search failed:", err));
+    }, 300);
+  };
+
   const cacheSnapshot = window.getSwiftFindCacheSnapshot();
-  const cacheSavedAt = Number(cacheSnapshot?.savedAt);
-  const cacheFresh = Boolean(cacheSnapshot?.data?.length) &&
-    Number.isFinite(cacheSavedAt) && Date.now() - cacheSavedAt < DIRECTORY_CACHE_TTL_MS;
   if (cacheSnapshot && cacheSnapshot.data.length > 0) {
     firebaseBusinesses = cacheSnapshot.data;
     triggerDirectoryRender();
-    if (!cacheFresh) {
-      revalidateCachedListings(cacheSnapshot.data, cacheSnapshot.savedAt)
-        .catch(err => console.warn("Cached listings could not be revalidated:", err));
-    }
   }
 
   const syncDirectoryFirstPage = () => {
     if (directorySyncInFlight) return directorySyncInFlight;
     if (directorySyncStarted) return Promise.resolve(false);
     directorySyncStarted = true;
-    const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
-    directorySyncInFlight = getDocs(firstPageQuery)
-      .then(async (snapshot) => {
-        const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-        const firstPageSlugs = new Set(firstPage.map(businessSlugFor));
-        additionalBusinesses = additionalBusinesses.filter(b => !firstPageSlugs.has(businessSlugFor(b)));
-        firebaseBusinesses = mergeDirectoryListings([...firstPage, ...additionalBusinesses], staticDirectoryFeed);
-        if (orderedPagesLoaded === 0) {
-          lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
-          hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
-        }
-        hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses || lastFilteredBusinessCount > visibleDirectoryLimit;
-        window.saveSwiftFindCache(firebaseBusinesses);
-        triggerDirectoryRender();
-        if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
-
-        if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
-          await loadStaticDirectoryFeed({ persist: false }).catch(() => []);
-        }
-        // The static feed already covers phone-verified listings, so the legacy
-        // page is only a rescue path when that feed is unavailable.
-        if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded && !staticDirectoryFeed.length) {
-          legacyFallbackLoaded = true;
-          getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
-            const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-            additionalBusinesses = mergeDirectoryListings(additionalBusinesses, legacyPage);
-            firebaseBusinesses = mergeDirectoryListings(firebaseBusinesses, legacyPage);
-            lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
-            hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
-            hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
-            window.saveSwiftFindCache(firebaseBusinesses);
-            triggerDirectoryRender();
-          }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
-        }
-        return true;
-      })
-      .catch((err) => {
+    directorySyncInFlight = refreshDirectoryFromServer({ reset: true })
+      .then(() => true)
+      .catch((error) => {
         directorySyncStarted = false;
-        if (isQuotaExhaustedError(err)) {
-          console.warn("Firestore directory quota reached; keeping the static/cached directory:", err);
-        } else {
-          console.warn("Directory refresh failed:", err);
-        }
-        if (!firebaseBusinesses.length) loadStaticDirectoryFeed({ persist: true });
+        console.warn("Directory refresh failed:", error);
         return false;
       })
       .finally(() => {
@@ -1871,13 +1912,9 @@ initializeDirectoryRouting();
       }).catch((err) => console.warn("Shared listing could not be loaded:", err));
     }
 
-    loadStaticDirectoryFeed({ persist: !cacheFresh })
+    loadStaticDirectoryFeed({ persist: true, merge: false })
       .catch(err => console.warn("Static directory feed could not be loaded:", err));
-    if (!cacheFresh) {
-      syncDirectoryFirstPage();
-    } else {
-      hasMoreBusinesses = true;
-    }
+    syncDirectoryFirstPage();
   };
 
   if (document.readyState === "loading") {
@@ -1901,48 +1938,20 @@ window.loadMoreListings = async () => {
     button.textContent = "Loading...";
   }
   try {
-    if (!lastVisibleBusinessDoc && !lastLegacyBusinessDoc) {
-      await window.syncDirectoryFirstPage?.();
+    if (directoryServerOffline) {
+      visibleDirectoryLimit += DIRECTORY_RENDER_PAGE_SIZE;
+      hasMoreBusinesses = lastFilteredBusinessCount > visibleDirectoryLimit;
+      triggerDirectoryRender();
+      return;
     }
-    const pageRequests = [];
-    if (hasMoreOrderedBusinesses && lastVisibleBusinessDoc) {
-      pageRequests.push(getDocs(query(
-        collection(db, "businesses"),
-        orderBy("isTopVerified", "desc"),
-        startAfter(lastVisibleBusinessDoc),
-        limit(DIRECTORY_PAGE_SIZE)
-      )).then(snapshot => {
-        orderedPagesLoaded += 1;
-        lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastVisibleBusinessDoc;
-        hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
-        return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      }));
-    }
-    if (hasMoreLegacyBusinesses && lastLegacyBusinessDoc) {
-      pageRequests.push(getDocs(query(
-        collection(db, "businesses"),
-        startAfter(lastLegacyBusinessDoc),
-        limit(DIRECTORY_PAGE_SIZE)
-      )).then(snapshot => {
-        lastLegacyBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastLegacyBusinessDoc;
-        hasMoreLegacyBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
-        return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-      }));
-    }
-    const pageBusinesses = (await Promise.all(pageRequests)).flat();
-    additionalBusinesses = mergeDirectoryListings(additionalBusinesses, pageBusinesses);
-    firebaseBusinesses = mergeDirectoryListings(firebaseBusinesses, pageBusinesses);
+    const filters = currentDirectoryServerFilters();
+    const filtersChanged = JSON.stringify(filters) !== directoryServerFiltersKey;
+    await refreshDirectoryFromServer({ reset: filtersChanged, render: false });
     visibleDirectoryLimit += DIRECTORY_RENDER_PAGE_SIZE;
-    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses ||
-      lastFilteredBusinessCount > visibleDirectoryLimit;
-    window.saveSwiftFindCache(firebaseBusinesses);
+    hasMoreBusinesses = directoryOffset < directoryTotal || lastFilteredBusinessCount > visibleDirectoryLimit;
     triggerDirectoryRender();
   } catch (err) {
-    if (isQuotaExhaustedError(err)) {
-      showToast("Showing Cached Directory", "Firestore's free daily read limit was reached. Cached and static listings stay available; try Load More later.", "warning");
-    } else {
-      showToast("Could Not Load Listings", err.message, "error");
-    }
+    showToast("Could Not Load Listings", err.message, "error");
   } finally {
     isLoadingMoreBusinesses = false;
     if (button) {
@@ -3356,6 +3365,10 @@ function timestampMillis(value) {
   if (value && typeof value.toMillis === "function") return value.toMillis();
   if (value && typeof value.toDate === "function") return value.toDate().getTime();
   if (value instanceof Date) return value.getTime();
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : NaN;
+  }
   const parsed = Number(value);
   return Number.isFinite(parsed) ? parsed : NaN;
 }
@@ -3783,9 +3796,13 @@ window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
+  const profileSourceActive = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId);
+  const directorySource = profileSourceActive
+    ? mergeDirectoryListings(firebaseBusinesses, serverDirectoryRows)
+    : (directoryServerMode ? serverDirectoryRows : firebaseBusinesses);
   const allBusinesses = [
-    ...firebaseBusinesses,
-    ...(sharedBusiness && !firebaseBusinesses.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : [])
+    ...directorySource,
+    ...(sharedBusiness && !directorySource.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : [])
   ]
     .map(b => ({
       ...b,
@@ -4351,7 +4368,7 @@ window.getThreeDayPendingVendors = function () {
   const now = Date.now();
 
   return firebaseBusinesses.filter(b => {
-    const joinedAt = b.createdAt ? Number(b.createdAt) : 0;
+    const joinedAt = timestampMillis(b.createdAt);
     const isThreeDaysOld = joinedAt > 0 && (now - joinedAt) >= THREE_DAYS_MS;
     const isOwnedListing = Boolean(b.ownerUid) && b.source !== "osm";
     return isOwnedListing && !b.verified && isThreeDaysOld && !b.followUpSent;

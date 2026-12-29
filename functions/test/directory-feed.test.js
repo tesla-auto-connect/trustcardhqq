@@ -32,7 +32,9 @@ test("directory reads are cached, bounded and quota-aware", () => {
   assert.match(owner, /const STATIC_FEED_URL = "\/data\/listings\.json"/);
   assert.match(owner, /function isQuotaExhaustedError/);
   assert.match(owner, /loadStaticDirectoryFeed/);
-  assert.match(owner, /orderBy\("isTopVerified", "desc"\), limit\(DIRECTORY_PAGE_SIZE\)/);
+  assert.match(owner, /fetchBusinessPage/);
+  assert.match(owner, /pageSize: DIRECTORY_PAGE_SIZE/);
+  assert.match(readRepoFile("supabase/db.js"), /\.range\(from, to\)/);
   assert.doesNotMatch(owner, /getDocs\(collection\(db, "businesses"\)\)/);
   assert.match(owner, /visibleBusinesses = filtered\.slice\(0, visibleDirectoryLimit\)/);
 });

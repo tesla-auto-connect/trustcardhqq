@@ -10,8 +10,7 @@
  *   node scripts/import-nigeria-businesses.js --dry-run
  *   node scripts/import-nigeria-businesses.js --max-per-area=80
  *
- * Firestore writes use Firebase Admin credentials from
- * GOOGLE_APPLICATION_CREDENTIALS or FIREBASE_SERVICE_ACCOUNT (JSON string).
+ * Supabase writes use SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.
  */
 
 const path = require("node:path");
@@ -146,7 +145,7 @@ function parseArgs(argv) {
   --delay-ms <n>      Delay between Overpass requests (default: 4000)
   --max-retries <n>   Overpass retry attempts (default: 4)
   --endpoint <url>    Force one Overpass endpoint
-  --dry-run           Query and report without writing Firestore`);
+  --dry-run           Query and report without writing Supabase`);
       process.exit(0);
     }
   }
@@ -379,7 +378,7 @@ function findExisting(candidate, index) {
   return byName.length === 1 ? byName[0] : null;
 }
 
-async function normalizeExistingPhones(db, index, options, FieldValue) {
+async function normalizeExistingPhones(store, index, options) {
   let normalized = 0;
   for (const { id, data } of index.byId.values()) {
     if (data.claimed === true || data.ownerUid) continue;
@@ -395,9 +394,9 @@ async function normalizeExistingPhones(db, index, options, FieldValue) {
     if (nextWhatsapp && nextWhatsapp !== rawWhatsapp) updates.whatsapp = nextWhatsapp;
     if (!Object.keys(updates).length) continue;
     if (!options.dryRun) {
-      updates.phone_normalized_at = FieldValue.serverTimestamp();
-      updates.updatedAt = FieldValue.serverTimestamp();
-      await db.collection("businesses").doc(id).update(updates);
+      updates.phone_normalized_at = new Date().toISOString();
+      updates.updatedAt = new Date().toISOString();
+      await store.patch("businesses", id, { ...data, ...updates });
       data.phone = nextPhone || data.phone;
       data.whatsapp = nextWhatsapp || data.whatsapp;
     }
@@ -517,14 +516,14 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
   };
 }
 
-async function persistCandidate(candidate, area, options, index, db, FieldValue) {
+async function persistCandidate(candidate, area, options, index, store) {
   const existing = findExisting(candidate, index);
   if (existing) {
     const hasPhone = existingPhone(existing.data);
     if (hasPhone || existing.data.claimed === true || existing.data.ownerUid) {
       return { duplicates: 1 };
     }
-    const verifiedAt = FieldValue ? FieldValue.serverTimestamp() : null;
+    const verifiedAt = new Date().toISOString();
     const update = {
       phone: candidate.phone,
       whatsapp: candidate.whatsapp,
@@ -540,7 +539,7 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     }
     if (options.dryRun) return { enriched: 1 };
     try {
-      await db.collection("businesses").doc(existing.id).update(update);
+      await store.patch("businesses", existing.id, { ...existing.data, ...update });
       existing.data = { ...existing.data, ...update };
       return { enriched: 1 };
     } catch (error) {
@@ -579,12 +578,12 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     whatsapp_clicks: 0,
     call_clicks: 0,
     buyer_inquiries: 0,
-    createdAt: FieldValue ? FieldValue.serverTimestamp() : null,
-    updatedAt: FieldValue ? FieldValue.serverTimestamp() : null
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
   };
   if (options.dryRun) return { created: 1 };
   try {
-    await db.collection("businesses").doc(docId).create(record);
+    await store.insert("businesses", { id: docId, data: record });
     index.byId.set(docId, { id: docId, data: record });
     if (sourceKey) index.byOsmKey.set(sourceKey, { id: docId, data: record });
     index.byNameCity.set(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`, { id: docId, data: record });
@@ -592,7 +591,7 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     index.byName.get(normalizeKey(candidate.name)).push({ id: docId, data: record });
     return { created: 1 };
   } catch (error) {
-    if (error && (error.code === 6 || /ALREADY_EXISTS/.test(String(error.message)))) {
+    if (error && (/ALREADY_EXISTS|duplicate key|409/.test(String(error.message)))) {
       return { duplicates: 1 };
     }
     console.error(`  ! ${area.area}: create failed for ${candidate.name} (${error.message})`);
@@ -604,33 +603,23 @@ async function main() {
   const options = parseArgs(process.argv.slice(2));
   console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas, max ${options.maxPerArea} per area${options.dryRun ? " (dry run)" : ""}`);
 
-  let db = null;
-  let FieldValue = null;
-  let Timestamp = null;
+  let store = null;
   let index = buildIndex({ forEach() {} });
   if (!options.dryRun) {
-    const adminPath = path.join(__dirname, "..", "functions", "node_modules", "firebase-admin");
-    const appModule = require(require.resolve("firebase-admin/app", { paths: [adminPath] }));
-    const firestore = require(require.resolve("firebase-admin/firestore", { paths: [adminPath] }));
-    let credential;
-    if (process.env.FIREBASE_SERVICE_ACCOUNT) {
-      credential = appModule.cert(JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT));
-    } else if (process.env.GOOGLE_APPLICATION_CREDENTIALS) {
-      const { readFileSync } = require("node:fs");
-      credential = appModule.cert(JSON.parse(readFileSync(process.env.GOOGLE_APPLICATION_CREDENTIALS, "utf8")));
-    } else {
-      credential = appModule.applicationDefault();
-    }
-    const app = appModule.initializeApp({ credential, projectId: PROJECT_ID });
-    db = firestore.getFirestore(app);
-    FieldValue = firestore.FieldValue;
-    Timestamp = firestore.Timestamp;
-    const snapshot = await db.collection("businesses").get();
-    index = buildIndex(snapshot);
+    store = createStore({
+      url: process.env.SUPABASE_URL || "https://smrympbavogsjzauzudq.supabase.co",
+      key: process.env.SUPABASE_SERVICE_ROLE_KEY || ""
+    });
+    const rows = await store.getAll("businesses");
+    index = buildIndex({
+      forEach(callback) {
+        rows.forEach(row => callback({ id: row.id, data: () => row.data || {} }));
+      }
+    });
     console.log(`Loaded ${index.byId.size} existing businesses for enrichment and deduplication.`);
   }
 
-  const normalizedExisting = await normalizeExistingPhones(db, index, options, FieldValue);
+  const normalizedExisting = await normalizeExistingPhones(store, index, options);
   if (normalizedExisting) console.log(`Normalized ${normalizedExisting} legacy phone fields to 234… mobile format.`);
 
   const seenOsm = new Set();
@@ -678,7 +667,7 @@ async function main() {
         continue;
       }
 
-      const result = await persistCandidate(candidate, area, options, index, db, FieldValue);
+      const result = await persistCandidate(candidate, area, options, index, store);
       created += result.created || 0;
       enriched += result.enriched || 0;
       skipped += result.skipped || 0;
@@ -751,7 +740,7 @@ async function main() {
             skipped += 1;
             continue;
           }
-          const result = await persistCandidate(candidate, area, options, index, db, FieldValue);
+          const result = await persistCandidate(candidate, area, options, index, store);
           created += result.created || 0;
           enriched += result.enriched || 0;
           skipped += result.skipped || 0;
@@ -793,7 +782,6 @@ async function main() {
       `### SwiftFind directory import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched}**\n`
     );
   }
-  if (db) await db.terminate();
   if (summary.some(row => row.failed)) process.exitCode = 1;
 }
 

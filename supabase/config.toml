@@ -1,0 +1,6 @@
+project_id = "smrympbavogsjzauzudq"
+
+# The browser sends the publishable key plus a Firebase ID token. The function
+# verifies the Firebase token itself, so Supabase JWT verification is disabled.
+[functions.db]
+verify_jwt = false

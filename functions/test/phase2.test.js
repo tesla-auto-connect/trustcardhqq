@@ -193,8 +193,8 @@ test("country routes and geo-aware LocalBusiness JSON-LD are wired", () => {
 
 test("sitemap build is free-tier and refreshes robots.txt on a schedule", () => {
   const builder = readRepoFile("scripts/build-sitemap.mjs");
-  assert.match(builder, /firestore\.googleapis\.com/);
-  assert.match(builder, /FIREBASE_API_KEY/);
+  assert.match(builder, /supabaseUrl/);
+  assert.match(builder, /SUPABASE_ANON_KEY/);
   assert.doesNotMatch(builder, /firebase-admin/);
   assert.match(builder, /writeFile\(path\.join\(repoRoot, "sitemap\.xml"\)/);
   assert.match(builder, /writeFile\(path\.join\(repoRoot, "robots\.txt"\)/);

@@ -1,0 +1,428 @@
+// Firestore-shaped data API backed by Supabase/PostgREST.
+// owner.js keeps its existing call sites, but every read/write now reaches
+// Postgres. Public catalogue reads go straight to PostgREST with the
+// publishable key; privileged reads/writes go through the `db` Edge Function,
+// which verifies the Firebase ID token before using the service role.
+import { supabase } from "./client.js";
+import { SUPABASE_ANON_KEY, SUPABASE_FUNCTIONS_URL } from "./config.js";
+
+export const db = Object.freeze({ __supabase: true });
+
+const PUBLIC_TABLES = new Set(["businesses", "products", "business_reviews", "platform_metrics"]);
+const PUBLIC_INSERT_TABLES = new Set([
+  "claim_requests", "buyer_requests", "vendor_notifications", "listing_reports",
+  "business_reviews", "business_engagement_events", "buyer_inquiry_events"
+]);
+
+const FIELD_MAP = Object.freeze({
+  businesses: {
+    isTopVerified: "is_top_verified", top_verified: "is_top_verified",
+    is_verified: "verified", verified: "verified", claimed: "claimed", is_claimed: "claimed",
+    createdAt: "created_at", updatedAt: "updated_at", ownerUid: "owner_uid",
+    outreachStatus: "outreach_status", trust_status: "trust_status",
+    verification_level: "verification_level", verification_type: "verification_type",
+    ratingAverage: "rating_average", reviewCount: "review_count", countryCode: "country_code",
+    name: "name", slug: "slug", category: "category", city: "city", hub: "hub",
+    state: "state", country: "country", phone: "phone", whatsapp: "whatsapp",
+    address: "address", description: "description", cac: "cac"
+  },
+  products: {
+    business_id: "business_id", sellerUid: "seller_uid", status: "status",
+    category: "category", city: "city", condition: "condition", name: "name",
+    price: "price", created_at: "created_at", updated_at: "updated_at"
+  },
+  claim_requests: {
+    businessId: "business_id", claimantUid: "claimant_uid", claimantName: "claimant_name",
+    claimantPhone: "claimant_phone", claimantRole: "claimant_role", status: "status",
+    createdAt: "created_at", reviewedAt: "reviewed_at"
+  },
+  business_reviews: {
+    businessId: "business_id", reviewerUid: "reviewer_uid", rating: "rating",
+    status: "status", createdAt: "created_at"
+  },
+  listing_reports: {
+    businessId: "business_id", reporterUid: "reporter_uid", reason: "reason",
+    status: "status", createdAt: "created_at"
+  },
+  seller_kyc: { uid: "uid", status: "status", nin_hash: "nin_hash", createdAt: "created_at", updatedAt: "updated_at" },
+  kyc_submissions: { uid: "uid", status: "status", nin_hash: "nin_hash", createdAt: "created_at", updatedAt: "updated_at" },
+  nin_registry: { uid: "uid", createdAt: "created_at" },
+  business_contact_claims: { businessId: "business_id", claimantUid: "claimant_uid", phoneHash: "phone_hash", status: "status", updatedAt: "updated_at" },
+  business_engagement_events: { businessId: "business_id", type: "type", createdAt: "created_at" },
+  buyer_inquiry_events: { businessId: "business_id", type: "type", createdAt: "created_at" },
+  buyer_requests: { status: "status", city: "city", category: "category", createdAt: "created_at", updatedAt: "updated_at" },
+  vendor_notifications: { businessId: "business_id", status: "status", type: "type", createdAt: "created_at", updatedAt: "updated_at" },
+  platform_metrics: { createdAt: "created_at", updatedAt: "updated_at" },
+  claim_otp_requests: { businessId: "business_id", phone: "phone", status: "status", createdAt: "created_at" },
+  claim_verifications: { businessId: "business_id", claimantUid: "claimant_uid", status: "status", createdAt: "created_at" },
+  buyer_request_rate_limits: { createdAt: "created_at" }
+});
+
+let tokenProvider = async () => "";
+export function setSupabaseAuthTokenProvider(provider) {
+  tokenProvider = typeof provider === "function" ? provider : async () => "";
+}
+
+function columnFor(table, field) {
+  const clean = String(field || "");
+  if (!clean) throw new Error("A field name is required.");
+  return FIELD_MAP[table]?.[clean] || `data->>${clean}`;
+}
+
+function normalizeValue(value) {
+  if (value == null) return value;
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value?.toMillis === "function") return new Date(value.toMillis()).toISOString();
+  if (typeof value?.toDate === "function") return value.toDate().toISOString();
+  if (Array.isArray(value)) return value.map(normalizeValue);
+  if (typeof value === "object") {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = normalizeValue(item);
+    return out;
+  }
+  return value;
+}
+
+function normalizeData(data) {
+  return normalizeValue(data && typeof data === "object" ? data : {});
+}
+
+function makeDoc(table, row) {
+  const payload = row?.data && typeof row.data === "object" ? row.data : {};
+  const id = String(row?.id ?? payload.id ?? "");
+  return {
+    id,
+    ref: { type: "doc", collection: table, id },
+    exists: () => Boolean(row),
+    data: () => (row ? { ...payload, id } : undefined),
+    get: field => payload[field],
+    _raw: row ? { ...payload, id } : null
+  };
+}
+
+function makeSnapshot(table, rows) {
+  const docs = (rows || []).map(row => makeDoc(table, row));
+  return {
+    docs,
+    size: docs.length,
+    empty: docs.length === 0,
+    forEach: callback => docs.forEach(callback)
+  };
+}
+
+function makeMissingDoc(table, id) {
+  return {
+    id: String(id || ""),
+    ref: { type: "doc", collection: table, id: String(id || "") },
+    exists: () => false,
+    data: () => undefined,
+    get: () => undefined,
+    _raw: null
+  };
+}
+
+export function collection(_db, name) {
+  return { type: "collection", name: String(name) };
+}
+
+export function doc(dbOrCollection, nameOrId, maybeId) {
+  if (dbOrCollection?.type === "collection") {
+    return { type: "doc", collection: dbOrCollection.name, id: nameOrId || newId() };
+  }
+  return {
+    type: "doc",
+    collection: String(nameOrId),
+    id: maybeId === undefined ? newId() : String(maybeId)
+  };
+}
+
+function newId() {
+  try {
+    return crypto.randomUUID().replace(/-/g, "");
+  } catch {
+    return `sf${Date.now()}${Math.random().toString(36).slice(2, 12)}`;
+  }
+}
+
+export function where(field, operator, value) {
+  return { type: "where", field, operator, value };
+}
+
+export function orderBy(field, direction = "asc") {
+  return { type: "orderBy", field, direction };
+}
+
+export function limit(count) {
+  return { type: "limit", count: Number(count) };
+}
+
+export function startAfter(snapshot) {
+  return { type: "startAfter", snapshot };
+}
+
+export function query(ref, ...constraints) {
+  return { type: "query", ref, constraints: constraints.filter(Boolean) };
+}
+
+export function serverTimestamp() {
+  return new Date().toISOString();
+}
+
+export const Timestamp = Object.freeze({
+  fromMillis: millis => new Date(Number(millis)).toISOString(),
+  fromDate: date => new Date(date).toISOString(),
+  now: () => new Date().toISOString()
+});
+
+export function getFirestore() {
+  return db;
+}
+
+function constraintsOf(refOrQuery) {
+  return refOrQuery?.type === "query" ? refOrQuery.constraints : [];
+}
+
+function tableOf(refOrQuery) {
+  const ref = refOrQuery?.type === "query" ? refOrQuery.ref : refOrQuery;
+  return ref?.collection || ref?.name || "";
+}
+
+function applyFilters(builder, table, constraints) {
+  let next = builder;
+  for (const constraint of constraints) {
+    if (constraint.type !== "where") continue;
+    const column = columnFor(table, constraint.field);
+    const value = normalizeValue(constraint.value);
+    switch (constraint.operator) {
+      case "==": next = next.eq(column, value); break;
+      case "!=": next = next.neq(column, value); break;
+      case ">": next = next.gt(column, value); break;
+      case ">=": next = next.gte(column, value); break;
+      case "<": next = next.lt(column, value); break;
+      case "<=": next = next.lte(column, value); break;
+      case "in": next = next.in(column, Array.isArray(value) ? value : []); break;
+      case "array-contains": next = next.contains(column, value); break;
+      default: throw new Error(`Unsupported Supabase filter operator: ${constraint.operator}`);
+    }
+  }
+  return next;
+}
+
+function applyOrderAndLimit(builder, table, constraints) {
+  let next = builder;
+  const orders = constraints.filter(item => item.type === "orderBy");
+  for (const item of orders) {
+    next = next.order(columnFor(table, item.field), {
+      ascending: String(item.direction).toLowerCase() !== "desc",
+      nullsFirst: false
+    });
+  }
+  const limitConstraint = constraints.find(item => item.type === "limit");
+  if (limitConstraint) next = next.limit(limitConstraint.count);
+  const after = constraints.find(item => item.type === "startAfter");
+  if (after?.snapshot?._raw && orders.length) {
+    const field = orders[0].field;
+    const column = columnFor(table, field);
+    const cursor = after.snapshot._raw[field];
+    if (cursor !== undefined && cursor !== null) {
+      next = String(orders[0].direction).toLowerCase() === "desc"
+        ? next.lt(column, cursor)
+        : next.gt(column, cursor);
+    }
+  }
+  return next;
+}
+
+async function edgeCall(payload) {
+  const token = await tokenProvider().catch(() => "");
+  const headers = {
+    "Content-Type": "application/json",
+    apikey: SUPABASE_ANON_KEY,
+    Authorization: `Bearer ${SUPABASE_ANON_KEY}`
+  };
+  if (token) headers["x-firebase-token"] = token;
+  const response = await fetch(`${SUPABASE_FUNCTIONS_URL}/db`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result?.error || `Supabase function returned ${response.status}.`);
+  }
+  return result;
+}
+
+function serializeQuery(refOrQuery) {
+  const constraints = constraintsOf(refOrQuery);
+  return {
+    collection: tableOf(refOrQuery),
+    filters: constraints.filter(item => item.type === "where").map(item => ({
+      field: item.field, operator: item.operator, value: normalizeValue(item.value)
+    })),
+    orders: constraints.filter(item => item.type === "orderBy").map(item => ({
+      field: item.field, direction: item.direction
+    })),
+    limit: constraints.find(item => item.type === "limit")?.count || null,
+    after: constraints.find(item => item.type === "startAfter")?.snapshot?._raw || null
+  };
+}
+
+export async function getDoc(ref) {
+  if (!ref || ref.type !== "doc") throw new Error("getDoc expects a document reference.");
+  const table = ref.collection;
+  if (!PUBLIC_TABLES.has(table)) {
+    const result = await edgeCall({ action: "get", collection: table, id: ref.id });
+    return result.row ? makeDoc(table, result.row) : makeMissingDoc(table, ref.id);
+  }
+  const { data, error } = await supabase
+    .from(table)
+    .select("id,data")
+    .eq("id", ref.id)
+    .maybeSingle();
+  if (error) throw error;
+  return data ? makeDoc(table, data) : makeMissingDoc(table, ref.id);
+}
+
+export async function getDocs(refOrQuery) {
+  const table = tableOf(refOrQuery);
+  if (!table) throw new Error("getDocs expects a collection or query.");
+  if (!PUBLIC_TABLES.has(table)) {
+    const result = await edgeCall({ action: "query", ...serializeQuery(refOrQuery) });
+    return makeSnapshot(table, result.rows || []);
+  }
+  const constraints = constraintsOf(refOrQuery);
+  let builder = supabase.from(table).select("id,data");
+  builder = applyFilters(builder, table, constraints);
+  builder = applyOrderAndLimit(builder, table, constraints);
+  const { data, error } = await builder;
+  if (error) throw error;
+  return makeSnapshot(table, data || []);
+}
+
+async function writeOps(ops) {
+  if (!ops.length) return;
+  await edgeCall({ action: "write", ops });
+}
+
+export async function setDoc(ref, data, options = {}) {
+  if (!ref || ref.type !== "doc") throw new Error("setDoc expects a document reference.");
+  await writeOps([{
+    type: "set", table: ref.collection, id: ref.id,
+    data: normalizeData(data), merge: options?.merge === true
+  }]);
+}
+
+export async function updateDoc(ref, data) {
+  if (!ref || ref.type !== "doc") throw new Error("updateDoc expects a document reference.");
+  await writeOps([{
+    type: "update", table: ref.collection, id: ref.id, data: normalizeData(data)
+  }]);
+}
+
+export async function deleteDoc(ref) {
+  if (!ref || ref.type !== "doc") throw new Error("deleteDoc expects a document reference.");
+  await writeOps([{ type: "delete", table: ref.collection, id: ref.id }]);
+}
+
+export async function addDoc(collectionRef, data) {
+  if (!collectionRef || collectionRef.type !== "collection") {
+    throw new Error("addDoc expects a collection reference.");
+  }
+  const id = newId();
+  await writeOps([{
+    type: "set", table: collectionRef.name, id, data: normalizeData(data), merge: false
+  }]);
+  return { id, type: "doc", collection: collectionRef.name };
+}
+
+export function writeBatch() {
+  const ops = [];
+  return {
+    set(ref, data, options = {}) {
+      ops.push({
+        type: "set", table: ref.collection, id: ref.id,
+        data: normalizeData(data), merge: options?.merge === true
+      });
+      return this;
+    },
+    update(ref, data) {
+      ops.push({ type: "update", table: ref.collection, id: ref.id, data: normalizeData(data) });
+      return this;
+    },
+    delete(ref) {
+      ops.push({ type: "delete", table: ref.collection, id: ref.id });
+      return this;
+    },
+    async commit() {
+      await writeOps(ops);
+    }
+  };
+}
+
+export async function runTransaction(_db, callback) {
+  const ops = [];
+  const transaction = {
+    get: ref => getDoc(ref),
+    set: (ref, data, options = {}) => {
+      ops.push({
+        type: "set", table: ref.collection, id: ref.id,
+        data: normalizeData(data), merge: options?.merge === true
+      });
+    },
+    update: (ref, data) => {
+      ops.push({ type: "update", table: ref.collection, id: ref.id, data: normalizeData(data) });
+    },
+    delete: ref => {
+      ops.push({ type: "delete", table: ref.collection, id: ref.id });
+    }
+  };
+  const result = await callback(transaction);
+  await writeOps(ops);
+  return result;
+}
+
+// Polling snapshots keep the existing admin/owner listeners working without a
+// second realtime connection per collection. Public pages do not use these.
+export function onSnapshot(refOrQuery, callback, onError) {
+  let stopped = false;
+  const run = async () => {
+    try {
+      const snapshot = refOrQuery?.type === "doc" ? await getDoc(refOrQuery) : await getDocs(refOrQuery);
+      if (!stopped) callback(snapshot);
+    } catch (error) {
+      if (!stopped) onError?.(error);
+    }
+  };
+  run();
+  const timer = setInterval(run, 30000);
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
+export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", offset = 0, pageSize = 24 } = {}) {
+  let builder = supabase
+    .from("businesses")
+    .select("id,data", { count: "exact" });
+  if (country) builder = builder.eq("country", country);
+  if (state) builder = builder.eq("state", state);
+  if (city) builder = builder.eq("city", city);
+  if (category) builder = builder.eq("category", category);
+  if (search) {
+    const safe = String(search).replace(/[%,()]/g, " ").trim();
+    if (safe) builder = builder.textSearch("search_vector", safe, { type: "websearch" });
+  }
+  const from = Math.max(0, Number(offset) || 0);
+  const to = from + Math.max(1, Math.min(100, Number(pageSize) || 24)) - 1;
+  const { data, error, count } = await builder
+    .order("is_top_verified", { ascending: false, nullsFirst: false })
+    .order("name", { ascending: true })
+    .range(from, to);
+  if (error) throw error;
+  return {
+    rows: (data || []).map(row => ({ id: row.id, ...(row.data || {}) })),
+    total: Number.isFinite(count) ? count : (data || []).length
+  };
+}

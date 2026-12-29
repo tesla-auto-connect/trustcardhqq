@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Zero-cost nationwide business importer.
 // Pulls commercial shops from the free OpenStreetMap Overpass API and writes new
-// unclaimed listings into Firestore. One state per request, with backoff and
+// unclaimed listings into Supabase. One state per request, with backoff and
 // endpoint rotation so Overpass never rate-limits the nightly run.
 
 import { createRequire } from "node:module";
@@ -16,6 +16,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { buildListingDescription } = require("./listing_copy.cjs");
+const { createStore } = require("./lib/supabase-store.cjs");
 
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
@@ -132,7 +133,7 @@ function parseArgs(argv) {
   --delay-ms <n>           Delay between Overpass requests (default: 8000)
   --max-retries <n>        Retry attempts per state (default: 4)
   --endpoint <url>         Force a single Overpass endpoint
-  --dry-run                Query Overpass and print results without writing to Firestore`);
+  --dry-run                Query Overpass and print results without writing to Supabase`);
       process.exit(0);
     }
   }
@@ -305,12 +306,12 @@ function buildCandidate(element, state) {
   };
 }
 
-async function loadExistingIndex(db) {
+async function loadExistingIndex(store) {
   const index = { keys: new Set(), nameCity: new Set(), slugs: new Set() };
-  const snapshot = await db.collection("businesses").get();
-  snapshot.forEach((doc) => {
-    const data = doc.data() || {};
-    index.keys.add(doc.id);
+  const rows = await store.getAll("businesses");
+  rows.forEach((row) => {
+    const data = row.data || {};
+    index.keys.add(row.id);
     const name = slugify(data.name);
     const city = slugify(data.hub || data.city || "");
     if (name && city) index.nameCity.add(`${name}|${city}`);
@@ -337,27 +338,15 @@ async function main() {
 
   console.log(`SwiftFind OSM importer — ${states.length} state(s), max ${options.maxPerState} per state, delay ${options.delayMs}ms${options.dryRun ? " (dry run)" : ""}`);
 
-  let db = null;
-  let Timestamp = null;
-  let FieldValue = null;
+  let store = null;
   let index = { keys: new Set(), nameCity: new Set(), slugs: new Set() };
 
   if (!options.dryRun) {
-    const { initializeApp, applicationDefault, cert } = await import("firebase-admin/app");
-    const firestore = await import("firebase-admin/firestore");
-    Timestamp = firestore.Timestamp;
-    FieldValue = firestore.FieldValue;
-    const credentialFile = process.env.GOOGLE_APPLICATION_CREDENTIALS;
-    let credential;
-    if (credentialFile) {
-      const { readFileSync } = await import("node:fs");
-      credential = cert(JSON.parse(readFileSync(credentialFile, "utf8")));
-    } else {
-      credential = applicationDefault();
-    }
-    const app = initializeApp({ credential, projectId: process.env.GCLOUD_PROJECT || "swiftfind-cacc3" });
-    db = firestore.getFirestore(app);
-    index = await loadExistingIndex(db);
+    store = createStore({
+      url: process.env.SUPABASE_URL || "https://smrympbavogsjzauzudq.supabase.co",
+      key: process.env.SUPABASE_SERVICE_ROLE_KEY || ""
+    });
+    index = await loadExistingIndex(store);
     console.log(`Loaded ${index.keys.size} existing businesses for deduplication.`);
   }
 
@@ -426,16 +415,19 @@ async function main() {
       }
 
       try {
-        await db.collection("businesses").doc(docId).create({
-          ...record,
-          createdAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp()
+        await store.insert("businesses", {
+          id: docId,
+          data: {
+            ...record,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          }
         });
         index.keys.add(docId);
         index.nameCity.add(nameCityKey);
         imported += 1;
       } catch (error) {
-        if (error && (error.code === 6 || /ALREADY_EXISTS/.test(String(error.message)))) {
+        if (error && (/ALREADY_EXISTS|duplicate key|409/.test(String(error.message)))) {
           duplicates += 1;
           continue;
         }
@@ -465,14 +457,6 @@ async function main() {
       process.env.GITHUB_STEP_SUMMARY,
       `### SwiftFind OSM import\n\n| State | Fetched | New listings | Status |\n| --- | --- | --- | --- |\n${rows}\n\n**Total new listings: ${totalImported}**\n`
     );
-  }
-
-  if (!options.dryRun) {
-    try {
-      await db.terminate();
-    } catch (error) {
-      console.warn("Could not close Firestore cleanly:", error.message);
-    }
   }
 
   if (failedStates.length) process.exitCode = 1;

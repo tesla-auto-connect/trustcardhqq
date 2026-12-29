@@ -1,21 +1,25 @@
 # SwiftFind HQ — repository notes
 
-Static marketplace front end + Firebase backend for an Africa-wide verified
+Static marketplace front end + Supabase Postgres for an Africa-wide verified
 business directory with WhatsApp contact, free claims, seller KYC and a buyer
-products feed.
+products feed. Firebase Auth remains the login provider; Firestore is legacy.
 
 ## Layout
 
 - `index.html` — single-page UI (directory, auth, dashboard, products feed,
   Guide Manual tabs, free claim/verification modal, KYC).
 - `owner.js` — ES module for all client behaviour: auth, directory rendering,
-  dashboard, KYC UI, inventory, claims, products feed, admin verification.
+  dashboard, KYC UI, inventory, claims, products feed, admin verification. It
+  imports the Firestore-shaped adapter in `supabase/db.js`, not the Firestore SDK.
+- `supabase/` — live database layer: `schema.sql` (tables, generated columns,
+  indexes, RLS, atomic write RPC), `client.js` / `db.js` (browser adapter), and
+  `functions/db/index.ts` (verified Edge Function for privileged reads/writes).
 - `app.js` — legacy sheet renderer that no page loads; kept in step with the
   verified-shop logic in `owner.js`.
 - `functions/` — optional Node domain logic for tests and future Blaze
   deployments. The live app does **not** deploy or call Cloud Functions.
-- `firestore.rules` — public directory, owner updates, client-written products,
-  client KYC submissions, free claims, lead counters and reviews.
+- `firestore.rules` — legacy rules retained for rollback/reference only; the
+  live app no longer reads or writes Firestore.
 - `scripts/import-nigeria-businesses.js` — strict phone-only importer covering
   27 Nigerian commercial hubs via OpenStreetMap/Overpass. When
   `GOOGLE_PLACES_API_KEY` is set it also queries Google Places Text Search and
@@ -40,11 +44,61 @@ node scripts/import-nigeria-businesses.js --dry-run
 node scripts/import-nigeria-businesses.js --max-per-area=80
 ```
 
+Supabase setup (one time):
+
+```bash
+# 1. Paste supabase/schema.sql into the Supabase SQL Editor.
+# 2. Deploy the gateway (needs the Supabase CLI and a logged-in project):
+supabase functions deploy db --project-ref smrympbavogsjzauzudq
+# 3. Migrate the 1,443 static listings (service role key stays in the shell):
+SUPABASE_SERVICE_ROLE_KEY=... node scripts/migrate-to-supabase.js
+# 4. Refresh the feed, sitemap and robots.txt from Supabase:
+node scripts/build-sitemap.mjs
+```
+
+`supabase functions deploy` is optional for public reads: the directory,
+products and reviews use PostgREST directly with the publishable key. Claims,
+owner dashboard writes, KYC, admin actions and review aggregation need the `db`
+function because they require a verified Firebase ID token and the service role.
+
 Local UI: `python3 -m http.server 12001` in the repo root. The app expects the
 Firebase web SDK config already embedded in `owner.js`.
 
 ## Invariants
 
+- Supabase is the live database. `owner.js` must not import
+  `firebase-firestore` or call `getFirestore()`. Public catalogue reads go
+  straight to PostgREST; privileged reads and all writes go through the `db`
+  Edge Function, which verifies the Firebase ID token.
+- `supabase/schema.sql` keeps each record's full document in `data jsonb` and
+  exposes generated columns for the hot filters (`country`, `city`, `category`,
+  `slug`, `is_top_verified`, `owner_uid`, `outreach_status`, ratings, phone).
+  Add an index when you add a new hot filter.
+- The publishable key is safe in `supabase/config.js`. The service-role key is
+  server-only: `SUPABASE_SERVICE_ROLE_KEY` stays in the shell, GitHub Secrets or
+  the Edge Function environment. Never put it in the repo or browser bundle.
+- `supabase/functions/db/index.ts` authorises writes. Anonymous visitors may
+  insert buyer requests, notifications, reports, reviews and engagement events,
+  and may update only public counters/rating fields on a business. Owners may
+  write an allowlisted profile field set, their own referral/priority fields,
+  an expired badge downgrade, products tied to a business they own, KYC and
+  claims. Badge, verification, claim, outreach and suspension fields stay
+  admin-only. Admins (the Firebase email in `ADMIN_EMAIL`, default
+  `swiftfindhq@gmail.com`) may write everything.
+- `supabase/config.toml` sets `verify_jwt = false` for the `db` function because
+  the browser sends the Supabase publishable key plus a Firebase ID token; the
+  function verifies the Firebase token itself.
+- `data/listings.json` remains the zero-cost offline fallback. The directory
+  fetches 24 rows per page from Supabase (`fetchBusinessPage`), falls back to the
+  static feed on failure, and keeps `Load More` working offline. `owner.js`
+  caches the feed, not the server page.
+- `scripts/build-sitemap.mjs`, `scripts/import-nigeria-businesses.js` and
+  `scripts/auto_import_osm_shops.mjs` use the Supabase REST API. Migration and
+  import scripts require `SUPABASE_SERVICE_ROLE_KEY`; they never use
+  `firebase-admin`.
+- Firebase Auth stays. `setSupabaseAuthTokenProvider(() => currentUser.getIdToken())`
+  feeds the Edge Function. Do not replace it with Supabase Auth without also
+  migrating every account and the admin email check.
 - There is no billing, checkout, escrow, payout or paid placement anywhere in
   the app. Do not reintroduce a payment SDK, price, fee, payment reference or
   payment collection. The directory, claiming and the Verified badge are free.
