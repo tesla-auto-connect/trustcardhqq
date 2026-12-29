@@ -4,6 +4,11 @@ on:
   schedule:
     # Nightly at 01:00 UTC (02:00 WAT). Do not change: production runs at 2:00 AM.
     - cron: "0 1 * * *"
+    # GitHub's scheduler drops runs for low-activity repos, and this workflow
+    # went three days without a single scheduled run. A second window two hours
+    # later makes a missed night self-heal; the importer dedupes, so the repeat
+    # writes only what the first run missed.
+    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       max_per_area:
