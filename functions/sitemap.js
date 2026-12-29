@@ -1,5 +1,16 @@
 const SITE_ORIGIN = "https://swiftfindhq.com.ng";
 const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
+const AFRICA_COUNTRIES = [
+  "Algeria", "Angola", "Benin", "Botswana", "Burkina Faso", "Burundi",
+  "Cabo Verde", "Cameroon", "Central African Republic", "Chad", "Comoros",
+  "Congo", "Cote d'Ivoire", "DR Congo", "Djibouti", "Egypt", "Equatorial Guinea",
+  "Eritrea", "Eswatini", "Ethiopia", "Gabon", "Gambia", "Ghana", "Guinea",
+  "Guinea-Bissau", "Kenya", "Lesotho", "Liberia", "Libya", "Madagascar",
+  "Malawi", "Mali", "Mauritania", "Mauritius", "Morocco", "Mozambique",
+  "Namibia", "Niger", "Nigeria", "Rwanda", "Sao Tome and Principe", "Senegal",
+  "Seychelles", "Sierra Leone", "Somalia", "South Africa", "South Sudan",
+  "Sudan", "Tanzania", "Togo", "Tunisia", "Uganda", "Zambia", "Zimbabwe"
+];
 const DIRECTORY_CATEGORIES = [
   "Auto Spare Parts & Accessories", "Auto Mechanic & Rewire", "Electricals & Solar Installation",
   "Building Materials & Plumbing", "Phone & Laptop Repairs", "Electronics & Gadgets", "Fashion Designer & Tailor",
@@ -44,7 +55,7 @@ function buildSitemapEntries(businesses = []) {
   };
   addEntry("/");
 
-  const cities = new Set(DIRECTORY_CITIES.map(directorySlug));
+  const countries = new Set(AFRICA_COUNTRIES.map(directorySlug));
   const categories = new Set(DIRECTORY_CATEGORIES.map(directorySlug));
   const pairs = new Set();
   const usedSlugs = new Set();
@@ -57,11 +68,19 @@ function buildSitemapEntries(businesses = []) {
     const lastmod = toIsoDate(data.updatedAt || data.createdAt);
     const city = String(data.hub || data.city || "").trim();
     const category = String(data.category || "").trim();
+    const country = String(data.country || "").trim() || "Nigeria";
+    const countrySlug = directorySlug(country);
     const citySlug = directorySlug(city);
     const categorySlug = directorySlug(category);
-    if (citySlug) cities.add(citySlug);
+    if (countrySlug) countries.add(countrySlug);
     if (categorySlug) categories.add(categorySlug);
     if (citySlug && categorySlug) pairs.add(`/${citySlug}/${categorySlug}`);
+    if (countrySlug) {
+      addEntry(`/country/${countrySlug}`, lastmod);
+      if (citySlug) addEntry(`/country/${countrySlug}/${citySlug}`, lastmod);
+      if (categorySlug) addEntry(`/country/${countrySlug}/category/${categorySlug}`, lastmod);
+      if (citySlug && categorySlug) addEntry(`/country/${countrySlug}/${citySlug}/${categorySlug}`, lastmod);
+    }
 
     const businessSlug = directorySlug(data.name) || "profile";
     const cleanPath = `/business/${businessSlug}`;
@@ -73,7 +92,8 @@ function buildSitemapEntries(businesses = []) {
     }
   }
 
-  for (const city of cities) addEntry(`/${city}`);
+  for (const country of countries) addEntry(`/country/${country}`);
+  for (const city of DIRECTORY_CITIES.map(directorySlug)) addEntry(`/${city}`);
   for (const category of categories) addEntry(`/category/${category}`);
   for (const pair of pairs) addEntry(pair);
 
@@ -103,6 +123,7 @@ function buildSitemapXml(businesses = []) {
 
 module.exports = {
   SITE_ORIGIN,
+  AFRICA_COUNTRIES,
   directorySlug,
   buildSitemapEntries,
   buildSitemapXml

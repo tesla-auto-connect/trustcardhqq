@@ -397,7 +397,7 @@ async function main() {
         verifiedTier: "listed",
         verification_level: "standard",
         verificationLevel: "standard",
-        outreachStatus: "pending",
+        outreachStatus: "uncontacted",
         published: true,
         ratingAverage: 0,
         reviewCount: 0

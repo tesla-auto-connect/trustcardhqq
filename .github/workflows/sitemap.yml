@@ -1,0 +1,44 @@
+name: Refresh sitemap and robots.txt
+
+on:
+  schedule:
+    # Daily at 03:00 UTC, after the 01:00 UTC listing import finishes.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sitemap
+  cancel-in-progress: false
+
+jobs:
+  sitemap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Rebuild sitemap from public Firestore listings
+        env:
+          FIREBASE_PROJECT_ID: swiftfind-cacc3
+        run: node scripts/build-sitemap.mjs
+
+      - name: Commit refreshed SEO files
+        run: |
+          git config user.name "openhands"
+          git config user.email "openhands@all-hands.dev"
+          git add sitemap.xml robots.txt
+          if git diff --cached --quiet; then
+            echo "No sitemap changes."
+          else
+            git commit -m "chore(seo): refresh sitemap.xml and robots.txt"
+            git push
+          fi

@@ -1,3 +1,6 @@
 User-agent: *
 Allow: /
+Disallow: /dashboard
+Disallow: /admin
+# Country, city and category landing pages are listed in sitemap.xml.
 Sitemap: https://swiftfindhq.com.ng/sitemap.xml

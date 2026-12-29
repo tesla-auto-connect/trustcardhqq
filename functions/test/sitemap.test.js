@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { buildSitemapEntries, buildSitemapXml, directorySlug } = require("../sitemap");
+const { buildSitemapEntries, buildSitemapXml, directorySlug, AFRICA_COUNTRIES } = require("../sitemap");
 
 test("sitemap lists home, city, category, city/category and clean business URLs", () => {
   const businesses = [
@@ -66,4 +66,30 @@ test("sitemap XML is valid and escapes business data", () => {
 test("directorySlug matches the client routing slug format", () => {
   assert.equal(directorySlug("Phone & Laptop Repairs"), "phone-laptop-repairs");
   assert.equal(directorySlug("  --Nnewi North--  "), "nnewi-north");
+});
+
+test("sitemap covers African country, city and category landing pages", () => {
+  const locations = buildSitemapEntries([
+    {
+      id: "accra-1",
+      name: "Accra Pharmacy",
+      country: "Ghana",
+      hub: "Accra",
+      category: "Pharmacy & Patent Medicine"
+    }
+  ]).map((entry) => entry.loc);
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/country/ghana"));
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/country/ghana/accra"));
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/country/ghana/category/pharmacy-patent-medicine"));
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/country/ghana/accra/pharmacy-patent-medicine"));
+});
+
+test("every configured African country gets an indexable country page", () => {
+  const locations = buildSitemapEntries([]).map((entry) => entry.loc);
+  for (const country of AFRICA_COUNTRIES) {
+    assert.ok(
+      locations.includes(`https://swiftfindhq.com.ng/country/${directorySlug(country)}`),
+      `missing country page for ${country}`
+    );
+  }
 });

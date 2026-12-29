@@ -548,7 +548,7 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     verificationLevel: "standard",
     is_google_verified: candidate.source === "google",
     trust_status: "probation",
-    outreachStatus: "pending",
+    outreachStatus: "uncontacted",
     published: true,
     ratingAverage: 0,
     reviewCount: 0,

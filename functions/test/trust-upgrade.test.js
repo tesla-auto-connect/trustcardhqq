@@ -785,7 +785,8 @@ test("the loaded script is cache-busted and JS is served no-cache", () => {
 test("claiming an OpenStreetMap listing stores the pending claim", async () => {
   const owner = readRepoFile("owner.js");
   const names = [
-    "CLAIM_REQUEST_KEY", "currentClaim", "sanitizeNigerianPhone", "isValidNigerianMobile",
+    "CLAIM_REQUEST_KEY", "CLAIM_ROLES", "CLAIM_PLANS", "currentClaim",
+    "sanitizeNigerianPhone", "sanitizeInternationalPhone", "isValidNigerianMobile",
     "NIGERIAN_MOBILE_PREFIXES", "readPendingClaim", "clearPendingClaim",
     "submitClaimRequest"
   ];

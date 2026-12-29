@@ -1,7 +1,8 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
+import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
+import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -180,7 +181,7 @@ let latestOwnerListing = null;
 let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
-let adminOutreachTab = "pending";
+let adminOutreachTab = "uncontacted";
 let adminServiceRequests = [];
 let adminBusinesses = [];
 let adminServiceRequestsUnsubscribe = null;
@@ -215,13 +216,38 @@ const ESCROW_PENDING_KEY = "swiftfind_escrow_pending_order";
 // Set before auth so a visitor who signs in mid-claim lands back on the listing
 // they picked; readPendingClaim()/clearPendingClaim() are the only readers.
 const CLAIM_REQUEST_KEY = "swiftfind_pending_claim";
+const CLAIM_PAYMENT_SETTINGS_DOC = "payments";
+const CLAIM_ROLES = Object.freeze([
+  { id: "owner", label: "Owner" },
+  { id: "manager", label: "Manager" },
+  { id: "staff", label: "Staff" },
+  { id: "family", label: "Family member" },
+  { id: "representative", label: "Authorised representative" }
+]);
+const CLAIM_PLANS = Object.freeze([
+  { id: "free_claim", label: "Free claim · ₦0" },
+  { id: "verified_badge", label: "Verified badge" },
+  { id: "featured_badge", label: "Featured badge" }
+]);
+let claimPaymentSettings = null;
+const DEFAULT_CLAIM_PAYMENT_SETTINGS = Object.freeze({
+  paystackPaymentLink: "",
+  flutterwavePaymentLink: "",
+  bankName: "",
+  bankAccountName: "",
+  bankAccountNumber: "",
+  paymentNote: "Pay the badge fee, then paste your payment reference below. Your claim stays free until an admin approves the badge.",
+  verifiedBadgePriceNgn: TOP_VERIFIED_MONTHLY_NGN,
+  featuredBadgePriceNgn: 10000
+});
+let claimInviteAutoOpened = false;
 let currentClaim = null;
 const SERVICE_CHECKOUT_OPTIONS = Object.freeze({
   "Physical Shop Verification": { amountNaira: 20000 },
   "Custom .com.ng Website": { amountNaira: 35000 },
   "Google Maps & WhatsApp Catalog Setup": { amountNaira: 15000 }
 });
-let currentDirectoryRoute = { city: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
+let currentDirectoryRoute = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 let buyerRequestCategory = "";
 let pendingServiceOrderId = "";
 let pendingServicePaymentReference = "";
@@ -562,6 +588,12 @@ function businessVerificationUrl(business, vendorId = "", referralId = "") {
   return `https://swiftfindhq.com.ng/business/${slug}${query ? `?${query}` : ""}`;
 }
 
+function businessClaimUrl(business) {
+  const url = new URL(businessVerificationUrl(business));
+  url.searchParams.set("claim", "1");
+  return url.toString();
+}
+
 function buildWhatsAppTrustPitch(business, url = businessVerificationUrl(business)) {
   const ledger = businessTrustLedger(business);
   const meta = trustStateMeta(ledger.state);
@@ -823,6 +855,20 @@ function directorySlug(value) {
     .replace(/^-|-$/g, "");
 }
 
+function businessCountryLabel(business) {
+  return countryName(business?.country || business?.addressCountry || "Nigeria");
+}
+
+function businessCountryCode(business) {
+  return countryIso2(business?.country || business?.addressCountry || "Nigeria") || "NG";
+}
+
+function matchAfricaCountry(slug) {
+  const needle = String(slug || "").toLowerCase();
+  const country = AFRICA_COUNTRIES.find((entry) => directorySlug(entry.name) === needle);
+  return country ? country.name : "";
+}
+
 function matchDirectoryCategory(slug) {
   return CATEGORIES.find(category => directorySlug(category) === String(slug || "").toLowerCase()) || "";
 }
@@ -846,7 +892,7 @@ function restoreSpaFallbackPath() {
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
-  const route = { city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
+  const route = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 
   if (segments[0] === "review" && segments[1]) {
     route.reviewSlug = segments[1].toLowerCase();
@@ -875,6 +921,20 @@ function parseDirectoryRoute() {
 
   if (segments[0] === "category" && segments[1]) {
     route.category = matchDirectoryCategory(segments[1]);
+    return route;
+  }
+
+  // /country/ghana, /country/ghana/accra, /country/ghana/category/pharmacy-and-patent-medicine
+  if (segments[0] === "country" && segments[1]) {
+    route.country = matchAfricaCountry(segments[1]) || segments[1].replace(/-/g, " ");
+    if (segments[2] === "category" && segments[3]) {
+      route.category = matchDirectoryCategory(segments[3]);
+    } else if (segments[2]) {
+      const knownCity = knownCityNames().find(name => directorySlug(name) === segments[2].toLowerCase());
+      route.city = knownCity || segments[2].replace(/-/g, " ").replace(/\b\w/g, char => char.toUpperCase());
+      route.state = knownCity ? stateForCity(knownCity) : "";
+      if (segments[3]) route.category = matchDirectoryCategory(segments[3]);
+    }
     return route;
   }
 
@@ -931,14 +991,77 @@ function populateHubOptions() {
   if (current) hubSelect.value = current;
 }
 
+function populateCountryOptions() {
+  const countrySelect = document.getElementById("filter-country");
+  if (!countrySelect) return;
+  const current = countrySelect.value;
+  const countries = new Set(AFRICA_COUNTRIES.map(country => country.name));
+  firebaseBusinesses.forEach(business => countries.add(businessCountryLabel(business)));
+  countrySelect.innerHTML = '<option value="">All Countries (Worldwide)</option>';
+  Array.from(countries).sort((a, b) => a.localeCompare(b)).forEach((country) => {
+    const option = document.createElement("option");
+    option.value = country;
+    option.textContent = country;
+    countrySelect.appendChild(option);
+  });
+  if (current && countries.has(current)) countrySelect.value = current;
+}
+
+function populateCityOptions(country, selected = "") {
+  const hubSelect = document.getElementById("filter-hub");
+  if (!hubSelect) return new Set();
+  const cities = new Set();
+  firebaseBusinesses
+    .filter(business => !country || businessCountryLabel(business) === country)
+    .forEach((business) => {
+      const city = businessCityLabel(business);
+      if (city) cities.add(city);
+    });
+  hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+  Array.from(cities).sort((a, b) => a.localeCompare(b)).forEach((city) => {
+    const option = document.createElement("option");
+    option.value = city;
+    option.textContent = city;
+    hubSelect.appendChild(option);
+  });
+  if (selected && cities.has(selected)) hubSelect.value = selected;
+  hubSelect.classList.toggle("hidden", !country || cities.size === 0);
+  return cities;
+}
+
+window.loadStatesWorldwide = () => {
+  window.loadCitiesWorldwide();
+};
+
+window.loadCitiesWorldwide = () => {
+  const country = document.getElementById("filter-country")?.value || "";
+  const stateSelect = document.getElementById("filter-state");
+  if (stateSelect) stateSelect.classList.add("hidden");
+  populateCityOptions(country);
+  window.handleDirectoryFilterChange?.();
+};
+
 function applyDirectoryRoute(route) {
   currentDirectoryRoute = route;
+  const countrySelect = document.getElementById("filter-country");
+  const stateSelect = document.getElementById("filter-state");
   const hubSelect = document.getElementById("filter-hub");
   const categorySelect = document.getElementById("filter-category");
+  if (countrySelect) {
+    const routeCountry = route.country || (isKnownCity(route.city) ? "Nigeria" : "");
+    if (routeCountry && !Array.from(countrySelect.options).some(option => option.value === routeCountry)) {
+      const option = document.createElement("option");
+      option.value = routeCountry;
+      option.textContent = routeCountry;
+      countrySelect.appendChild(option);
+    }
+    countrySelect.value = routeCountry;
+  }
+  if (stateSelect) stateSelect.classList.add("hidden");
   if (hubSelect) {
     ensureHubOption(route.city);
     hubSelect.value = route.city;
-    hubSelect.classList.toggle("hidden", !route.city && !route.state);
+    hubSelect.classList.toggle("hidden", !route.city && !route.state && !route.country);
   }
   if (categorySelect) categorySelect.value = route.category;
   highlightedShopId = route.businessId || "";
@@ -946,11 +1069,19 @@ function applyDirectoryRoute(route) {
 }
 
 function routePathFromFilters() {
+  const country = document.getElementById("filter-country")?.value || "";
   const city = document.getElementById("filter-hub")?.value || "";
   const category = document.getElementById("filter-category")?.value || "";
   const state = currentDirectoryRoute.state || "";
-  const citySlug = isKnownCity(city) ? directorySlug(city) : "";
+  const countrySlug = country ? directorySlug(country) : "";
+  const citySlug = city ? directorySlug(city) : "";
   const categorySlug = category ? directorySlug(category) : "";
+  if (countrySlug) {
+    if (citySlug && categorySlug) return `/country/${countrySlug}/${citySlug}/${categorySlug}`;
+    if (citySlug) return `/country/${countrySlug}/${citySlug}`;
+    if (categorySlug) return `/country/${countrySlug}/category/${categorySlug}`;
+    return `/country/${countrySlug}`;
+  }
   if (citySlug && categorySlug) return `/${citySlug}/${categorySlug}`;
   if (citySlug) return `/${citySlug}`;
   if (state && categorySlug) return `/state/${directorySlug(state)}/${categorySlug}`;
@@ -1195,14 +1326,15 @@ window.submitBuyerRequest = async (event) => {
 };
 
 function updateDirectoryMetadata(listedBusinesses = []) {
-  const { city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
+  const { country, city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
+  const countryLabel = country || "";
   const cityLabel = city || "";
   const categoryLabel = category || "";
   const stateLabel = state || (cityLabel ? stateForCity(cityLabel) : "");
-  const placeLabel = cityLabel || stateLabel;
+  const placeLabel = cityLabel || stateLabel || countryLabel;
   const titleSuffix = stateLabel && cityLabel && stateLabel !== cityLabel ? `, ${stateLabel}` : "";
-  let title = "Top Verified Businesses & Handwork Worldwide | Swift Find";
-  let heading = "Verified Businesses & Services Worldwide";
+  let title = "Top Verified Businesses & Handwork Across Africa | Swift Find";
+  let heading = "Verified Businesses & Services Across Africa";
   if (businessSlug || reviewSlug) {
     const slug = businessSlug || reviewSlug;
     const business = slug.replace(/-/g, " ");
@@ -1210,6 +1342,18 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     heading = reviewSlug
       ? `Review ${business.replace(/\b\w/g, char => char.toUpperCase())}`
       : `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
+  } else if (countryLabel && cityLabel && categoryLabel) {
+    title = `Swift Find ${cityLabel}, ${countryLabel} | Verified ${categoryLabel}`;
+    heading = `Verified ${categoryLabel} in ${cityLabel}, ${countryLabel}`;
+  } else if (countryLabel && categoryLabel) {
+    title = `Swift Find ${countryLabel} | Verified ${categoryLabel}`;
+    heading = `Verified ${categoryLabel} in ${countryLabel}`;
+  } else if (countryLabel && cityLabel) {
+    title = `Swift Find ${cityLabel}, ${countryLabel} | Verified Businesses, Shops & Handwork`;
+    heading = `Verified Businesses & Services in ${cityLabel}, ${countryLabel}`;
+  } else if (countryLabel) {
+    title = `Swift Find ${countryLabel} | Verified Businesses, Shops & Handwork`;
+    heading = `Verified Businesses & Services in ${countryLabel}`;
   } else if (placeLabel && categoryLabel) {
     title = `Swift Find ${placeLabel} | Verified ${categoryLabel}${titleSuffix}`;
     heading = `Verified ${categoryLabel} in ${placeLabel}${titleSuffix}`;
@@ -1217,7 +1361,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     title = `Swift Find ${placeLabel} | Verified Businesses, Shops & Handwork${titleSuffix}`;
     heading = `Verified Businesses & Services in ${placeLabel}${titleSuffix}`;
   } else if (categoryLabel) {
-    title = `Swift Find | Verified ${categoryLabel} Nationwide`;
+    title = `Swift Find | Verified ${categoryLabel} Across Africa`;
     heading = `Verified ${categoryLabel} Businesses & Services`;
   }
 
@@ -1225,21 +1369,26 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     ? listedBusinesses.find(item => (businessId && item.id === businessId) || directorySlug(item.name) === (businessSlug || reviewSlug))
     : null;
   if (profileBusiness && businessSlug) {
-    const location = profileBusiness.hub || profileBusiness.city || "Nigeria";
-    title = `${profileBusiness.name} in ${location} | SwiftFind HQ`;
+    const location = businessMarketLabel(profileBusiness);
+    const rating = Number(profileBusiness.reviewCount) > 0
+      ? ` · ${Number(profileBusiness.ratingAverage).toFixed(1)}★ from ${Number(profileBusiness.reviewCount)} review${Number(profileBusiness.reviewCount) === 1 ? "" : "s"}`
+      : "";
+    title = `${profileBusiness.name} in ${location}${rating} | SwiftFind HQ`;
     heading = `Business Profile: ${profileBusiness.name}`;
   } else if (profileBusiness && reviewSlug) {
-    title = `Review ${profileBusiness.name} | SwiftFind HQ`;
+    title = `Review ${profileBusiness.name} · ${Number(profileBusiness.ratingAverage || 0).toFixed(1)}★ | SwiftFind HQ`;
     heading = `Review ${profileBusiness.name}`;
   }
   const slotSummary = topVerifiedSlotSummary(listedBusinesses, { city: cityLabel, state: stateLabel, category: categoryLabel });
   const description = (businessSlug || reviewSlug) && profileBusiness
-    ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on Swift Find. View shop details and contact the business directly.`
+    ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on Swift Find. ${Number(profileBusiness.reviewCount) > 0 ? `${Number(profileBusiness.ratingAverage).toFixed(1)}★ from ${Number(profileBusiness.reviewCount)} reviews. ` : ""}View shop details and contact the business directly on WhatsApp.`
     : businessSlug || reviewSlug
       ? `View this business profile on Swift Find and contact the shop directly.`
-      : placeLabel
-        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp — Swift Find Nigeria.`
-        : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} nationwide on Swift Find. Compare local shops, see open Top Verified spots and contact businesses directly.`;
+      : countryLabel
+        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp across Africa.`
+        : placeLabel
+          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
+          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops, see open Top Verified spots and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) headingElement.textContent = heading;
@@ -1250,7 +1399,8 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const socialDescription = document.querySelector('meta[property="og:description"]');
   if (socialDescription) socialDescription.content = description;
   const socialUrl = document.querySelector('meta[property="og:url"]');
-  const canonicalUrl = `https://swiftfindhq.com.ng${window.location.pathname}`;
+  const canonicalId = (businessSlug || reviewSlug) && businessId ? `?id=${encodeURIComponent(businessId)}` : "";
+  const canonicalUrl = `https://swiftfindhq.com.ng${window.location.pathname}${canonicalId}`;
   if (socialUrl) socialUrl.content = canonicalUrl;
   const canonical = document.querySelector('link[rel="canonical"]');
   if (canonical) canonical.href = canonicalUrl;
@@ -1276,18 +1426,18 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const localBusinesses = (businessForSchema ? [businessForSchema] : listedBusinesses)
     .filter(business => business.name)
     .map(business => {
-      const businessUrl = `https://swiftfindhq.com.ng/business/${directorySlug(business.name) || "profile"}`;
-      const city = business.hub || business.city || "";
+      const businessUrl = `https://swiftfindhq.com.ng/business/${directorySlug(business.name) || "profile"}${business.id ? `?id=${encodeURIComponent(business.id)}` : ""}`;
+      const city = businessCityLabel(business);
       const level = businessVerificationLevel(business);
+      const phone = formatWhatsApp(business.whatsapp || business.phone);
+      const sameAs = publicLinkTargets(business).map(link => link.url);
       const schema = {
         "@type": "LocalBusiness",
         "@id": businessUrl,
         name: business.name,
         description: business.description || "",
         url: businessUrl,
-        telephone: business.whatsapp || business.phone
-          ? `+${formatWhatsApp(business.whatsapp || business.phone)}`
-          : undefined,
+        telephone: phone ? `+${phone}` : undefined,
         image: [business.photo, business.photoUrl].find(image => /^https?:\/\//i.test(String(image || ""))),
         category: business.category || undefined,
         priceRange: "₦₦",
@@ -1296,15 +1446,20 @@ function updateDirectoryMetadata(listedBusinesses = []) {
           streetAddress: business.address || undefined,
           addressLocality: city || undefined,
           addressRegion: businessStateLabel(business) || undefined,
-          addressCountry: business.country || "NG"
+          addressCountry: businessCountryCode(business)
         },
-        openingHours: business.hours || undefined
+        openingHours: business.hours || undefined,
+        sameAs: sameAs.length ? sameAs : undefined
       };
-      if (Number(business.reviewCount) > 0) {
+      const ratingCount = Number(business.reviewCount);
+      const ratingValue = Number(business.ratingAverage);
+      if (ratingCount > 0 && ratingValue >= 1 && ratingValue <= 5) {
         schema.aggregateRating = {
           "@type": "AggregateRating",
-          ratingValue: Number(business.ratingAverage),
-          reviewCount: Number(business.reviewCount)
+          ratingValue: Number(ratingValue.toFixed(1)),
+          reviewCount: ratingCount,
+          bestRating: 5,
+          worstRating: 1
         };
       }
       if (businessForSchema) {
@@ -1318,6 +1473,11 @@ function updateDirectoryMetadata(listedBusinesses = []) {
             "@type": "PropertyValue",
             name: "City",
             value: city
+          },
+          {
+            "@type": "PropertyValue",
+            name: "Country",
+            value: businessCountryLabel(business)
           },
           {
             "@type": "PropertyValue",
@@ -1366,9 +1526,13 @@ function updateDirectoryMetadata(listedBusinesses = []) {
       ? {
           "@type": cityLabel ? "City" : "AdministrativeArea",
           name: placeLabel,
-          containedInPlace: stateLabel
-            ? { "@type": "AdministrativeArea", name: `${stateLabel} State, Nigeria` }
-            : undefined
+          containedInPlace: cityLabel && countryLabel
+            ? { "@type": "Country", name: countryLabel }
+            : stateLabel
+              ? { "@type": "AdministrativeArea", name: `${stateLabel}${countryLabel && countryLabel !== "Nigeria" ? `, ${countryLabel}` : " State, Nigeria"}` }
+              : countryLabel
+                ? { "@type": "Country", name: countryLabel }
+                : undefined
         }
       : undefined,
     mainEntity: { "@id": listId }
@@ -1382,6 +1546,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
 function initializeDirectoryRouting() {
   restoreSpaFallbackPath();
   populateHubOptions();
+  populateCountryOptions();
   applyDirectoryRoute(parseDirectoryRoute());
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
   document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
@@ -1412,6 +1577,8 @@ document.addEventListener("click", event => {
   const pathSegments = targetUrl.pathname.split("/").filter(Boolean);
   const isDirectoryRoute = pathSegments.length === 0 ||
     pathSegments[0] === "category" ||
+    pathSegments[0] === "country" ||
+    pathSegments[0] === "state" ||
     pathSegments[0] === "business" ||
     pathSegments[0] === "review" ||
     DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
@@ -1513,6 +1680,10 @@ initializeDirectoryRouting();
   })();
 
   function triggerDirectoryRender() {
+    populateCountryOptions();
+    if (currentDirectoryRoute.country) {
+      populateCityOptions(currentDirectoryRoute.country, currentDirectoryRoute.city);
+    }
     if (typeof window.renderLiveDirectory === "function") {
       window.renderLiveDirectory();
     } else if (document.readyState === "loading") {
@@ -2809,11 +2980,17 @@ window.saveFreeClaimAndPreview = async () => {
     let claimNote = "";
     if (currentClaim?.businessId && currentClaim.businessId !== docRef.id) {
       try {
+        const form = readClaimRequestForm();
         await submitClaimRequest({
           ...currentClaim,
-          claimantPhone: values.whatsapp || String(document.getElementById("claim-phone")?.value || ""),
-          cacDocumentUrl: String(document.getElementById("claim-cac-url")?.value || "").trim(),
-          message: String(document.getElementById("claim-message")?.value || "").trim()
+          claimantName: form.claimantName || values.name,
+          claimantRole: form.claimantRole,
+          claimantPhone: values.whatsapp || form.claimantPhone,
+          claimPlan: form.claimPlan,
+          paymentReference: form.paymentReference,
+          paymentProofUrl: form.paymentProofUrl,
+          cacDocumentUrl: form.cacDocumentUrl,
+          message: form.message
         });
         clearPendingClaim();
         claimNote = " Your ownership claim is queued for admin review.";
@@ -2942,15 +3119,30 @@ function sanitizeNigerianPhone(rawPhone) {
   return "";
 }
 
+// Directory listings span Africa, so a card may carry any E.164 number. Local
+// Nigerian 11-digit input is still upgraded to 234 before the length check.
+function sanitizeInternationalPhone(rawPhone) {
+  const candidates = String(rawPhone || "").split(/[;/,]/);
+  for (const candidate of candidates) {
+    let digits = candidate.replace(/[\s+\-().]/g, "");
+    if (!/^\d+$/.test(digits)) continue;
+    if (digits.startsWith("00")) digits = digits.slice(2);
+    if (digits.startsWith("2340")) {
+      digits = `234${digits.slice(4)}`;
+    } else if (/^0(70|80|81|90|91)\d{8}$/.test(digits)) {
+      digits = `234${digits.slice(1)}`;
+    }
+    if (/^[1-9]\d{7,14}$/.test(digits)) return digits;
+  }
+  return "";
+}
+
 function formatWhatsApp(num) {
-  const sanitized = sanitizeNigerianPhone(num);
-  if (sanitized) return sanitized;
-  const digits = String(num || "").replace(/\D/g, "");
-  return digits;
+  return sanitizeInternationalPhone(num);
 }
 
 function listingPhone(business) {
-  return sanitizeNigerianPhone(business?.whatsapp || business?.phone || "");
+  return sanitizeInternationalPhone(business?.whatsapp || business?.phone || "");
 }
 
 function listingWhatsAppUrl(business) {
@@ -2966,12 +3158,14 @@ function listingTelUrl(business) {
 }
 
 function listingMapsUrl(business) {
-  return googleMapsSearchUrl({
-    name: business?.name || "",
-    address: business?.address || "",
-    city: businessCityLabel(business || {}),
-    state: businessStateLabel(business || {})
-  });
+  const query = [
+    business?.name || "",
+    business?.address || "",
+    businessCityLabel(business || {}),
+    businessStateLabel(business || {}),
+    businessCountryLabel(business || {})
+  ].filter(Boolean).join(", ");
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
 function openExternalUrl(url) {
@@ -2984,6 +3178,12 @@ function isTopVerifiedActive(business, now = Date.now()) {
   const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
   if (expiry === undefined || expiry === null) return false;
   return ledgerMillis(expiry) > now;
+}
+
+function isFeaturedActive(business, now = Date.now()) {
+  if (business?.featured !== true && business?.isFeatured !== true) return false;
+  const expiry = firstLedgerMillis(business, ["featuredUntil", "featuredExpiresAt"]);
+  return !Number.isFinite(expiry) || expiry > now;
 }
 
 function badgeExpiryLabel(business) {
@@ -3003,8 +3203,14 @@ function businessStateLabel(business) {
 function businessMarketLabel(business) {
   const city = businessCityLabel(business);
   const state = businessStateLabel(business);
-  if (!city) return state || "Nigeria";
-  return state && state !== city ? `${city}, ${state}` : city;
+  const country = businessCountryLabel(business);
+  const base = city
+    ? state && state !== city ? `${city}, ${state}` : city
+    : state || country || "Nigeria";
+  if (country && country !== "Nigeria" && !base.toLowerCase().includes(country.toLowerCase())) {
+    return `${base}, ${country}`;
+  }
+  return base;
 }
 
 function isKnownCity(name) {
@@ -3015,7 +3221,11 @@ function isKnownCity(name) {
 }
 
 function knownCityNames() {
-  const names = new Set([...DIRECTORY_CITIES, ...NIGERIA_CITIES.map((city) => city.name)]);
+  const names = new Set([
+    ...DIRECTORY_CITIES,
+    ...NIGERIA_CITIES.map((city) => city.name),
+    ...firebaseBusinesses.map((business) => businessCityLabel(business)).filter(Boolean)
+  ]);
   return Array.from(names).sort((a, b) => a.localeCompare(b));
 }
 
@@ -3222,6 +3432,89 @@ function renderAdminNotificationQueue() {
       }).join("")
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
+
+window.renderAdminPaymentSettings = async function () {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  const feedback = document.getElementById("admin-payment-settings-feedback");
+  try {
+    const snapshot = await getDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC));
+    const settings = normalizeClaimPaymentSettings(snapshot.exists() ? snapshot.data() : {});
+    claimPaymentSettings = settings;
+    const setValue = (id, value) => {
+      const input = document.getElementById(id);
+      if (input) input.value = value;
+    };
+    setValue("admin-paystack-link", settings.paystackPaymentLink);
+    setValue("admin-flutterwave-link", settings.flutterwavePaymentLink);
+    setValue("admin-bank-name", settings.bankName);
+    setValue("admin-bank-account-name", settings.bankAccountName);
+    setValue("admin-bank-account-number", settings.bankAccountNumber);
+    setValue("admin-payment-note", settings.paymentNote);
+    setValue("admin-verified-price", settings.verifiedBadgePriceNgn);
+    setValue("admin-featured-price", settings.featuredBadgePriceNgn);
+    if (feedback) feedback.classList.add("hidden");
+  } catch (error) {
+    if (feedback) {
+      feedback.textContent = `Could not load payment settings: ${error.message}`;
+      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
+      feedback.classList.remove("hidden");
+    }
+  }
+};
+
+window.saveAdminPaymentSettings = async () => {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  const feedback = document.getElementById("admin-payment-settings-feedback");
+  const read = (id) => String(document.getElementById(id)?.value || "").trim();
+  const paystackPaymentLink = read("admin-paystack-link");
+  const flutterwavePaymentLink = read("admin-flutterwave-link");
+  if (paystackPaymentLink && !isValidHttpsUrl(paystackPaymentLink)) {
+    if (feedback) {
+      feedback.textContent = "Paystack payment link must start with https://.";
+      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
+      feedback.classList.remove("hidden");
+    }
+    return;
+  }
+  if (flutterwavePaymentLink && !isValidHttpsUrl(flutterwavePaymentLink)) {
+    if (feedback) {
+      feedback.textContent = "Flutterwave payment link must start with https://.";
+      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
+      feedback.classList.remove("hidden");
+    }
+    return;
+  }
+  try {
+    const payload = normalizeClaimPaymentSettings({
+      paystackPaymentLink,
+      flutterwavePaymentLink,
+      bankName: read("admin-bank-name"),
+      bankAccountName: read("admin-bank-account-name"),
+      bankAccountNumber: read("admin-bank-account-number"),
+      paymentNote: read("admin-payment-note"),
+      verifiedBadgePriceNgn: Number(read("admin-verified-price")) || DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn,
+      featuredBadgePriceNgn: Number(read("admin-featured-price")) || DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn
+    });
+    await setDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC), {
+      ...payload,
+      updatedAt: serverTimestamp(),
+      updatedBy: currentUser.email || currentUser.uid
+    }, { merge: true });
+    claimPaymentSettings = payload;
+    window.renderClaimPaymentInstructions?.();
+    if (feedback) {
+      feedback.textContent = "Payment settings saved. Vendors now see these instructions on the claim form.";
+      feedback.className = "mt-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] font-semibold text-emerald-800";
+      feedback.classList.remove("hidden");
+    }
+  } catch (error) {
+    if (feedback) {
+      feedback.textContent = `Could not save payment settings: ${error.message}`;
+      feedback.className = "mt-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-[11px] font-semibold text-red-700";
+      feedback.classList.remove("hidden");
+    }
+  }
+};
 
 function renderAdminRevenueOverview() {
   const setText = (id, value) => {
@@ -3524,6 +3817,7 @@ function startAdminControlCenter() {
   if (!adminOutreachLoaded && !adminOutreachLoading) window.refreshAdminOutreachQueue();
   window.renderAdminEscrowPayouts();
   window.renderAdminClaimRequests();
+  window.renderAdminPaymentSettings();
 }
 
 function stopAdminControlCenter() {
@@ -3681,20 +3975,32 @@ window.renderLiveDirectory = () => {
     });
   }
   const routeState = currentDirectoryRoute.state || "";
+  const routeCountry = currentDirectoryRoute.country || "";
   const filtered = directoryBusinesses
     .filter(b =>
       currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
         ? b === profileBusiness
         : (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
-          (!hub || businessCityLabel(b) === hub) &&
+          (!routeCountry || businessCountryLabel(b).toLowerCase() === routeCountry.toLowerCase()) &&
+          (!hub || businessCityLabel(b) === hub || directorySlug(businessCityLabel(b)) === directorySlug(hub)) &&
           (!routeState || businessStateLabel(b) === routeState) &&
           (!cat || b.category === cat)
     )
-    .sort((a, b) => (b.verified === true) - (a.verified === true));
+    .sort((a, b) => Number(isFeaturedActive(b)) - Number(isFeaturedActive(a)) ||
+      Number(b.verified === true) - Number(a.verified === true));
   updateDirectoryMetadata(filtered);
   updateScarcityBanner(directoryBusinesses);
   if (currentDirectoryRoute.businessSlug && profileBusiness?.id) {
     trackProfileView(profileBusiness.id);
+    if (!claimInviteAutoOpened && new URLSearchParams(window.location.search).get("claim") === "1") {
+      claimInviteAutoOpened = true;
+      window.setTimeout(() => window.startBusinessClaim(
+        profileBusiness.id,
+        profileBusiness.name,
+        businessCityLabel(profileBusiness),
+        profileBusiness.category
+      ), 300);
+    }
   }
 
   const grid = document.getElementById("directory-grid");
@@ -3781,6 +4087,7 @@ window.renderLiveDirectory = () => {
         <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
           <span class="flex items-center gap-1 shrink-0">
+            ${isFeaturedActive(b) ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-600 text-white">★ Featured</span>` : ''}
             ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200" title="Buyers can pay through SwiftFind Escrow">🛡️ Escrow</span>
           </span>
@@ -3800,6 +4107,9 @@ window.renderLiveDirectory = () => {
         </div>
       </div>
       ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}` : ""}
+      ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+        ? `<div class="px-4 pb-2"><button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-2.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button></div>`
+        : ""}
       <div class="px-4 pb-2">
         ${escrowDisabled
           ? `<button type="button" disabled class="w-full rounded-xl bg-slate-200 py-2.5 text-[11px] font-extrabold text-slate-500">Escrow disabled · vendor suspended or flagged</button>`
@@ -4898,16 +5208,17 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
 // ---------------------------------------------------------------------------
 
 const OUTREACH_TABS = [
-  { id: "pending", label: "Pending Outreach", status: "pending" },
-  { id: "contacted", label: "Awaiting Reply", status: "contacted" },
-  { id: "followed_up", label: "Followed Up", status: "followed_up" }
+  { id: "uncontacted", label: "Uncontacted", statuses: ["uncontacted", "pending"] },
+  { id: "contacted", label: "Contacted", statuses: ["contacted", "followed_up"] },
+  { id: "claimed", label: "Claimed", statuses: ["claimed"] }
 ];
+const OUTREACH_QUERY_LIMIT = 300;
 
 const OUTREACH_OPENERS = [
-  (b) => `Good day ${b.name}. I'm from Swift Find, the Nigerian directory buyers use to find shops like yours in ${b.market}.\n\nWe keep only three Top Verified slots open for ${b.category} in ${b.market}. ${b.slotsLine} A customer searching there today reaches whichever shop holds the slot first.\n\nIf you want one of them, search "Swift Find" on Google and open your city page. No rush on my side either way.`,
+  (b) => `Good day ${b.name}. I'm from SwiftFind HQ, the Africa-wide directory buyers use to find shops like yours in ${b.market}.\n\nWe keep only three Top Verified slots open for ${b.category} in ${b.market}. ${b.slotsLine} A customer searching there today reaches whichever shop holds the slot first.\n\nIf you want one of them, search "Swift Find" on Google and open your city page. No rush on my side either way.`,
   (b) => `Hello ${b.name}, this is Swift Find. We list verified ${b.category.toLowerCase()} businesses in ${b.market} for buyers who search before they buy.\n\nThree Top Verified slots exist per category in ${b.market} and ${b.slotsLine} When a slot is taken the next shop behind you gets the customer.\n\nYou can see the page by searching "Swift Find" on Google and choosing ${b.city}. I'll leave the decision with you.`,
   (b) => `${b.name}, good afternoon. Swift Find here — we route buyers who are searching for ${b.category.toLowerCase()} in ${b.market}.\n\nEach category in ${b.market} carries only three Top Verified slots. ${b.slotsLine} Shops that hold a slot are the ones buyers see first and message directly.\n\nIf it interests you, search "Swift Find" on Google and look at the ${b.city} page. If not, no problem at all.`,
-  (b) => `Good morning ${b.name}. I run listings at Swift Find, a Nigerian business directory. Your shop came up while we were mapping ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe cap Top Verified at three per category in each city, and ${b.slotsLine} The remaining slot decides which shop a ready buyer is sent to first.\n\nHave a look by searching "Swift Find" on Google whenever you have a moment.`,
+  (b) => `Good morning ${b.name}. I run listings at SwiftFind HQ, an Africa-wide business directory. Your shop came up while we were mapping ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe cap Top Verified at three per category in each city, and ${b.slotsLine} The remaining slot decides which shop a ready buyer is sent to first.\n\nHave a look by searching "Swift Find" on Google whenever you have a moment.`,
   (b) => `Hello ${b.name}, Swift Find here. Quick note for ${b.market}: three Top Verified slots per category, no more. ${b.slotsLine}\n\nBuyers searching for ${b.category.toLowerCase()} are shown those shops first and message them directly on WhatsApp. When all three are taken, the rest of the category waits.\n\nIf you'd like to see it, search "Swift Find" on Google and open the ${b.city} page. Either way, I wish you good sales.`,
   (b) => `${b.name}, good day. This is Swift Find — the directory that sends buyers to verified ${b.category.toLowerCase()} shops in ${b.market}.\n\nWe keep the field tight: three Top Verified slots per category, per city. ${b.slotsLine} The shop holding the last slot takes the enquiries that come in.\n\nSearch "Swift Find" on Google if you want to look at the ${b.city} page. No follow-up needed if it's not for you.`,
   (b) => `Good afternoon ${b.name}. I'm writing from Swift Find about ${b.category.toLowerCase()} listings in ${b.market}.\n\nThere are three Top Verified positions for your category in ${b.city}, and ${b.slotsLine} Buyers are routed to those positions first, so the last one usually goes to whoever moves on it.\n\nYou can check it yourself by searching "Swift Find" on Google. Thank you for your time.`,
@@ -4916,7 +5227,7 @@ const OUTREACH_OPENERS = [
 
 const OUTREACH_FOLLOWUPS = {
   curious: [
-    (b) => `Thanks for asking, ${b.name}. Swift Find is a Nigerian directory: buyers search their city and category, see the shops listed, and message them directly on WhatsApp.\n\nTop Verified is the paid position — three slots per category in ${b.market}. ${b.slotsLine} You can look at your own city page by searching "Swift Find" on Google.`,
+    (b) => `Thanks for asking, ${b.name}. SwiftFind HQ is an Africa-wide directory: buyers search their city and category, see the shops listed, and message them directly on WhatsApp.\n\nTop Verified is the paid position — three slots per category in ${b.market}. ${b.slotsLine} You can look at your own city page by searching "Swift Find" on Google.`,
     (b) => `Appreciate the question, ${b.name}. In short: we put ${b.category.toLowerCase()} shops in front of buyers who are already searching in ${b.market}.\n\nThree Top Verified slots exist per category in ${b.city}, and ${b.slotsLine} The rest of the category stays below them.\n\nSearch "Swift Find" on Google to see how the ${b.city} page reads.`,
     (b) => `Good question, ${b.name}. The directory is free to be listed in. Top Verified is the position that buyers see first, capped at three shops per category in ${b.market}.\n\n${b.slotsLine} If a slot is open and someone else takes it, the next enquiry goes to them.\n\nYou can review it yourself — search "Swift Find" on Google, then open ${b.city}.`,
     (b) => `Happy to explain, ${b.name}. Buyers land on Swift Find, choose ${b.city} and ${b.category.toLowerCase()}, and message a shop straight from the page.\n\nOnly three Top Verified slots exist per category in ${b.market}. ${b.slotsLine} Everything else sits underneath.\n\nSearch "Swift Find" on Google if you'd like to see the layout.`,
@@ -4953,12 +5264,16 @@ const OUTREACH_INTENTS = [
 ];
 
 let adminOutreachRows = [];
-let adminOutreachFilters = { state: "", city: "" };
+let adminOutreachFilters = { country: "", state: "", city: "", category: "" };
 
 function outreachContext(business) {
   const city = businessCityLabel(business) || "your city";
   const state = businessStateLabel(business);
+  const country = businessCountryLabel(business);
   const market = state && state !== city ? `${city}, ${state}` : city;
+  const marketLabel = country && country !== "Nigeria" && !market.toLowerCase().includes(country.toLowerCase())
+    ? `${market}, ${country}`
+    : market;
   const summary = topVerifiedSlotSummary(firebaseBusinesses.length ? firebaseBusinesses : adminOutreachRows, { city, state });
   const slotsLine = summary.remaining === 0
     ? `All ${summary.total} slots are currently taken, so the position only opens when one is released.`
@@ -4967,7 +5282,8 @@ function outreachContext(business) {
     name: String(business.name || "there").trim(),
     category: business.category || "local business",
     city,
-    market,
+    country,
+    market: marketLabel,
     slotsLine
   };
 }
@@ -5002,23 +5318,39 @@ function buildOutreachMessage(kind, business, intent = "") {
   };
 }
 
+function buildClaimInviteMessage(business) {
+  const context = outreachContext(business);
+  const link = businessClaimUrl(business);
+  return `Hello ${context.name}, this is SwiftFind HQ — the free Africa-wide directory buyers use to find shops like yours in ${context.market}.\n\nYour ${context.category} listing is already live. Claim it free to add your own WhatsApp, Instagram and shop details so buyers reach you directly. No card is needed to claim.\n\nClaim & verify here: ${link}`;
+}
+
 function outreachTabStatus() {
-  return (OUTREACH_TABS.find(tab => tab.id === adminOutreachTab) || OUTREACH_TABS[0]).status;
+  return (OUTREACH_TABS.find(tab => tab.id === adminOutreachTab) || OUTREACH_TABS[0]).statuses;
 }
 
 window.setAdminOutreachTab = function (tab) {
-  adminOutreachTab = OUTREACH_TABS.some(item => item.id === tab) ? tab : "pending";
+  adminOutreachTab = OUTREACH_TABS.some(item => item.id === tab) ? tab : "uncontacted";
   adminOutreachLoaded = false;
   window.renderAdminFollowUpPanel();
   window.refreshAdminOutreachQueue();
 };
 
 window.setAdminOutreachFilter = function (field, value) {
-  if (field !== "state" && field !== "city") return;
+  if (!["country", "state", "city", "category"].includes(field)) return;
   adminOutreachFilters[field] = value || "";
+  if (field === "country") {
+    adminOutreachFilters.state = "";
+    adminOutreachFilters.city = "";
+  }
   if (field === "state") adminOutreachFilters.city = "";
   window.renderAdminFollowUpPanel();
 };
+
+function normalizeOutreachStatus(value) {
+  if (value === "pending" || !value) return "uncontacted";
+  if (value === "followed_up") return "contacted";
+  return value;
+}
 
 window.refreshAdminOutreachQueue = async function () {
   if (!isAuthorizedAdmin(currentUser) || adminOutreachLoading) return;
@@ -5026,12 +5358,18 @@ window.refreshAdminOutreachQueue = async function () {
   adminOutreachLoaded = false;
   window.renderAdminFollowUpPanel();
   try {
-    const snapshot = await getDocs(query(
+    const statuses = outreachTabStatus();
+    const snapshots = await Promise.all(statuses.map(status => getDocs(query(
       collection(db, "businesses"),
-      where("outreachStatus", "==", outreachTabStatus()),
-      limit(120)
-    ));
-    adminOutreachRows = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+      where("outreachStatus", "==", status),
+      limit(OUTREACH_QUERY_LIMIT)
+    ))));
+    const rows = new Map();
+    snapshots.forEach(snapshot => snapshot.docs.forEach(item => {
+      const data = item.data();
+      rows.set(item.id, { id: item.id, ...data, outreachStage: normalizeOutreachStatus(data.outreachStatus) });
+    }));
+    adminOutreachRows = Array.from(rows.values());
     adminOutreachBusinesses = adminOutreachRows;
   } catch (err) {
     showToast("Could Not Load Outreach Queue", err.message, "error");
@@ -5079,6 +5417,35 @@ window.openOutreachWhatsApp = async function (bizId) {
   }
 };
 
+window.sendClaimInvite = async function (bizId) {
+  const business = adminOutreachRows.find(item => item.id === bizId);
+  if (!business) return;
+  const phone = outreachPhone(business);
+  if (!phone) {
+    showToast("Missing WhatsApp Number", `${business.name || "This business"} has no valid contact number.`, "error");
+    return;
+  }
+  const message = buildClaimInviteMessage(business);
+  openWhatsAppWithMessage(phone, message);
+  try {
+    await updateDoc(doc(db, "businesses", bizId), {
+      outreachStatus: "contacted",
+      contactedAt: serverTimestamp(),
+      outreachChannel: "whatsapp",
+      outreachIntent: "claim_invite",
+      outreachMessage: message,
+      claimInviteSentAt: serverTimestamp()
+    });
+    business.outreachStatus = "contacted";
+    business.contactedAt = new Date();
+    adminOutreachLoaded = false;
+    window.refreshAdminOutreachQueue();
+    showToast("Claim Invite Opened", `WhatsApp is open for ${business.name || "this business"}. Status moved to contacted.`);
+  } catch (err) {
+    showToast("Could Not Save Claim Invite", err.message, "error");
+  }
+};
+
 window.sendOutreachFollowUp = async function (bizId, intent = "curious") {
   const business = adminOutreachRows.find(item => item.id === bizId);
   if (!business) return;
@@ -5110,17 +5477,25 @@ window.sendOutreachFollowUp = async function (bizId, intent = "curious") {
 };
 
 function outreachFilterOptions() {
+  const countries = new Set(AFRICA_COUNTRIES.map(country => country.name));
   const states = new Set(NIGERIA_STATES.map(state => state.name));
   const cities = new Set(knownCityNames());
+  const categories = new Set(CATEGORIES);
   adminOutreachRows.forEach((business) => {
+    const country = businessCountryLabel(business);
     const state = businessStateLabel(business);
     const city = businessCityLabel(business);
+    const category = business.category || "";
+    if (country) countries.add(country);
     if (state) states.add(state);
     if (city) cities.add(city);
+    if (category) categories.add(category);
   });
   return {
+    countries: Array.from(countries).sort((a, b) => a.localeCompare(b)),
     states: Array.from(states).sort((a, b) => a.localeCompare(b)),
-    cities: Array.from(cities).sort((a, b) => a.localeCompare(b))
+    cities: Array.from(cities).sort((a, b) => a.localeCompare(b)),
+    categories: Array.from(categories).sort((a, b) => a.localeCompare(b))
   };
 }
 
@@ -5149,6 +5524,7 @@ window.renderAdminFollowUpPanel = function () {
       if (!button) return;
       const { outreachAction, businessId, outreachIntent } = button.dataset;
       if (outreachAction === "open") window.openOutreachWhatsApp(businessId);
+      if (outreachAction === "claim-invite") window.sendClaimInvite(businessId);
       if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId, outreachIntent);
       if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
       if (outreachAction === "three-day-whatsapp") {
@@ -5165,8 +5541,10 @@ window.renderAdminFollowUpPanel = function () {
 
   const options = outreachFilterOptions();
   const filteredRows = adminOutreachRows.filter((business) => {
+    if (adminOutreachFilters.country && businessCountryLabel(business) !== adminOutreachFilters.country) return false;
     if (adminOutreachFilters.state && businessStateLabel(business) !== adminOutreachFilters.state) return false;
     if (adminOutreachFilters.city && businessCityLabel(business) !== adminOutreachFilters.city) return false;
+    if (adminOutreachFilters.category && business.category !== adminOutreachFilters.category) return false;
     return true;
   });
 
@@ -5177,18 +5555,23 @@ window.renderAdminFollowUpPanel = function () {
   const rows = filteredRows.length
     ? filteredRows.map((business) => {
         const phone = outreachPhone(business);
-        const meta = [businessCityLabel(business), businessStateLabel(business), business.category, phone || "no phone"]
+        const meta = [businessCityLabel(business), businessCountryLabel(business), business.category, phone ? `+${phone}` : "no phone"]
           .filter(Boolean)
           .map(escapeHtml)
           .join(" • ");
-        const stamp = outreachTimestampLabel(business.followedUpAt || business.contactedAt);
-        const actions = adminOutreachTab === "pending"
-          ? `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send First Message</button>`
-          : adminOutreachTab === "contacted"
-            ? `<div class="flex flex-wrap gap-1.5 justify-end">
-                 ${OUTREACH_INTENTS.map(intent => `<button type="button" data-outreach-action="follow-up" data-outreach-intent="${intent.id}" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-[11px] font-bold px-2.5 py-2 rounded-lg">${intent.label}</button>`).join("")}
-               </div>`
-            : `<button type="button" data-outreach-action="open" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-xs font-bold px-3 py-2 rounded-lg">Message Again</button>`;
+        const stamp = outreachTimestampLabel(business.followedUpAt || business.contactedAt || business.claimInviteSentAt);
+        const profileHref = `/business/${directorySlug(business.name) || "profile"}${business.id ? `?id=${encodeURIComponent(business.id)}` : ""}`;
+        const claimButton = adminOutreachTab === "claimed"
+          ? ""
+          : `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>`;
+        const actions = adminOutreachTab === "contacted"
+          ? `<div class="flex flex-wrap gap-1.5 justify-end">
+               ${claimButton}
+               ${OUTREACH_INTENTS.map(intent => `<button type="button" data-outreach-action="follow-up" data-outreach-intent="${intent.id}" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="border border-slate-300 hover:bg-slate-50 disabled:opacity-40 text-slate-800 text-[11px] font-bold px-2.5 py-2 rounded-lg">${intent.label}</button>`).join("")}
+             </div>`
+          : adminOutreachTab === "claimed"
+            ? `<a href="${escapeHtml(profileHref)}" class="border border-blue-200 bg-blue-50 text-blue-800 text-xs font-bold px-3 py-2 rounded-lg">View Profile</a>`
+            : claimButton;
         return `
           <div class="bg-white p-3 rounded-xl border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div class="min-w-0">
@@ -5208,12 +5591,16 @@ window.renderAdminFollowUpPanel = function () {
       <section class="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Outreach &amp; Follow-Up</h3>
-            <p class="text-xs text-slate-500 mt-1">Calm, high-status messages with zero links. Owners are told to search Swift Find on Google.</p>
+            <h3 class="text-sm font-extrabold text-slate-900">WhatsApp Outreach Queue</h3>
+            <p class="text-xs text-slate-500 mt-1">Filter by country, city, category and status. Send a free wa.me claim invite with the shop's name, city and direct claim link.</p>
           </div>
           <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
         </div>
         <div class="grid grid-cols-2 gap-2 mt-3">
+          <select onchange="setAdminOutreachFilter('country', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
+            <option value="">All countries</option>
+            ${options.countries.map(country => `<option value="${escapeHtml(country)}" ${adminOutreachFilters.country === country ? "selected" : ""}>${escapeHtml(country)}</option>`).join("")}
+          </select>
           <select onchange="setAdminOutreachFilter('state', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
             <option value="">All states</option>
             ${options.states.map(state => `<option value="${escapeHtml(state)}" ${adminOutreachFilters.state === state ? "selected" : ""}>${escapeHtml(state)}</option>`).join("")}
@@ -5222,10 +5609,14 @@ window.renderAdminFollowUpPanel = function () {
             <option value="">All cities</option>
             ${options.cities.map(city => `<option value="${escapeHtml(city)}" ${adminOutreachFilters.city === city ? "selected" : ""}>${escapeHtml(city)}</option>`).join("")}
           </select>
+          <select onchange="setAdminOutreachFilter('category', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
+            <option value="">All categories</option>
+            ${options.categories.map(category => `<option value="${escapeHtml(category)}" ${adminOutreachFilters.category === category ? "selected" : ""}>${escapeHtml(category)}</option>`).join("")}
+          </select>
         </div>
         <div class="flex flex-wrap gap-2 my-4">${tabButtons}</div>
         <div class="space-y-2">${rows}</div>
-        <p class="mt-3 text-[10px] text-slate-400">Showing ${filteredRows.length} of ${adminOutreachRows.length} loaded for this tab (newest 120).</p>
+        <p class="mt-3 text-[10px] text-slate-400">Showing ${filteredRows.length} of ${adminOutreachRows.length} loaded for this status (up to ${OUTREACH_QUERY_LIMIT} per status).</p>
       </section>
       <section class="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
         <h3 class="text-sm font-extrabold text-amber-950 mb-1">Admin 3-Day Upgrade Follow-Ups (${due.length})</h3>
@@ -5958,6 +6349,9 @@ function setupClaimVerification(claimRequest) {
   if (phoneInput && !phoneInput.value) {
     phoneInput.value = document.getElementById("biz-whatsapp")?.value || "";
   }
+  const claimantName = document.getElementById("claim-name");
+  if (claimantName && !claimantName.value) claimantName.value = currentUser?.displayName || "";
+  loadClaimPaymentSettings();
   getDoc(doc(db, "businesses", currentClaim.businessId)).then(snapshot => {
     if (!snapshot.exists()) return;
     const business = snapshot.data();
@@ -5966,32 +6360,53 @@ function setupClaimVerification(claimRequest) {
   }).catch(() => {});
 }
 
+function readClaimRequestForm() {
+  return {
+    claimantName: String(document.getElementById("claim-name")?.value || "").trim(),
+    claimantRole: String(document.getElementById("claim-role")?.value || "owner"),
+    claimantPhone: String(document.getElementById("claim-phone")?.value || "").trim(),
+    claimPlan: String(document.getElementById("claim-plan")?.value || "free_claim"),
+    paymentReference: String(document.getElementById("claim-payment-reference")?.value || "").trim(),
+    paymentProofUrl: String(document.getElementById("claim-payment-proof")?.value || "").trim(),
+    cacDocumentUrl: String(document.getElementById("claim-cac-url")?.value || "").trim(),
+    message: String(document.getElementById("claim-message")?.value || "").trim()
+  };
+}
+
 window.submitBusinessClaim = async () => {
   if (!currentClaim?.businessId) return;
   if (!currentUser) {
     window.openAuth(false);
     return;
   }
-  const claimantPhone = String(document.getElementById("claim-phone")?.value || "").trim();
-  const cacDocumentUrl = String(document.getElementById("claim-cac-url")?.value || "").trim();
-  const message = String(document.getElementById("claim-message")?.value || "").trim();
-  if (cacDocumentUrl && !/^https:\/\/\S+$/i.test(cacDocumentUrl)) {
+  const form = readClaimRequestForm();
+  if (form.cacDocumentUrl && !/^https:\/\/\S+$/i.test(form.cacDocumentUrl)) {
     setInlineFeedback("claim-verify-feedback", "Enter a valid HTTPS CAC document link.");
+    return;
+  }
+  if (form.paymentProofUrl && !/^https:\/\/\S+$/i.test(form.paymentProofUrl)) {
+    setInlineFeedback("claim-verify-feedback", "Payment proof link must start with https://.");
     return;
   }
   setInlineFeedback("claim-verify-feedback", "Submitting your claim for admin review…", "success");
   try {
     await submitClaimRequest({
       ...currentClaim,
-      claimantPhone,
-      cacDocumentUrl,
-      message
+      claimantName: form.claimantName,
+      claimantRole: form.claimantRole,
+      claimantPhone: form.claimantPhone,
+      claimPlan: form.claimPlan,
+      paymentReference: form.paymentReference,
+      paymentProofUrl: form.paymentProofUrl,
+      cacDocumentUrl: form.cacDocumentUrl,
+      message: form.message
     });
     clearPendingClaim();
     currentClaim = null;
     document.getElementById("claim-verify-panel")?.classList.add("hidden");
     updateClaimTrustPreview();
     showToast("Claim Submitted · Profile Still Free", "An admin will review and hand the shop to your account. Your Trust Card keeps the Pending Verification stamp until the badge is activated.");
+    window.renderClaimPaymentInstructions?.();
   } catch (error) {
     setInlineFeedback("claim-verify-feedback", error.message || "Could not submit your claim.");
   }
@@ -6986,11 +7401,87 @@ function clearPendingClaim() {
   }
 }
 
+function normalizeClaimPaymentSettings(data = {}) {
+  const numberOr = (value, fallback) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  };
+  return {
+    paystackPaymentLink: isValidHttpsUrl(data.paystackPaymentLink) ? data.paystackPaymentLink : "",
+    flutterwavePaymentLink: isValidHttpsUrl(data.flutterwavePaymentLink) ? data.flutterwavePaymentLink : "",
+    bankName: String(data.bankName || "").slice(0, 120),
+    bankAccountName: String(data.bankAccountName || "").slice(0, 120),
+    bankAccountNumber: String(data.bankAccountNumber || "").replace(/[^0-9]/g, "").slice(0, 20),
+    paymentNote: String(data.paymentNote || DEFAULT_CLAIM_PAYMENT_SETTINGS.paymentNote).slice(0, 500),
+    verifiedBadgePriceNgn: numberOr(data.verifiedBadgePriceNgn, DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn),
+    featuredBadgePriceNgn: numberOr(data.featuredBadgePriceNgn, DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn)
+  };
+}
+
+async function loadClaimPaymentSettings({ force = false } = {}) {
+  if (claimPaymentSettings && !force) return claimPaymentSettings;
+  try {
+    const snapshot = await getDoc(doc(db, "admin_settings", CLAIM_PAYMENT_SETTINGS_DOC));
+    claimPaymentSettings = normalizeClaimPaymentSettings(snapshot.exists() ? snapshot.data() : {});
+  } catch (error) {
+    console.warn("Could not load claim payment settings:", error);
+    claimPaymentSettings = normalizeClaimPaymentSettings({});
+  }
+  window.renderClaimPaymentInstructions?.();
+  return claimPaymentSettings;
+}
+
+function claimPlanPriceNgn(plan, settings = claimPaymentSettings || DEFAULT_CLAIM_PAYMENT_SETTINGS) {
+  if (plan === "featured_badge") return Number(settings.featuredBadgePriceNgn) || DEFAULT_CLAIM_PAYMENT_SETTINGS.featuredBadgePriceNgn;
+  if (plan === "verified_badge") return Number(settings.verifiedBadgePriceNgn) || DEFAULT_CLAIM_PAYMENT_SETTINGS.verifiedBadgePriceNgn;
+  return 0;
+}
+
+window.renderClaimPaymentInstructions = () => {
+  const container = document.getElementById("claim-payment-instructions");
+  if (!container) return;
+  const plan = document.getElementById("claim-plan")?.value || "free_claim";
+  const settings = claimPaymentSettings || normalizeClaimPaymentSettings({});
+  if (plan === "free_claim") {
+    container.innerHTML = `<p class="text-[11px] font-semibold text-emerald-800">Free claim: ₦0. Your profile and Trust Card stay free forever; the badge is optional.</p>`;
+    return;
+  }
+  const price = claimPlanPriceNgn(plan, settings);
+  const links = [
+    settings.paystackPaymentLink
+      ? `<a href="${escapeHtml(settings.paystackPaymentLink)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-sky-600 px-3 py-2 text-[11px] font-bold text-white">Pay with Paystack</a>`
+      : "",
+    settings.flutterwavePaymentLink
+      ? `<a href="${escapeHtml(settings.flutterwavePaymentLink)}" target="_blank" rel="noopener noreferrer" class="rounded-lg bg-orange-600 px-3 py-2 text-[11px] font-bold text-white">Pay with Flutterwave</a>`
+      : ""
+  ].filter(Boolean).join("");
+  const bank = settings.bankName || settings.bankAccountNumber
+    ? `<p class="mt-2 text-[11px] text-slate-700"><strong>Bank transfer:</strong> ${escapeHtml(settings.bankName || "Bank")} · ${escapeHtml(settings.bankAccountName || "Account name pending")} · <span class="font-mono font-bold">${escapeHtml(settings.bankAccountNumber || "Number pending")}</span></p>`
+    : "";
+  container.innerHTML = `
+    <div class="space-y-2">
+      <p class="text-[11px] font-bold text-slate-900">${escapeHtml((CLAIM_PLANS.find(item => item.id === plan) || CLAIM_PLANS[1]).label)} · ₦${price.toLocaleString("en-NG")}</p>
+      ${links ? `<div class="flex flex-wrap gap-2">${links}</div>` : `<p class="text-[11px] font-semibold text-amber-800">Payment link is being configured. Pay to the bank details below and paste your reference.</p>`}
+      ${bank}
+      <p class="text-[10px] text-slate-500">${escapeHtml(settings.paymentNote)}</p>
+    </div>
+  `;
+};
+
 async function submitClaimRequest(payload) {
   if (!currentUser || !payload?.businessId) return false;
-  const phone = sanitizeNigerianPhone(payload.claimantPhone);
-  if (!phone) throw new Error("Enter a valid Nigerian shop phone number (070, 080, 081, 090, 091 or +234).");
+  const phone = sanitizeInternationalPhone(payload.claimantPhone);
+  if (!phone) throw new Error("Enter a valid WhatsApp number with your country code, e.g. +2348031234567 or +233201234567.");
   const businessId = String(payload.businessId);
+  const claimantName = String(payload.claimantName || payload.name || "").trim().slice(0, 120);
+  if (claimantName.length < 2) throw new Error("Enter the name of the person claiming this listing.");
+  const claimantRole = CLAIM_ROLES.some(item => item.id === payload.claimantRole) ? payload.claimantRole : "owner";
+  const claimPlan = CLAIM_PLANS.some(item => item.id === payload.claimPlan) ? payload.claimPlan : "free_claim";
+  const paymentReference = String(payload.paymentReference || "").trim().slice(0, 200);
+  const paymentProofUrl = String(payload.paymentProofUrl || "").trim().slice(0, 500);
+  if (paymentProofUrl && !isValidHttpsUrl(paymentProofUrl)) {
+    throw new Error("Payment proof link must start with https://.");
+  }
   const existing = await getDocs(query(
     collection(db, "claim_requests"),
     where("claimantUid", "==", currentUser.uid),
@@ -7003,8 +7494,13 @@ async function submitClaimRequest(payload) {
     businessId,
     businessName: String(payload.name || payload.businessName || "Listing").slice(0, 160),
     claimantUid: currentUser.uid,
+    claimantName,
+    claimantRole,
     claimantEmail: String(currentUser.email || "").slice(0, 160),
     claimantPhone: phone,
+    claimPlan,
+    paymentReference,
+    paymentProofUrl,
     message: String(payload.message || "").slice(0, 400),
     cacDocumentUrl: String(payload.cacDocumentUrl || "").slice(0, 500),
     status: "pending",
@@ -7045,6 +7541,14 @@ window.startBusinessClaim = async (businessId, name, hub, category) => {
   }, 250);
 };
 
+function claimPlanLabel(plan) {
+  return (CLAIM_PLANS.find(item => item.id === plan) || CLAIM_PLANS[0]).label;
+}
+
+function claimRoleLabel(role) {
+  return (CLAIM_ROLES.find(item => item.id === role) || CLAIM_ROLES[0]).label;
+}
+
 window.renderAdminClaimRequests = async function () {
   if (!isAuthorizedAdmin(currentUser)) return;
   const container = document.getElementById("admin-claim-requests");
@@ -7061,15 +7565,26 @@ window.renderAdminClaimRequests = async function () {
     }
     container.innerHTML = snapshot.docs.map((item) => {
       const request = item.data();
+      const phone = formatWhatsApp(request.claimantPhone || "");
+      const planLabel = claimPlanLabel(request.claimPlan || "free_claim");
+      const paymentLine = request.paymentReference
+        ? ` · Ref: <span class="font-mono">${escapeHtml(request.paymentReference)}</span>`
+        : "";
       return `
-        <div class="rounded-xl border border-slate-200 bg-white p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div class="min-w-0">
-            <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(request.businessName || "Listing")}</div>
-            <div class="text-[11px] text-slate-500 truncate">${escapeHtml(request.claimantEmail || "")} · listing ${escapeHtml(request.businessId || "")}</div>
-          </div>
-          <div class="flex gap-2">
-            <button type="button" onclick="approveClaimRequest('${escapeHtml(item.id)}', '${escapeHtml(request.businessId || "")}', '${escapeHtml(request.claimantUid || "")}')" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Approve</button>
-            <button type="button" onclick="dismissClaimRequest('${escapeHtml(item.id)}')" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Dismiss</button>
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-slate-900 truncate">${escapeHtml(request.businessName || "Listing")}</div>
+              <div class="mt-0.5 text-[11px] text-slate-600">${escapeHtml(request.claimantName || "Name not supplied")} · ${escapeHtml(claimRoleLabel(request.claimantRole || "owner"))}${phone ? ` · <a href="https://wa.me/${phone}" target="_blank" rel="noopener noreferrer" class="font-semibold text-emerald-700 underline">WhatsApp</a>` : ""}</div>
+              <div class="text-[11px] text-slate-500 truncate">${escapeHtml(request.claimantEmail || "")} · listing ${escapeHtml(request.businessId || "")}</div>
+              <div class="mt-1 text-[11px] font-semibold text-amber-800">${escapeHtml(planLabel)}${paymentLine}${request.paymentProofUrl ? ` · <a href="${escapeHtml(request.paymentProofUrl)}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline">Payment proof</a>` : ""}</div>
+              ${request.message ? `<div class="mt-1 text-[11px] text-slate-600">${escapeHtml(request.message)}</div>` : ""}
+            </div>
+            <div class="flex shrink-0 flex-wrap gap-2">
+              <button type="button" onclick="approveClaimRequest('${escapeHtml(item.id)}', '${escapeHtml(request.businessId || "")}', '${escapeHtml(request.claimantUid || "")}', true)" class="bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold px-3 py-2 rounded-lg">Approve Claim / Verify</button>
+              <button type="button" onclick="approveClaimRequest('${escapeHtml(item.id)}', '${escapeHtml(request.businessId || "")}', '${escapeHtml(request.claimantUid || "")}', false)" class="border border-blue-300 text-blue-800 text-xs font-bold px-3 py-2 rounded-lg">Claim only</button>
+              <button type="button" onclick="dismissClaimRequest('${escapeHtml(item.id)}')" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Dismiss</button>
+            </div>
           </div>
         </div>
       `;
@@ -7079,22 +7594,74 @@ window.renderAdminClaimRequests = async function () {
   }
 };
 
-window.approveClaimRequest = async (requestId, businessId, claimantUid) => {
+window.approveClaimRequest = async (requestId, businessId, claimantUid, grantBadge = true) => {
   if (!isAuthorizedAdmin(currentUser) || !businessId || !claimantUid) return;
   try {
-    await updateDoc(doc(db, "businesses", businessId), {
+    const businessRef = doc(db, "businesses", businessId);
+    const businessSnap = await getDoc(businessRef);
+    if (!businessSnap.exists()) throw new Error("That listing no longer exists.");
+    const business = businessSnap.data();
+    const claimSnap = await getDoc(doc(db, "claim_requests", requestId));
+    const claimData = claimSnap.exists() ? claimSnap.data() : {};
+    const featured = claimData.claimPlan === "featured_badge" && grantBadge !== false;
+    const now = Date.now();
+    const type = verificationTypeOf(business);
+    const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
+    const badgeFields = grantBadge === false ? {} : {
+      isVerified: true,
+      isTopVerified: true,
+      top_verified: true,
+      verified: true,
+      verifiedBadge: true,
+      tier1Verified: true,
+      verifiedTier: "top_verified",
+      verifiedSince: business.verifiedSince || business.verifiedAt || Timestamp.fromMillis(now),
+      verifiedAt: Timestamp.fromMillis(now),
+      verifiedUntil: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS),
+      verifiedExpiresAt: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS),
+      badgeExpiresAt: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS),
+      badge_expires_at: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS),
+      verification_level: tier2 ? "tier_2" : "tier_1",
+      verificationLevel: tier2 ? "tier_2" : "tier_1",
+      verification_type: type,
+      cacVerified: type === VERIFICATION_TYPES.CAC,
+      topVerifiedPaymentStatus: "claim_approved",
+      topVerifiedPaymentAt: serverTimestamp(),
+      topVerifiedGrantedBy: currentUser.email || currentUser.uid,
+      trust_status: "verified",
+      ...(featured ? {
+        featured: true,
+        isFeatured: true,
+        featuredSince: Timestamp.fromMillis(now),
+        featuredUntil: Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS)
+      } : {})
+    };
+    await updateDoc(businessRef, {
       ownerUid: claimantUid,
       claimed: true,
       claimedAt: serverTimestamp(),
       claimedBy: claimantUid,
+      claimStatus: "approved",
+      outreachStatus: "claimed",
+      ...badgeFields,
       updatedAt: serverTimestamp()
     });
     await updateDoc(doc(db, "claim_requests", requestId), {
       status: "approved",
-      reviewedAt: serverTimestamp()
+      reviewedAt: serverTimestamp(),
+      reviewedBy: currentUser.email || currentUser.uid,
+      verificationStatus: grantBadge === false ? "claim_approved" : "admin_verified",
+      grantedBadge: grantBadge !== false
     });
-    showToast("Claim Approved", "The listing now belongs to the claimant's account.");
+    await reloadDirectoryListing(businessRef);
+    showToast(
+      grantBadge === false ? "Claim Approved" : "Claim Approved · Business Verified",
+      grantBadge === false
+        ? "The listing now belongs to the claimant's account. The badge was left unchanged."
+        : "The listing now belongs to the claimant and the 30-day verified badge is live on their public card."
+    );
     window.renderAdminClaimRequests();
+    if (isAuthorizedAdmin(currentUser) && adminOutreachLoaded) window.refreshAdminOutreachQueue();
   } catch (error) {
     showToast("Could Not Approve Claim", error.message, "error");
   }
@@ -7105,7 +7672,8 @@ window.dismissClaimRequest = async (requestId) => {
   try {
     await updateDoc(doc(db, "claim_requests", requestId), {
       status: "dismissed",
-      reviewedAt: serverTimestamp()
+      reviewedAt: serverTimestamp(),
+      reviewedBy: currentUser.email || currentUser.uid
     });
     window.renderAdminClaimRequests();
   } catch (error) {

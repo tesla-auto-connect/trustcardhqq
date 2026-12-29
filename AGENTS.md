@@ -124,9 +124,39 @@ Firebase web SDK config already embedded in `owner.js`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
-- The public directory hides every business without a valid 13-digit Nigerian
-  mobile number, so each visible card has a direct WhatsApp action. The
-  crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- The public directory hides every business without a valid international
+  WhatsApp number, so each visible African card has a direct WhatsApp action.
+  `sanitizeInternationalPhone` in `owner.js` keeps E.164 digits, upgrades
+  Nigerian `07/08/09` mobiles to `234…`, and rejects landlines/short numbers.
+  The crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- The claim form posts name, role, WhatsApp, plan, optional payment reference
+  and proof URL to `claim_requests`. `firestore.rules` accepts any E.164
+  WhatsApp number for claims (`validInternationalWhatsApp`) while badge proof
+  still requires a strict `+234` mobile. `admin_settings/payments` is the only
+  public settings document; it holds the admin's Paystack/Flutterwave payment
+  links, bank details and badge prices, and only the admin can write it.
+  "Approve Claim / Verify" (`approveClaimRequest(..., true)`) transfers
+  `ownerUid`/`claimed`, moves outreach to `claimed`, turns on the 30-day badge
+  and refreshes the card; "Claim only" leaves the badge untouched.
+- Outreach statuses are canonical `uncontacted` → `contacted` → `claimed`.
+  Imports write `uncontacted`; `normalizeOutreachStatus` folds legacy `pending`
+  and `followed_up` into the three tabs. The queue filters by country, state,
+  city and category. "Send Claim Invite" opens a free
+  `https://wa.me/<digits>?text=…` link with the shop name, city, country and
+  `businessClaimUrl()` (`/business/<slug>?id=<id>&claim=1`), then writes
+  `outreachStatus: "contacted"`, `outreachIntent: "claim_invite"` and
+  `claimInviteSentAt`.
+- SEO routes are `/country/<country>`, `/country/<country>/<city>`,
+  `/country/<country>/category/<category>` and
+  `/country/<country>/<city>/<category>`, alongside the legacy city/category
+  routes. `updateDirectoryMetadata()` rewrites title, description, canonical,
+  Open Graph/Twitter tags and a `LocalBusiness` + `CollectionPage` JSON-LD graph
+  with `aggregateRating` from `ratingAverage`/`reviewCount`.
+- `scripts/build-sitemap.mjs` is the zero-cost sitemap writer: it reads the
+  public `businesses` collection through the Firestore REST API with the web
+  API key (no `firebase-admin`, no Cloud Function) and writes root
+  `sitemap.xml` + `robots.txt`. `.github/workflows/sitemap.yml` reruns it daily
+  at 03:00 UTC (after the 01:00 UTC import) and commits changes. Regenerate manually after bulk imports.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   and `activateSelfServeBadge()` both write the full set the cards read
   (`isTopVerified`/`top_verified`, `verified`, `verifiedBadge`, `tier1Verified`,

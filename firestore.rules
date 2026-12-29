@@ -406,6 +406,12 @@ service cloud.firestore {
       return value is string && value.matches('^234(70|80|81|90|91)[0-9]{8}$');
     }
 
+    // Claims and outreach span Africa, so a claimant may use any E.164 number
+    // with a country code. Business badge proof keeps the strict +234 check.
+    function validInternationalWhatsApp(value) {
+      return value is string && value.matches('^[1-9][0-9]{7,14}$');
+    }
+
     // Crowdsourced phone corrections can only fill a missing/invalid number.
     function validCrowdPhoneUpdate() {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -669,9 +675,23 @@ service cloud.firestore {
         request.resource.data.businessName is string &&
         request.resource.data.businessName.size() >= 1 &&
         request.resource.data.businessName.size() <= 160 &&
+        request.resource.data.get('claimantName', '') is string &&
+        request.resource.data.get('claimantName', '').size() <= 120 &&
+        request.resource.data.get('claimantRole', 'owner') in [
+          "owner", "manager", "staff", "family", "representative"
+        ] &&
+        request.resource.data.get('claimPlan', 'free_claim') in [
+          "free_claim", "verified_badge", "featured_badge"
+        ] &&
         request.resource.data.claimantEmail is string &&
         request.resource.data.claimantEmail.size() <= 160 &&
-        validNigerianMobile(request.resource.data.claimantPhone) &&
+        validInternationalWhatsApp(request.resource.data.claimantPhone) &&
+        request.resource.data.get('paymentReference', '') is string &&
+        request.resource.data.get('paymentReference', '').size() <= 200 &&
+        request.resource.data.get('paymentProofUrl', '') is string &&
+        request.resource.data.get('paymentProofUrl', '').size() <= 500 &&
+        (request.resource.data.get('paymentProofUrl', '') == "" ||
+         request.resource.data.get('paymentProofUrl', '').matches('^https://.*')) &&
         request.resource.data.message is string &&
         request.resource.data.message.size() <= 400 &&
         request.resource.data.cacDocumentUrl is string &&
@@ -683,9 +703,10 @@ service cloud.firestore {
         request.resource.data.requiresAdminReview == true &&
         request.resource.data.createdAt == request.time &&
         request.resource.data.keys().hasOnly([
-          "businessId", "businessName", "claimantUid", "claimantEmail",
-          "claimantPhone", "message", "cacDocumentUrl", "status",
-          "verificationStatus", "requiresAdminReview", "createdAt"
+          "businessId", "businessName", "claimantUid", "claimantName",
+          "claimantRole", "claimantEmail", "claimantPhone", "claimPlan",
+          "paymentReference", "paymentProofUrl", "message", "cacDocumentUrl",
+          "status", "verificationStatus", "requiresAdminReview", "createdAt"
         ]);
     }
 
@@ -1089,8 +1110,18 @@ service cloud.firestore {
       allow update: if isAdmin() &&
         request.resource.data.status in ["pending", "approved", "dismissed"] &&
         request.resource.data.reviewedAt == request.time &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "reviewedAt"]);
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "status", "reviewedAt", "reviewedBy", "verificationStatus",
+          "grantedBadge", "adminNote"
+        ]);
       allow delete: if false;
+    }
+
+    // Public payment instructions for the free claim flow. Only the `payments`
+    // document is world-readable; every write stays with the admin.
+    match /admin_settings/{settingId} {
+      allow read: if settingId == "payments" || isAdmin();
+      allow write: if isAdmin();
     }
   }
 }
