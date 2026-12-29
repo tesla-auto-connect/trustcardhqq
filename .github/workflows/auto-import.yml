@@ -1,4 +1,4 @@
-name: Daily phone-verified directory import
+name: Daily Africa-wide phone-verified directory import
 
 on:
   schedule:
@@ -10,6 +10,10 @@ on:
         description: "Maximum new listings written per area"
         required: false
         default: "80"
+      max_new:
+        description: "Maximum new listings written in this run (batch cap)"
+        required: false
+        default: "600"
 
 permissions:
   contents: read
@@ -35,10 +39,11 @@ jobs:
         run: npm --prefix functions ci
 
       # The 27 priority hubs are already fully harvested, so a run that only
-      # sweeps them reports success while writing nothing. --all-cities adds the
-      # 122 remaining cities from scripts/nigeria_geo.mjs and --max-new bounds
-      # the writes per night. The step summary records the resulting directory
-      # total, so a run that wrote nothing is visible without opening Firestore.
+      # sweeps them reports success while writing nothing. --all-cities now adds
+      # every commercial city of all 54 African countries from
+      # scripts/africa_geo.mjs, and --max-new bounds the writes per run so the
+      # sweep is resumable: each run continues past the areas the previous one
+      # finished.
       - name: Import phone-verified businesses
         env:
           GCLOUD_PROJECT: swiftfind-cacc3
@@ -48,7 +53,7 @@ jobs:
           node scripts/import-nigeria-businesses.js \
             --max-per-area "${{ github.event.inputs.max_per_area || '80' }}" \
             --all-cities \
-            --max-new 600 \
+            --max-new "${{ github.event.inputs.max_new || '600' }}" \
             --timeout-ms=300000 \
             --max-retries=4 \
             --delay-ms=4000

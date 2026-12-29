@@ -16,7 +16,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=46">
+    <link rel="modulepreload" href="/owner.js?v=47">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -104,11 +104,11 @@
     </section>
 
     <!-- Search & Filter Bar -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
       <input id="search-input" oninput="renderLiveDirectory()" type="text" placeholder="Search business, auto parts, plumber..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
-              <!-- 1. Worldwide Country Dropdown -->
+              <!-- 1. African Country Dropdown (populated from scripts/africa_geo.mjs) -->
         <select id="filter-country" onchange="loadStatesWorldwide()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
-          <option value="">All Countries (Worldwide)</option>
+          <option value="">All African Countries</option>
         </select>
 
         <!-- 2. State / Province Dropdown -->
@@ -123,6 +123,10 @@
       <select id="filter-category" onchange="handleDirectoryFilterChange()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
         <option value="">All Categories / Handwork</option>
       </select>
+      <label for="filter-rating" class="flex items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-extrabold text-amber-900">
+        <input id="filter-rating" type="checkbox" onchange="toggleRatingFilter()" class="h-4 w-4 accent-amber-500" />
+        <span>★ 4+ Stars Only</span>
+      </label>
     </div>
 
     <!-- BROADCAST BUYER REQUEST BANNER -->
@@ -733,6 +737,19 @@
         </div>
       </section>
 
+      <!-- 5-STAR REVIEW MODERATION -->
+      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h3 class="text-sm font-extrabold text-slate-900">Reviews · Moderation</h3>
+            <p class="mt-1 text-xs text-slate-500">Deleting a review recalculates the shop's average rating and star count.</p>
+          </div>
+        </div>
+        <div id="admin-reviews" class="mt-3 space-y-2" aria-live="polite">
+          <p class="text-xs text-slate-500">Loading reviews...</p>
+        </div>
+      </section>
+
       <section class="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
         <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -868,6 +885,8 @@
       <div id="review-business-contact" class="mt-4 grid grid-cols-2 gap-2"></div>
       <p class="mt-3 text-xs text-slate-500">Reviews are accepted from browsers that contacted this business through SwiftFind.</p>
       <form onsubmit="submitBusinessReview(event)" class="mt-5 space-y-3">
+        <label for="review-name" class="block text-xs font-bold text-slate-700">Your name (shown with the review)</label>
+        <input id="review-name" type="text" maxlength="60" placeholder="e.g. Chidi O." class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
         <label for="review-rating" class="block text-xs font-bold text-slate-700">Your rating</label>
         <select id="review-rating" required class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm">
           <option value="5">★★★★★ · Excellent</option>
@@ -881,6 +900,12 @@
         <p id="review-feedback" role="status" aria-live="polite" class="hidden"></p>
         <button id="review-submit" type="submit" class="w-full rounded-xl bg-blue-700 py-3 font-bold text-white">Submit review</button>
       </form>
+      <section class="mt-8" aria-labelledby="review-list-title">
+        <h2 id="review-list-title" class="text-sm font-extrabold text-slate-900">What buyers said</h2>
+        <ul id="review-list" class="mt-3 space-y-2" aria-live="polite">
+          <li class="text-xs text-slate-500">Loading reviews…</li>
+        </ul>
+      </section>
     </div>
   </section>
 
@@ -1076,178 +1101,59 @@
     if (e.target.id === 'privacyModal') closeLegalModal('privacyModal');
   });
 </script>
-  <script>
-  const API_BASE = "https://countriesnow.space";
+  <script type="module">
+  // The directory is Africa-only, so the country and city options come from the
+  // same dataset the importer sweeps (scripts/africa_geo.mjs). The old version
+  // of this block called a countriesnow.space API and a /states endpoint that
+  // does not exist on Spark, so the dropdown never populated.
+  import { AFRICA_COUNTRIES, citiesForCountry } from "/scripts/africa_geo.mjs";
 
-  // Enhanced Nigerian LGA list so Anambra & major states show exact LGAs like Nnewi North / South
-  const nigeriaLGAOverride = {
-    "Anambra State": ["Nnewi North", "Nnewi South", "Onitsha North", "Onitsha South", "Awka South", "Awka North", "Idemili North", "Idemili South", "Ihiala", "Aguata", "Orumba North", "Orumba South", "Ekwusigo", "Anaocha", "Njikoka", "Dunukofia", "Oyi", "Ayamelum", "Anambra East", "Anambra West", "Ogbaru"],
-    "Lagos State": ["Ikeja", "Lekki", "Victoria Island", "Surulere", "Yaba", "Alaba / Ojo", "Amuwo-Odofin", "Ikorodu", "Epe", "Badagry", "Eti-Osa", "Alimosho"],
-    "Abuja Federal Capital Territory": ["Garki", "Wuse", "Maitama", "Gwarinpa", "Kubwa", "Lugbe", "Abuja Municipal (AMAC)", "Bwari", "Gwagwalada"]
-  };
-
-  // Fallback list of African & world countries if API is slow
-  const fallbackCountries = [
-    "Afghanistan", "Albania", "Algeria", "Angola", "Argentina", "Australia", "Austria",
-    "Benin", "Botswana", "Brazil", "Burkina Faso", "Burundi", "Cameroon", "Cape Verde",
-    "Central African Republic", "Chad", "China", "Congo", "Côte d'Ivoire", "DR Congo",
-    "Egypt", "Equatorial Guinea", "Eritrea", "Eswatini", "Ethiopia", "France", "Gabon",
-    "Gambia", "Germany", "Guinea", "Guinea-Bissau", "India", "Italy", "Japan", "Lesotho",
-    "Liberia", "Libya", "Madagascar", "Malawi", "Mali", "Mauritania", "Mauritius", "Morocco",
-    "Mozambique", "Namibia", "Netherlands", "Niger", "Senegal", "Seychelles", "Sierra Leone",
-    "Somalia", "South Sudan", "Spain", "Sudan", "Tanzania", "Togo", "Tunisia", "Turkey",
-    "Uganda", "United Arab Emirates", "Zambia", "Zimbabwe"
-  ];
-
-  // 1. Load all countries worldwide on page load
-  async function initWorldwideCountries() {
-    const countrySelect = document.getElementById("filter-country");
-    const priorityCountries = ["Nigeria", "Ghana", "Kenya", "South Africa", "Rwanda", "United Kingdom", "United States", "Canada"];
-
-    priorityCountries.forEach(c => {
-      const opt = document.createElement("option");
-      opt.value = c;
-      opt.textContent = c;
-      countrySelect.appendChild(opt);
-    });
-
-    const divider = document.createElement("option");
-    divider.disabled = true;
-    divider.textContent = "── Scroll Down for All Countries ──";
-    countrySelect.appendChild(divider);
-
-    let allNames = [];
-    try {
-      const res = await fetch("https://restcountries.com");
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        allNames = data.map(c => c.name.common);
-      }
-    } catch (err) {
-      console.warn("Using built-in worldwide country fallback.");
-      allNames = fallbackCountries;
-    }
-
-    if (allNames.length === 0) allNames = fallbackCountries;
-
-    allNames
-      .filter(name => !priorityCountries.includes(name))
-      .sort((a, b) => a.localeCompare(b))
-      .forEach(name => {
-        const opt = document.createElement("option");
-        opt.value = name;
-        opt.textContent = name;
-        countrySelect.appendChild(opt);
+  function fillCountryOptions() {
+    const select = document.getElementById("filter-country");
+    if (!select || select.dataset.populated === "true") return;
+    select.innerHTML = '<option value="">All African Countries</option>';
+    AFRICA_COUNTRIES
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .forEach((item) => {
+        const option = document.createElement("option");
+        option.value = item.name;
+        option.textContent = `${item.name} (+${item.dial})`;
+        select.appendChild(option);
       });
+    select.dataset.populated = "true";
   }
 
-  // 2. Load all States/Regions for the selected Country
-  async function loadStatesWorldwide() {
-    const country = document.getElementById("filter-country").value;
+  window.loadStatesWorldwide = function loadStatesWorldwide() {
+    const country = document.getElementById("filter-country")?.value || "";
     const stateSelect = document.getElementById("filter-state");
     const hubSelect = document.getElementById("filter-hub");
-
-    stateSelect.innerHTML = '<option value="">Loading states...</option>';
-    hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
-    hubSelect.classList.add("hidden");
-
-    if (!country) {
+    if (stateSelect) {
+      stateSelect.innerHTML = '<option value="">All States / Regions</option>';
       stateSelect.classList.add("hidden");
-      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
-      return;
     }
-
-    stateSelect.classList.remove("hidden");
-
-    try {
-      const res = await fetch(`${API_BASE}/states`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ country: country })
+    if (hubSelect) {
+      const cities = country ? citiesForCountry(country) : [];
+      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
+      cities.forEach((city) => {
+        const option = document.createElement("option");
+        option.value = city.name;
+        option.textContent = city.name;
+        hubSelect.appendChild(option);
       });
-      const json = await res.json();
-
-      stateSelect.innerHTML = '<option value="">All States / Regions</option>';
-      if (!json.error && json.data && json.data.states.length > 0) {
-        json.data.states.forEach(st => {
-          const opt = document.createElement("option");
-          opt.value = st.name;
-          opt.textContent = st.name;
-          stateSelect.appendChild(opt);
-        });
-      } else {
-        stateSelect.classList.add("hidden");
-      }
-    } catch (err) {
-      stateSelect.innerHTML = '<option value="">All States / Regions</option>';
+      hubSelect.classList.toggle("hidden", !cities.length);
+      hubSelect.value = "";
     }
-
     if (typeof renderLiveDirectory === "function") renderLiveDirectory();
-  }
+  };
 
-  // 3. Load all Cities/LGAs for the selected State
-  async function loadCitiesWorldwide() {
-    const country = document.getElementById("filter-country").value;
-    const state = document.getElementById("filter-state").value;
-    const hubSelect = document.getElementById("filter-hub");
+  window.loadCitiesWorldwide = function loadCitiesWorldwide() {
+    if (typeof renderLiveDirectory === "function") renderLiveDirectory();
+  };
 
-    if (!state) {
-      hubSelect.classList.add("hidden");
-      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
-      return;
-    }
-
-    hubSelect.classList.remove("hidden");
-    hubSelect.innerHTML = '<option value="">Loading cities / LGAs...</option>';
-
-    if (country === "Nigeria" && nigeriaLGAOverride[state]) {
-      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
-      nigeriaLGAOverride[state].forEach(lga => {
-        const opt = document.createElement("option");
-        opt.value = lga;
-        opt.textContent = lga;
-        hubSelect.appendChild(opt);
-      });
-      if (typeof renderLiveDirectory === "function") renderLiveDirectory();
-      return;
-    }
-
-    try {
-      const res = await fetch(`${API_BASE}/state/cities`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ country: country, state: state })
-      });
-      const json = await res.json();
-
-      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
-      if (!json.error && Array.isArray(json.data) && json.data.length > 0) {
-        json.data.forEach(city => {
-          const opt = document.createElement("option");
-          opt.value = city;
-          opt.textContent = city;
-          hubSelect.appendChild(opt);
-        });
-      } else {
-        hubSelect.classList.add("hidden");
-      }
-    } catch (err) {
-      hubSelect.innerHTML = '<option value="">All Cities / LGAs</option>';
-    }
-      }
-
-  let countriesLoaded = false;
-  const cSelect = document.querySelector("select");
-  if (cSelect) {
-    cSelect.addEventListener("focus", () => {
-      if (!countriesLoaded) {
-        countriesLoaded = true;
-        initWorldwideCountries();
-      }
-    }, { once: true });
-  }
-    
-        </script>
+  fillCountryOptions();
+  document.getElementById("filter-country")?.addEventListener("focus", fillCountryOptions, { once: true });
+  </script>
   
 
 <!-- GUIDE MANUAL MODAL -->
@@ -1283,7 +1189,7 @@
           <li><strong>Shops Directory</strong> lists businesses and services. Use search, city and category filters to find a trusted shop.</li>
           <li><strong>Products Feed</strong> shows active items posted by sellers. Filter by city and condition, then open Escrow checkout from the product card.</li>
           <li><strong>WhatsApp</strong> opens a chat with a pre-filled inquiry. <strong>Call Direct</strong> dials the shop. <strong>Support</strong> opens a ticket with the listing ID, name and address already attached.</li>
-          <li>Only shops with a verified Nigerian mobile number appear in the directory, so every WhatsApp button opens a direct chat with the seller.</li>
+          <li>Only shops with a verified African mobile number appear in the directory, so every WhatsApp button opens a direct chat with the seller.</li>
           <li><strong>SwiftFind Escrow</strong> holds your payment safely. Confirm delivery or inspection with your 4-digit PIN only when you are satisfied. The seller is paid after confirmation.</li>
         </ul>
         <div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">Never send money outside Escrow when the seller asks you to “pay outside” or “avoid escrow”. You lose payment protection.</div>
@@ -1537,7 +1443,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=46"></script>
+<script type="module" src="/owner.js?v=47"></script>
   
   
 </body>

@@ -1,8 +1,9 @@
 # SwiftFind HQ — repository notes
 
-Static marketplace front end + Firebase backend for a Nigeria-focused verified
-business directory with WhatsApp contact, Paystack escrow, seller KYC, and a
-buyer products feed.
+Static marketplace front end + Firebase backend for an Africa-wide verified
+business directory with WhatsApp contact, 5-star reviews, Paystack escrow,
+seller KYC, and a buyer products feed. Nigeria is the home market, but the
+directory, the importer and the phone rules cover all 54 African countries.
 
 ## Layout
 
@@ -14,18 +15,26 @@ buyer products feed.
   deployments. The live app does **not** deploy or call Cloud Functions.
 - `firestore.rules` — public directory, owner updates, client-written products,
   client KYC submissions, claims, lead counters, and escrow orders.
-- `scripts/import-nigeria-businesses.js` — strict phone-only importer covering
-  27 Nigerian commercial hubs via OpenStreetMap/Overpass. When
-  `GOOGLE_PLACES_API_KEY` is set it also queries Google Places Text Search and
-  Place Details. It enriches phone-less listings and creates deduplicated
-  `osm-*` / `google-*` businesses; it never creates a listing without a valid
-  13-digit `23470/23480/23481/23490/23491` mobile number.
+- `scripts/import-nigeria-businesses.js` — strict phone-only importer. It
+  sweeps 27 Nigerian priority hubs first, then (with `--all-cities`) every
+  commercial city of all 54 African countries from `scripts/africa_geo.mjs`.
+  When `GOOGLE_PLACES_API_KEY` is set it also queries Google Places Text Search
+  and Place Details. It enriches phone-less listings and creates deduplicated
+  `osm-*` / `google-*` businesses; it never creates a listing that lacks a
+  valid African mobile phone **and** a WhatsApp number.
   Those 27 hubs are fully harvested, so a run that only sweeps them logs
-  `created 0` and reports success. `--all-cities` appends a ±0.09° bbox for the
-  remaining cities in `scripts/nigeria_geo.mjs` (122 extra areas) and
-  `--max-new <n>` caps the writes per run; the run logs `Directory now holds N
-  businesses` and the same total in the step summary, so "did it grow?" is
-  answerable from the run page.
+  `created 0` and reports success. `--max-new <n>` caps the writes per run, which
+  makes the continent sweep resumable: each run continues past the areas the
+  previous one finished. The run logs `Directory now holds N businesses` and the
+  same total in the step summary, so "did it grow?" is answerable from the run
+  page.
+- `scripts/africa_geo.mjs` — the 54-country city/bbox dataset (349 cities) plus
+  `findCountry` / `countryForCity` / `citiesForCountry`. Nigeria's cities come
+  from `nigeria_geo.mjs`, which stays the source for the 37-state filter.
+- `scripts/africa_phone.mjs` — shared E.164 mobile validation: 54 dialling
+  codes, per-country national-number lengths and mobile prefixes. Imported by
+  `owner.js` (browser) and required by the importer and tests, so there is one
+  definition of "valid African mobile".
 - `.github/workflows/auto-import.yml` — the production 2:00 AM WAT daily import
   (`0 1 * * *` UTC) using the strict importer and optional Google Places. It
   passes `--all-cities --max-new 600`. The cron has never produced a run in this
@@ -134,9 +143,26 @@ Firebase web SDK config already embedded in `owner.js`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
-- The public directory hides every business without a valid 13-digit Nigerian
-  mobile number, so each visible card has a direct WhatsApp action. The
-  crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- The public directory hides every business that lacks a valid African mobile
+  phone **and** a valid WhatsApp number (`listingHasContactChannels()`), so each
+  visible card has a direct `wa.me` action. Numbers are stored as E.164 digits
+  in `phone` / `whatsapp` plus a ready-made `waLink`; local formats such as
+  `0803 123 4567` are expanded using the listing's `countryCode`/`country`
+  (falling back to its city). Landlines, short codes and non-African numbers are
+  rejected by `normalizeAfricanPhone`, and `firestore.rules`
+  (`validAfricanMobile`) rejects them again server-side. The crowdsourced
+  "Add Phone / WhatsApp" modal has been removed.
+- 5-star reviews live at `businesses/{businessId}/reviews/{reviewId}`; the id is
+  a hash of the business and the browser's reviewer key, so one device cannot
+  review the same shop twice. `submitBusinessReview` writes the review and moves
+  `averageRating`, `ratingAverage` and `reviewCount` in one transaction
+  (`reviewAggregateUpdate` in the rules only allows the +1 case). Cards render
+  `starRatingMarkup()`, the filter bar has a "★ 4+ Stars Only" toggle
+  (`businessRating() >= 4`), and the admin control centre lists the newest
+  reviews across all shops through a collection-group query. Deleting a review
+  (`adminDeleteReview`) also recomputes the aggregate with
+  `recalculateReviewAggregate`, which the rules allow only for the admin
+  (`adminReviewAggregateUpdate`).
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   and `activateSelfServeBadge()` both write the full set the cards read
   (`isTopVerified`/`top_verified`, `verified`, `verifiedBadge`, `tier1Verified`,

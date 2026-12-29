@@ -2,19 +2,24 @@
 /*
  * Free OpenStreetMap importer for Swift Find.
  *
- * Pulls phone-bearing Nigerian businesses from the Overpass API, keeps only
- * strict mobile/WhatsApp numbers, enriches existing unclaimed listings that
- * have no phone, and creates new deduplicated listings.
+ * Pulls businesses from the Overpass API across all 54 African countries and
+ * keeps only records that carry BOTH a valid African mobile number and a
+ * WhatsApp number, so every published card has a working wa.me link. It
+ * enriches existing unclaimed listings that have no phone and creates new
+ * deduplicated listings.
  *
  * Usage:
  *   node scripts/import-nigeria-businesses.js --dry-run
  *   node scripts/import-nigeria-businesses.js --max-per-area=80
+ *   node scripts/import-nigeria-businesses.js --all-cities --max-new 1500
  *
  * Firestore writes use Firebase Admin credentials from
  * GOOGLE_APPLICATION_CREDENTIALS or FIREBASE_SERVICE_ACCOUNT (JSON string).
  */
 
 const path = require("node:path");
+const { AFRICA_CITIES, findCountry, countryForCity } = require("./africa_geo.mjs");
+const { normalizeAfricanPhone, whatsappUrlFor } = require("./africa_phone.mjs");
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "swiftfind-cacc3";
 const OVERPASS_ENDPOINTS = [
@@ -23,11 +28,14 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.private.coffee/api/interpreter"
 ];
 const USER_AGENT = "SwiftFind-OSM-Importer/2.0 (https://swiftfindhq.com.ng)";
-const MOBILE_PREFIXES = ["23470", "23480", "23481", "23490", "23491"];
-const PHONE_TAGS = ["phone", "contact:phone", "contact:mobile", "mobile", "contact:whatsapp", "whatsapp"];
+const PHONE_TAGS = ["phone", "contact:phone", "contact:mobile", "mobile"];
+const WHATSAPP_TAGS = ["contact:whatsapp", "whatsapp"];
+// The Overpass filter must still fetch any element carrying either tag.
+const CONTACT_TAGS = [...PHONE_TAGS, ...WHATSAPP_TAGS];
 
 // Priority order matters: earlier areas win when an OSM element falls inside
-// overlapping bounding boxes.
+// overlapping bounding boxes. These 27 Nigerian hubs are swept first on every
+// run; the rest of Africa comes from scripts/africa_geo.mjs via --all-cities.
 const AREAS = [
   { area: "Ikeja", state: "Lagos", bbox: [6.54, 3.28, 6.66, 3.4] },
   { area: "Kosofe", state: "Lagos", bbox: [6.54, 3.36, 6.63, 3.47] },
@@ -57,6 +65,14 @@ const AREAS = [
   { area: "Kaduna", state: "Kaduna", bbox: [10.44, 7.36, 10.59, 7.52] },
   { area: "Jos", state: "Plateau", bbox: [9.84, 8.80, 9.98, 8.96] }
 ];
+
+// Every priority hub is Nigerian; the country context is what lets
+// normaliseAfricanPhone expand a local 0803… number to E.164.
+AREAS.forEach((area) => {
+  area.country = "Nigeria";
+  area.countryCode = "NG";
+  area.dial = "234";
+});
 
 const GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
 const GOOGLE_PLACES_DETAILS_URL = "https://places.googleapis.com/v1/places";
@@ -167,24 +183,17 @@ function parseArgs(argv) {
   return options;
 }
 
-function isValidNigerianMobile(value) {
-  const candidate = String(value || "");
-  return /^\d{13}$/.test(candidate) && MOBILE_PREFIXES.some(prefix => candidate.startsWith(prefix));
+// `area` supplies the country context needed to expand a local number such as
+// 0803 123 4567 or 0244 123 456 into E.164.
+function sanitizeAfricanPhone(rawPhone, area = {}) {
+  return normalizeAfricanPhone(rawPhone, {
+    country: area.countryCode || area.country || "",
+    dial: area.dial || ""
+  });
 }
 
-function sanitizeNigerianPhone(rawPhone) {
-  const candidates = String(rawPhone || "").split(/[;/,]/);
-  for (const candidate of candidates) {
-    let digits = candidate.replace(/[\s+\-()]/g, "");
-    if (!/^\d+$/.test(digits)) continue;
-    if (digits.startsWith("2340")) {
-      digits = `234${digits.slice(4)}`;
-    } else if (digits.startsWith("0")) {
-      digits = `234${digits.slice(1)}`;
-    }
-    if (isValidNigerianMobile(digits)) return digits;
-  }
-  return "";
+function isValidAfricanMobile(value, area = {}) {
+  return sanitizeAfricanPhone(value, area) !== "";
 }
 
 function normalizeKey(value) {
@@ -235,7 +244,7 @@ function buildQuery(area) {
   const amenityRegex = AMENITY_TAGS.join("|");
   const craftRegex = CRAFT_TAGS.join("|");
   const lines = [];
-  for (const phoneTag of PHONE_TAGS) {
+  for (const phoneTag of CONTACT_TAGS) {
     lines.push(`  nwr["shop"~"^(${shopRegex})$"]["${phoneTag}"]${bbox};`);
     lines.push(`  nwr["amenity"~"^(${amenityRegex})$"]["${phoneTag}"]${bbox};`);
     lines.push(`  nwr["craft"~"^(${craftRegex})$"]["${phoneTag}"]${bbox};`);
@@ -289,48 +298,64 @@ function buildCandidate(element, area) {
   if (!category) return null;
 
   const rawPhone = pickTag(tags, ...PHONE_TAGS);
-  const phone = sanitizeNigerianPhone(rawPhone);
+  const phone = sanitizeAfricanPhone(rawPhone, area);
   if (!phone) return null;
+
+  // Strict rule: a listing is only published when it has BOTH a valid mobile
+  // phone and a WhatsApp number. An explicit contact:whatsapp tag wins; when
+  // it is missing the phone is reused, which is safe because sanitizeAfricanPhone
+  // already rejected landlines and short codes.
+  const rawWhatsapp = pickTag(tags, ...WHATSAPP_TAGS);
+  const explicitWhatsapp = rawWhatsapp ? sanitizeAfricanPhone(rawWhatsapp, area) : "";
+  const whatsapp = explicitWhatsapp || phone;
+  if (!whatsapp) return null;
 
   const { lat, lon } = coordinatesFor(element);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
 
   const street = [pickTag(tags, "addr:housenumber"), pickTag(tags, "addr:street")].filter(Boolean).join(" ");
   const address = pickTag(tags, "addr:full")
-    || [street, pickTag(tags, "addr:suburb"), area.area, `${area.state} State`].filter(Boolean).join(", ");
+    || [street, pickTag(tags, "addr:suburb"), area.area, area.state].filter(Boolean).join(", ");
   const osmType = element.type === "way" ? "way" : element.type === "relation" ? "relation" : "node";
   const osmId = String(element.id || "");
   if (!osmId) return null;
 
   const city = area.area;
+  const country = area.country || findCountry(area.countryCode)?.name || "";
   return {
     name,
     category,
     source: "osm",
     sourceKey: `${osmType}/${osmId}`,
     docId: `osm-${osmType}-${osmId}`,
-    state: area.state,
+    state: area.state || "",
     city,
     hub: city,
     area: city,
+    country,
+    countryCode: area.countryCode || findCountry(country)?.code || "",
     address: address.slice(0, 200),
     phone,
-    whatsapp: phone,
+    whatsapp,
+    waLink: whatsappUrlFor(whatsapp),
+    phoneSource: rawPhone === explicitWhatsapp && rawPhone ? "osm:contact:whatsapp" : "osm",
+    whatsappSource: explicitWhatsapp ? "osm:contact:whatsapp" : "derived_from_mobile",
     hours: pickTag(tags, "opening_hours").slice(0, 80),
     mapUrl: `https://www.google.com/maps/search/?api=1&query=${
-      encodeURIComponent([name, address, city, area.state, "Nigeria"].filter(Boolean).join(", "))
+      encodeURIComponent([name, address, city, area.state, country].filter(Boolean).join(", "))
     }`,
     osmType,
     osmId,
     osmKey: `${osmType}/${osmId}`,
     lat: Number(lat.toFixed(6)),
     lon: Number(lon.toFixed(6)),
-    description: `${category} in ${city}, ${area.state}. Imported from OpenStreetMap — claim this business to update your phone, hours and photos.`
+    description: `${category} in ${city}${area.state ? `, ${area.state}` : ""}${country ? `, ${country}` : ""}. Imported from OpenStreetMap — claim this business to update your phone, hours and photos.`
   };
 }
 
 function existingPhone(data) {
-  return sanitizeNigerianPhone(data.whatsapp || data.phone || "");
+  const country = data.countryCode || data.country || countryForCity(data.hub || data.city || "");
+  return sanitizeAfricanPhone(data.whatsapp || data.phone || "", { country });
 }
 
 function buildIndex(snapshot) {
@@ -384,16 +409,24 @@ async function normalizeExistingPhones(db, index, options, FieldValue) {
   let normalized = 0;
   for (const { id, data } of index.byId.values()) {
     if (data.claimed === true || data.ownerUid) continue;
+    const country = data.country || countryForCity(data.hub || data.city || data.area || "");
+    const countryCode = data.countryCode || findCountry(country)?.code || "";
     const rawPhone = String(data.phone || "").trim();
     const rawWhatsapp = String(data.whatsapp || "").trim();
-    const cleanPhone = rawPhone ? sanitizeNigerianPhone(rawPhone) : "";
-    const cleanWhatsapp = rawWhatsapp ? sanitizeNigerianPhone(rawWhatsapp) : "";
+    const cleanPhone = rawPhone ? sanitizeAfricanPhone(rawPhone, { country: countryCode || country }) : "";
+    const cleanWhatsapp = rawWhatsapp ? sanitizeAfricanPhone(rawWhatsapp, { country: countryCode || country }) : "";
     const nextPhone = cleanPhone || cleanWhatsapp;
     const nextWhatsapp = cleanWhatsapp || cleanPhone;
-    if (!nextPhone && !nextWhatsapp) continue;
+    if (!nextPhone && !nextWhatsapp && !country) continue;
     const updates = {};
     if (nextPhone && nextPhone !== rawPhone) updates.phone = nextPhone;
     if (nextWhatsapp && nextWhatsapp !== rawWhatsapp) updates.whatsapp = nextWhatsapp;
+    if (nextWhatsapp) {
+      const link = whatsappUrlFor(nextWhatsapp);
+      if (data.waLink !== link) updates.waLink = link;
+    }
+    if (country && !data.country) updates.country = country;
+    if (countryCode && !data.countryCode) updates.countryCode = countryCode;
     if (!Object.keys(updates).length) continue;
     if (!options.dryRun) {
       updates.phone_normalized_at = FieldValue.serverTimestamp();
@@ -412,33 +445,42 @@ function googlePlacesApiKey() {
 }
 
 // The 27 priority hubs above are swept on every run and are long since
-// harvested, so the nightly job also needs the wider city list to keep finding
-// shops that have never been imported.
+// harvested, so the nightly job sweeps the commercial cities of all 54 African
+// countries from scripts/africa_geo.mjs as well.
 const CITY_BBOX_DEG = 0.09;
 
-async function buildCitySweepAreas(priorityAreas) {
-  const { pathToFileURL } = require("node:url");
-  const { NIGERIA_STATES } = await import(pathToFileURL(path.join(__dirname, "nigeria_geo.mjs")).href);
+function buildCitySweepAreas(priorityAreas) {
   const covered = new Set(priorityAreas.map(area => normalizeKey(area.area)));
   const areas = [];
-  for (const state of NIGERIA_STATES) {
-    for (const city of state.cities) {
-      const key = normalizeKey(city.name);
-      if (covered.has(key)) continue;
-      covered.add(key);
-      areas.push({
-        area: city.name,
-        state: state.name,
-        bbox: [
-          Number((city.lat - CITY_BBOX_DEG).toFixed(4)),
-          Number((city.lon - CITY_BBOX_DEG).toFixed(4)),
-          Number((city.lat + CITY_BBOX_DEG).toFixed(4)),
-          Number((city.lon + CITY_BBOX_DEG).toFixed(4))
-        ]
-      });
-    }
+  for (const city of AFRICA_CITIES) {
+    const key = normalizeKey(city.name);
+    if (covered.has(key)) continue;
+    covered.add(key);
+    areas.push({
+      area: city.name,
+      state: city.country === "Nigeria" ? stateForNigerianCity(city.name) : "",
+      country: city.country,
+      countryCode: city.countryCode,
+      dial: city.dial,
+      bbox: [
+        Number((city.lat - CITY_BBOX_DEG).toFixed(4)),
+        Number((city.lon - CITY_BBOX_DEG).toFixed(4)),
+        Number((city.lat + CITY_BBOX_DEG).toFixed(4)),
+        Number((city.lon + CITY_BBOX_DEG).toFixed(4))
+      ]
+    });
   }
   return areas;
+}
+
+function stateForNigerianCity(cityName) {
+  const key = normalizeKey(cityName);
+  for (const area of AREAS) {
+    if (normalizeKey(area.area) === key) return area.state;
+  }
+  const { NIGERIA_STATES } = require("./nigeria_geo.mjs");
+  const match = NIGERIA_STATES.find(state => state.cities.some(city => normalizeKey(city.name) === key));
+  return match ? match.name : "";
 }
 
 async function fetchGoogleJson(url, init, options) {
@@ -466,7 +508,7 @@ async function fetchGoogleJson(url, init, options) {
   throw lastError || new Error("Google Places request failed");
 }
 
-async function searchGooglePlaces(textQuery, options, apiKey) {
+async function searchGooglePlaces(textQuery, area, options, apiKey) {
   const payload = await fetchGoogleJson(GOOGLE_PLACES_TEXT_SEARCH_URL, {
     method: "POST",
     headers: {
@@ -474,7 +516,7 @@ async function searchGooglePlaces(textQuery, options, apiKey) {
       "X-Goog-Api-Key": apiKey,
       "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK
     },
-    body: JSON.stringify({ textQuery, maxResultCount: 20, languageCode: "en", regionCode: "NG" })
+    body: JSON.stringify({ textQuery, maxResultCount: 20, languageCode: "en", regionCode: area.countryCode || "NG" })
   }, options);
   return Array.isArray(payload.places) ? payload.places : [];
 }
@@ -503,8 +545,9 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
   const merged = { ...details, ...place };
   const name = String(merged.displayName?.text || "").replace(/\s+/g, " ").trim();
   if (!name || name.length < 2 || name.length > 120) return null;
-  const phone = sanitizeNigerianPhone(
-    merged.nationalPhoneNumber || merged.internationalPhoneNumber || ""
+  const phone = sanitizeAfricanPhone(
+    merged.nationalPhoneNumber || merged.internationalPhoneNumber || "",
+    area
   );
   if (!phone) return null;
   const latitude = Number(merged.location?.latitude);
@@ -512,7 +555,8 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
   const placeId = String(merged.id || "").trim();
   if (!placeId) return null;
-  const address = String(merged.formattedAddress || `${area.area}, ${area.state} State, Nigeria`).slice(0, 200);
+  const country = area.country || findCountry(area.countryCode)?.name || "";
+  const address = String(merged.formattedAddress || [area.area, area.state, country].filter(Boolean).join(", ")).slice(0, 200);
   const docSuffix = placeId.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 180);
   return {
     name,
@@ -520,22 +564,26 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
     source: "google",
     sourceKey: `google/${placeId}`,
     docId: `google-${docSuffix}`,
-    state: area.state,
+    state: area.state || "",
     city: area.area,
     hub: area.area,
     area: area.area,
+    country,
+    countryCode: area.countryCode || findCountry(country)?.code || "",
     address,
     phone,
     whatsapp: phone,
+    waLink: whatsappUrlFor(phone),
     phoneSource: "google_places",
+    whatsappSource: "google_places",
     hours: "",
     mapUrl: merged.googleMapsUri
-      || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([name, address, "Nigeria"].filter(Boolean).join(", "))}`,
+      || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([name, address, country].filter(Boolean).join(", "))}`,
     osmType: "google",
     osmId: placeId,
     lat: Number(latitude.toFixed(6)),
     lon: Number(longitude.toFixed(6)),
-    description: `${querySpec.category} in ${area.area}, ${area.state}. Imported from Google Places — claim this business to update your hours and photos.`
+    description: `${querySpec.category} in ${area.area}${country ? `, ${country}` : ""}. Imported from Google Places — claim this business to update your hours and photos.`
   };
 }
 
@@ -550,11 +598,15 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     const update = {
       phone: candidate.phone,
       whatsapp: candidate.whatsapp,
+      waLink: candidate.waLink || whatsappUrlFor(candidate.whatsapp),
       phone_source: candidate.phoneSource || candidate.source || "osm",
+      whatsapp_source: candidate.whatsappSource || "derived_from_mobile",
       phone_updated_at: verifiedAt,
       last_enriched_at: verifiedAt,
       updatedAt: verifiedAt
     };
+    if (candidate.country) update.country = candidate.country;
+    if (candidate.countryCode) update.countryCode = candidate.countryCode;
     if (candidate.source === "google") {
       update.is_google_verified = true;
     } else if (existing.data.is_google_verified !== true) {
@@ -592,6 +644,7 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     outreachStatus: "pending",
     published: true,
     ratingAverage: 0,
+    averageRating: 0,
     reviewCount: 0,
     lead_clicks: 0,
     profile_views: 0,
@@ -622,7 +675,7 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  const areas = options.allCities ? [...AREAS, ...await buildCitySweepAreas(AREAS)] : AREAS;
+  const areas = options.allCities ? [...AREAS, ...buildCitySweepAreas(AREAS)] : AREAS;
   console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas${options.allCities ? ` + ${areas.length - AREAS.length} extra cities` : ""}, max ${options.maxPerArea} per area, max ${options.maxNew || "unlimited"} new${options.dryRun ? " (dry run)" : ""}`);
 
   let db = null;
@@ -747,7 +800,7 @@ async function main() {
         const textQuery = `${querySpec.label} in ${area.area}, ${area.state}, Nigeria`;
         let places = [];
         try {
-          places = await searchGooglePlaces(textQuery, options, googleApiKey);
+          places = await searchGooglePlaces(textQuery, area, options, googleApiKey);
         } catch (error) {
           console.warn(`  ! ${area.area} (Google: ${querySpec.label}) failed: ${error.message}`);
           if (/\b(401|403)\b/.test(error.message)) googleBlocked = true;
@@ -844,8 +897,8 @@ if (require.main === module) {
 }
 
 module.exports = {
-  sanitizeNigerianPhone,
-  isValidNigerianMobile,
+  sanitizeAfricanPhone,
+  isValidAfricanMobile,
   normalizeKey,
   buildCandidate,
   buildGoogleCandidate,
