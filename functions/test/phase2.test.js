@@ -198,7 +198,7 @@ test("sitemap build is free-tier and refreshes robots.txt on a schedule", () => 
   assert.match(builder, /writeFile\(path\.join\(repoRoot, "robots\.txt"\)/);
 
   const workflow = readRepoFile(".github/workflows/sitemap.yml");
-  assert.match(workflow, /cron: "0 2 \* \* \*"/);
+  assert.match(workflow, /cron: "0 3 \* \* \*"/);
   assert.match(workflow, /node scripts\/build-sitemap\.mjs/);
   assert.match(workflow, /git add sitemap\.xml robots\.txt/);
 
