@@ -1,7 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
-import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
+import { getFirestore, collection, collectionGroup, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, getCountFromServer, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
+import { AFRICA_COUNTRIES, findCountry, countryForCity, googleMapsSearchUrl } from "/scripts/africa_geo.mjs";
+import { normalizeAfricanPhone, whatsappUrlFor } from "/scripts/africa_phone.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -157,14 +159,15 @@ let currentUser = null;
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
+const ADMIN_BUSINESS_PAGE_SIZE = 300;
 let lastVisibleBusinessDoc = null;
-let lastLegacyBusinessDoc = null;
+let lastFeedBusinessDoc = null;
 let hasMoreBusinesses = false;
 let hasMoreOrderedBusinesses = false;
-let hasMoreLegacyBusinesses = false;
+let hasMoreFeedBusinesses = false;
 let isLoadingMoreBusinesses = false;
 let orderedPagesLoaded = 0;
-let legacyFallbackLoaded = false;
+let directoryFeedLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const DIRECTORY_REVALIDATE_LIMIT = 6;
@@ -183,6 +186,16 @@ let adminOutreachLoading = false;
 let adminOutreachTab = "pending";
 let adminServiceRequests = [];
 let adminBusinesses = [];
+// The admin snapshot is a capped page, so the headline count comes from a
+// server-side count aggregation instead of the page length.
+let adminBusinessTotal = 0;
+let adminBusinessTotalRequest = 0;
+let adminBusinessClaimedTotal = null;
+let adminBusinessVerifiedTotal = null;
+let adminBusinessOutreachTotal = null;
+let adminReviews = [];
+let adminReviewsUnsubscribe = null;
+let publicReviews = [];
 let adminServiceRequestsUnsubscribe = null;
 let adminBusinessesUnsubscribe = null;
 let adminListingReportsUnsubscribe = null;
@@ -278,7 +291,7 @@ function verificationTypeBadgeLabel(business) {
 }
 
 function hasValidWhatsApp(business) {
-  return isValidNigerianMobile(String(business?.whatsapp || "").replace(/\D/g, ""));
+  return isValidAfricanMobile(business?.whatsapp || "", business);
 }
 
 function hasPhysicalAddress(business) {
@@ -294,7 +307,7 @@ function hasActiveSocialHandle(business) {
 // Option B (informal) proves the shop exists and is reachable instead.
 function verificationRequirements(business, type = verificationTypeOf(business)) {
   const requirements = [
-    { ok: hasValidWhatsApp(business), label: "Valid +234 WhatsApp number", field: "biz-whatsapp" },
+    { ok: hasValidWhatsApp(business), label: "Valid African WhatsApp mobile number", field: "biz-whatsapp" },
     { ok: hasLiveShopProof(business), label: "Live shop photo or shop-front video", field: "biz-shop-video-url" }
   ];
   if (type === VERIFICATION_TYPES.CAC) {
@@ -373,7 +386,7 @@ function renderVerificationBreakdown(business) {
   if (hasLiveShopProof(business)) reasons.push("live shop proof on file");
   if (level === "tier_2") reasons.push("physical inspection complete");
   if (Number(business.reviewCount) > 0) {
-    reasons.push(`${Number(business.ratingAverage).toFixed(1)}★ from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}`);
+    reasons.push(`${businessRating(business).toFixed(1)}★ from ${businessReviewCount(business)} review${businessReviewCount(business) === 1 ? "" : "s"}`);
   }
   return `
     <div class="mx-4 mb-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -846,7 +859,7 @@ function restoreSpaFallbackPath() {
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
-  const route = { city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
+  const route = { city: "", state: "", country: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 
   if (segments[0] === "review" && segments[1]) {
     route.reviewSlug = segments[1].toLowerCase();
@@ -1535,9 +1548,12 @@ initializeDirectoryRouting();
   }
 
   const startDirectorySync = () => {
-    const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
+    // Two streams: live-badged shops are pinned first and stay subscribed, the
+    // feed behind them is newest-first so a fresh import is never buried under
+    // older documents. Neither needs a composite index.
+    const pinnedQuery = query(collection(db, "businesses"), where("isTopVerified", "==", true), limit(DIRECTORY_PAGE_SIZE));
 
-    onSnapshot(firstPageQuery, (snapshot) => {
+    onSnapshot(pinnedQuery, (snapshot) => {
       const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       const firstPageIds = new Set(firstPage.map(b => b.id));
       additionalBusinesses = additionalBusinesses.filter(b => !firstPageIds.has(b.id));
@@ -1546,25 +1562,25 @@ initializeDirectoryRouting();
         lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
         hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
       }
-      hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+      hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
       window.saveSwiftFindCache(firebaseBusinesses);
       triggerDirectoryRender();
       if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
 
-      if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
-        legacyFallbackLoaded = true;
-        getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
+      if (!directoryFeedLoaded) {
+        directoryFeedLoaded = true;
+        getDocs(query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(DIRECTORY_PAGE_SIZE))).then((feedSnapshot) => {
           const existingIds = new Set(firebaseBusinesses.map(b => b.id));
-          const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-          const missingLegacyListings = legacyPage.filter(b => !existingIds.has(b.id));
-          additionalBusinesses.push(...missingLegacyListings);
-          firebaseBusinesses = [...firebaseBusinesses, ...missingLegacyListings];
-          lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
-          hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
-          hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+          const feedPage = feedSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          const missingFeedListings = feedPage.filter(b => !existingIds.has(b.id));
+          additionalBusinesses.push(...missingFeedListings);
+          firebaseBusinesses = [...firebaseBusinesses, ...missingFeedListings];
+          lastFeedBusinessDoc = feedSnapshot.docs[feedSnapshot.docs.length - 1] || null;
+          hasMoreFeedBusinesses = feedSnapshot.docs.length === DIRECTORY_PAGE_SIZE;
+          hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
           window.saveSwiftFindCache(firebaseBusinesses);
           triggerDirectoryRender();
-        }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
+        }).catch((err) => console.warn("Newest listings could not be loaded:", err));
       }
     }, (err) => console.warn("Directory refresh failed:", err));
 
@@ -1602,7 +1618,7 @@ window.loadMoreListings = async () => {
     if (hasMoreOrderedBusinesses && lastVisibleBusinessDoc) {
       pageRequests.push(getDocs(query(
         collection(db, "businesses"),
-        orderBy("isTopVerified", "desc"),
+        where("isTopVerified", "==", true),
         startAfter(lastVisibleBusinessDoc),
         limit(DIRECTORY_PAGE_SIZE)
       )).then(snapshot => {
@@ -1612,14 +1628,15 @@ window.loadMoreListings = async () => {
         return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }));
     }
-    if (hasMoreLegacyBusinesses && lastLegacyBusinessDoc) {
+    if (hasMoreFeedBusinesses && lastFeedBusinessDoc) {
       pageRequests.push(getDocs(query(
         collection(db, "businesses"),
-        startAfter(lastLegacyBusinessDoc),
+        orderBy("createdAt", "desc"),
+        startAfter(lastFeedBusinessDoc),
         limit(DIRECTORY_PAGE_SIZE)
       )).then(snapshot => {
-        lastLegacyBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastLegacyBusinessDoc;
-        hasMoreLegacyBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+        lastFeedBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastFeedBusinessDoc;
+        hasMoreFeedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
         return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }));
     }
@@ -1628,7 +1645,7 @@ window.loadMoreListings = async () => {
     const newBusinesses = pageBusinesses.filter(b => !existingIds.has(b.id));
     additionalBusinesses.push(...newBusinesses);
     firebaseBusinesses = [...firebaseBusinesses, ...newBusinesses];
-    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
     window.saveSwiftFindCache(firebaseBusinesses);
     triggerDirectoryRender();
   } catch (err) {
@@ -2497,7 +2514,7 @@ function validateBusinessFormValues(values) {
     throw new Error("Enter a valid CAC RC, BN or IT registration number.");
   }
   if (isValidCacNumber(values.cac)) values.cac = normalizeCacNumber(values.cac);
-  const normalizedWhatsapp = sanitizeNigerianPhone(values.whatsapp);
+  const normalizedWhatsapp = sanitizeAfricanPhone(values.whatsapp, values);
   if (normalizedWhatsapp) values.whatsapp = normalizedWhatsapp;
   if (values.shopVideoUrl) {
     let parsedVideoUrl;
@@ -2919,50 +2936,84 @@ window.addEventListener("DOMContentLoaded", () => {
     saveBtn.parentNode.insertBefore(delBtn, saveBtn.nextSibling);
   }
 });
-const NIGERIAN_MOBILE_PREFIXES = ["23470", "23480", "23481", "23490", "23491"];
-
-function isValidNigerianMobile(value) {
-  const candidate = String(value || "");
-  return /^\d{13}$/.test(candidate)
-    && NIGERIAN_MOBILE_PREFIXES.some(prefix => candidate.startsWith(prefix));
+// The directory is Africa-wide: any valid African mobile in E.164 form is
+// accepted, and a listing is only published when it has BOTH a phone and a
+// WhatsApp number that pass that check.
+function listingCountry(business) {
+  return business?.country
+    || countryForCity(businessCityLabel(business || {}))
+    || "";
 }
 
-function sanitizeNigerianPhone(rawPhone) {
-  const candidates = String(rawPhone || "").split(/[;/,]/);
-  for (const candidate of candidates) {
-    let digits = candidate.replace(/[\s+\-()]/g, "");
-    if (!/^\d+$/.test(digits)) continue;
-    if (digits.startsWith("2340")) {
-      digits = `234${digits.slice(4)}`;
-    } else if (digits.startsWith("0")) {
-      digits = `234${digits.slice(1)}`;
-    }
-    if (isValidNigerianMobile(digits)) return digits;
-  }
-  return "";
+function listingCountryCode(business) {
+  return business?.countryCode || findCountry(listingCountry(business))?.code || "";
 }
 
-function formatWhatsApp(num) {
-  const sanitized = sanitizeNigerianPhone(num);
-  if (sanitized) return sanitized;
-  const digits = String(num || "").replace(/\D/g, "");
-  return digits;
+function sanitizeAfricanPhone(rawPhone, business = {}) {
+  return normalizeAfricanPhone(rawPhone, {
+    country: listingCountryCode(business) || listingCountry(business),
+    dial: business?.dialCode || ""
+  });
+}
+
+function isValidAfricanMobile(value, business = {}) {
+  return sanitizeAfricanPhone(value, business) !== "";
+}
+
+function formatWhatsApp(num, business = {}) {
+  return sanitizeAfricanPhone(num, business);
 }
 
 function listingPhone(business) {
-  return sanitizeNigerianPhone(business?.whatsapp || business?.phone || "");
+  return sanitizeAfricanPhone(business?.phone || business?.whatsapp || "", business);
+}
+
+function listingWhatsApp(business) {
+  return sanitizeAfricanPhone(business?.whatsapp || business?.phone || "", business);
+}
+
+function listingHasContactChannels(business) {
+  return Boolean(listingPhone(business)) && Boolean(listingWhatsApp(business));
 }
 
 function listingWhatsAppUrl(business) {
-  const phone = listingPhone(business);
+  const phone = listingWhatsApp(business);
   if (!phone) return "";
+  const stored = String(business?.waLink || "");
   const message = `Hi ${business.name}, I found your shop on Swift Find and would like to make an inquiry.`;
-  return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+  if (stored.startsWith("https://wa.me/") && stored.includes(phone)) {
+    return `${stored.split("?")[0]}?text=${encodeURIComponent(message)}`;
+  }
+  return whatsappUrlFor(phone, message);
 }
 
 function listingTelUrl(business) {
   const phone = listingPhone(business);
   return phone ? `tel:+${phone}` : "";
+}
+
+function businessRating(business) {
+  const value = Number(business?.averageRating ?? business?.ratingAverage ?? 0);
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(5, Math.max(0, value));
+}
+
+function businessReviewCount(business) {
+  const value = Number(business?.reviewCount ?? 0);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+function starRatingMarkup(business, { compact = false } = {}) {
+  const count = businessReviewCount(business);
+  if (!count) return `<span class="text-slate-500">No reviews yet</span>`;
+  const rating = businessRating(business);
+  const filled = Math.max(1, Math.min(5, Math.round(rating)));
+  const stars = `<span class="text-amber-500" aria-hidden="true">${"★".repeat(filled)}${"☆".repeat(5 - filled)}</span>`;
+  const label = `<span class="sr-only">${rating.toFixed(1)} out of 5 stars from ${count} review${count === 1 ? "" : "s"}</span>`;
+  if (compact) {
+    return `<span class="inline-flex items-center gap-1">${stars}<span class="font-bold text-slate-800">${rating.toFixed(1)}</span><span class="text-slate-500">(${count})</span>${label}</span>`;
+  }
+  return `${stars} <span class="font-bold text-slate-800">${rating.toFixed(1)}</span> <span class="text-slate-500">(${count} review${count === 1 ? "" : "s"})</span>${label}`;
 }
 
 function listingMapsUrl(business) {
@@ -3163,6 +3214,96 @@ async function markBusinessPhysicalVerified(request) {
   });
 }
 
+function recalculateReviewAggregate(ratings) {
+  const valid = ratings.filter(value => Number.isFinite(value));
+  const count = valid.length;
+  const average = count ? Math.round((valid.reduce((sum, value) => sum + value, 0) / count) * 100) / 100 : 0;
+  return { averageRating: average, ratingAverage: average, reviewCount: count };
+}
+
+// Moderation: deleting a review has to repair the shop's stored aggregate,
+// otherwise the card keeps advertising a rating built from a removed review.
+window.adminDeleteReview = async (businessId, reviewId) => {
+  if (!isAuthorizedAdmin(currentUser)) {
+    showToast("Admin only", "Sign in with the admin account to moderate reviews.", "error");
+    return;
+  }
+  if (!businessId || !reviewId) return;
+  if (!window.confirm("Delete this review and recalculate the shop rating?")) return;
+  try {
+    await deleteDoc(doc(db, "businesses", businessId, "reviews", reviewId));
+    const remaining = await getDocs(query(collection(db, "businesses", businessId, "reviews"), limit(500)));
+    const aggregate = recalculateReviewAggregate(remaining.docs.map(item => Number(item.data().rating)));
+    await updateDoc(doc(db, "businesses", businessId), {
+      ...aggregate,
+      reviewAggregatesUpdatedAt: serverTimestamp()
+    });
+    adminReviews = adminReviews.filter(item => !(item.businessId === businessId && item.id === reviewId));
+    renderAdminReviews();
+    syncDirectoryListing(businessId, aggregate, { render: true });
+    showToast("Review deleted", "The shop rating has been recalculated.");
+  } catch (error) {
+    showToast("Could not delete review", error.message || "Try again.", "error");
+  }
+};
+
+function renderAdminReviews() {
+  const container = document.getElementById("admin-reviews");
+  if (!container) return;
+  container.innerHTML = adminReviews.length
+    ? adminReviews.map(review => {
+        const business = adminBusinesses.find(item => item.id === review.businessId);
+        const createdAt = timestampMillis(review.createdAt);
+        const createdLabel = Number.isFinite(createdAt) ? new Date(createdAt).toLocaleString() : "Date unavailable";
+        return `
+          <article class="rounded-xl border border-slate-200 p-3">
+            <p class="text-xs font-bold text-slate-900">${escapeHtml(business?.name || review.businessId || "Unknown business")} · ${"★".repeat(Math.max(1, Math.min(5, Number(review.rating) || 1)))} <span class="text-slate-500">${Number(review.rating) || 0}/5</span></p>
+            ${review.comment ? `<p class="mt-1 text-[11px] text-slate-700">${escapeHtml(review.comment)}</p>` : ""}
+            <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(review.reviewerName || "Anonymous buyer")} · ${escapeHtml(createdLabel)}</p>
+            <div class="mt-2 flex flex-wrap gap-2">
+              ${business?.id ? `<a href="/business/${directorySlug(business.name)}?id=${encodeURIComponent(business.id)}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">View listing</a>` : ""}
+              <button type="button" data-admin-review-delete="${escapeHtml(review.id)}" data-admin-review-business="${escapeHtml(review.businessId || "")}" class="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white">Delete &amp; recalculate</button>
+            </div>
+          </article>
+        `;
+      }).join("")
+    : `<p class="py-2 text-xs text-slate-500">No customer reviews yet.</p>`;
+}
+
+async function loadPublicReviews(businessId) {
+  const container = document.getElementById("review-list");
+  if (!container || !businessId) return;
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "businesses", businessId, "reviews"),
+      orderBy("createdAt", "desc"),
+      limit(20)
+    ));
+    publicReviews = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+    container.innerHTML = publicReviews.length
+      ? publicReviews.map(review => {
+          const rating = Math.max(1, Math.min(5, Number(review.rating) || 1));
+          const createdAt = timestampMillis(review.createdAt);
+          const createdLabel = Number.isFinite(createdAt) ? new Date(createdAt).toLocaleDateString() : "";
+          return `
+            <li class="rounded-xl border border-slate-200 p-3">
+              <p class="text-xs font-bold text-slate-900">${"★".repeat(rating)}<span class="text-slate-300">${"★".repeat(5 - rating)}</span> <span class="text-slate-500">${escapeHtml(review.reviewerName || "Anonymous buyer")}</span></p>
+              ${review.comment ? `<p class="mt-1 text-[11px] text-slate-700">${escapeHtml(review.comment)}</p>` : ""}
+              ${createdLabel ? `<p class="mt-1 text-[10px] text-slate-400">${escapeHtml(createdLabel)}</p>` : ""}
+            </li>
+          `;
+        }).join("")
+      : `<li class="text-xs text-slate-500">No reviews yet — be the first to review this shop.</li>`;
+  } catch (error) {
+    // An empty or not-yet-created subcollection reads as permission-denied
+    // until the reviews rules are live, so show the empty state either way.
+    const empty = error?.code === "permission-denied" || error?.code === "not-found";
+    container.innerHTML = empty
+      ? `<li class="text-xs text-slate-500">No reviews yet — be the first to review this shop.</li>`
+      : `<li class="text-xs text-slate-500">Reviews could not be loaded right now.</li>`;
+  }
+}
+
 function renderAdminListingReports() {
   const container = document.getElementById("admin-listing-reports");
   if (!container) return;
@@ -3223,17 +3364,50 @@ function renderAdminNotificationQueue() {
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
 
+// Every headline tile is a server-side count: the admin snapshot is a capped
+// page, so `adminBusinesses.length` undercounts as soon as the directory grows
+// past ADMIN_BUSINESS_PAGE_SIZE.
+function countBusinesses(constraints = []) {
+  return getCountFromServer(query(collection(db, "businesses"), ...constraints))
+    .then(snapshot => snapshot.data().count)
+    .catch(err => {
+      console.warn("Business count aggregation failed:", err);
+      return null;
+    });
+}
+
+function refreshAdminBusinessTotal() {
+  const requestId = adminBusinessTotalRequest + 1;
+  adminBusinessTotalRequest = requestId;
+  Promise.all([
+    countBusinesses(),
+    countBusinesses([where("ownerUid", "!=", null)]),
+    countBusinesses([where("isTopVerified", "==", true)]),
+    countBusinesses([where("contactedAt", "==", null)])
+  ]).then(([total, claimed, verified, outreach]) => {
+    if (requestId !== adminBusinessTotalRequest) return;
+    if (total !== null) adminBusinessTotal = total;
+    adminBusinessClaimedTotal = claimed;
+    adminBusinessVerifiedTotal = verified;
+    adminBusinessOutreachTotal = outreach;
+    renderAdminRevenueOverview();
+  });
+}
+
 function renderAdminRevenueOverview() {
   const setText = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.textContent = String(value);
   };
-  const totalListings = adminBusinesses.length;
-  const claimedShops = adminBusinesses.filter(business => Boolean(
-    business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
-  )).length;
-  const activeTopVerified = adminBusinesses.filter(business => isTopVerifiedActive(business)).length;
-  const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
+  const totalListings = Math.max(adminBusinessTotal, adminBusinesses.length);
+  const claimedShops = adminBusinessClaimedTotal
+    ?? adminBusinesses.filter(business => Boolean(
+      business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
+    )).length;
+  const activeTopVerified = adminBusinessVerifiedTotal
+    ?? adminBusinesses.filter(business => isTopVerifiedActive(business)).length;
+  const pendingOutreach = adminBusinessOutreachTotal
+    ?? adminBusinesses.filter(business => !business.contactedAt).length;
   const buyerRequests = Math.max(
     Number(adminPlatformOverview.total_buyer_requests || 0),
     adminBuyerRequestStats.total
@@ -3253,6 +3427,7 @@ function renderAdminRevenueOverview() {
 
 function renderAdminControlCenter() {
   renderAdminRevenueOverview();
+  renderAdminReviews();
   renderAdminListingReports();
   renderAdminNotificationQueue();
   const requestsContainer = document.getElementById("admin-service-requests");
@@ -3371,6 +3546,14 @@ function startAdminControlCenter() {
         return;
       }
 
+      const reviewDelete = event.target.closest("[data-admin-review-delete]");
+      if (reviewDelete) {
+        reviewDelete.disabled = true;
+        await window.adminDeleteReview(reviewDelete.dataset.adminReviewBusiness, reviewDelete.dataset.adminReviewDelete);
+        reviewDelete.disabled = false;
+        return;
+      }
+
       const reportAction = event.target.closest("[data-admin-report-action]");
       if (reportAction) {
         const status = reportAction.dataset.adminReportAction;
@@ -3467,12 +3650,27 @@ function startAdminControlCenter() {
   }
   if (!adminBusinessesUnsubscribe) {
     adminBusinessesUnsubscribe = onSnapshot(
-      query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(300)),
+      query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(ADMIN_BUSINESS_PAGE_SIZE)),
       snapshot => {
         adminBusinesses = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        refreshAdminBusinessTotal();
         renderAdminControlCenter();
       },
       err => showAdminListenerError("Could Not Load Registered Businesses", err)
+    );
+  }
+  if (!adminReviewsUnsubscribe) {
+    adminReviewsUnsubscribe = onSnapshot(
+      query(collectionGroup(db, "reviews"), orderBy("createdAt", "desc"), limit(50)),
+      snapshot => {
+        adminReviews = snapshot.docs.map(item => ({
+          id: item.id,
+          businessId: item.ref.parent.parent?.id || item.data().businessId || "",
+          ...item.data()
+        }));
+        renderAdminReviews();
+      },
+      err => showAdminListenerError("Could Not Load Reviews", err)
     );
   }
   if (!adminListingReportsUnsubscribe) {
@@ -3529,12 +3727,15 @@ function startAdminControlCenter() {
 function stopAdminControlCenter() {
   adminServiceRequestsUnsubscribe?.();
   adminBusinessesUnsubscribe?.();
+  adminReviewsUnsubscribe?.();
   adminListingReportsUnsubscribe?.();
   adminVendorNotificationsUnsubscribe?.();
   adminPlatformOverviewUnsubscribe?.();
   adminBuyerRequestsUnsubscribe?.();
   adminServiceRequestsUnsubscribe = null;
   adminBusinessesUnsubscribe = null;
+  adminReviewsUnsubscribe = null;
+  adminReviews = [];
   adminListingReportsUnsubscribe = null;
   adminVendorNotificationsUnsubscribe = null;
   adminPlatformOverviewUnsubscribe = null;
@@ -3542,6 +3743,11 @@ function stopAdminControlCenter() {
   adminBuyerRequestStats = { total: 0, leads: 0 };
   adminServiceRequests = [];
   adminBusinesses = [];
+  adminBusinessTotal = 0;
+  adminBusinessTotalRequest = 0;
+  adminBusinessClaimedTotal = null;
+  adminBusinessVerifiedTotal = null;
+  adminBusinessOutreachTotal = null;
   adminListingReports = [];
   adminVendorNotifications = [];
   adminPlatformOverview = {};
@@ -3588,8 +3794,8 @@ async function revalidateCachedListings(listings, cacheSavedAt) {
 }
 
 // A badge write must flip the public card straight away. The directory only
-// subscribes to the first page ordered by isTopVerified, so a listing outside
-// that page would otherwise keep its stale cached copy until a full reload.
+// subscribes to the pinned verified page, so a listing outside that page would
+// otherwise keep its stale cached copy until a full reload.
 function syncDirectoryListing(businessId, data, { render = true } = {}) {
   if (!businessId || !data) return false;
   let touched = false;
@@ -3636,10 +3842,16 @@ window.reloadDirectoryListingById = async (businessId) => {
   }
 };
 
+window.toggleRatingFilter = () => {
+  window.renderLiveDirectory();
+};
+
 window.renderLiveDirectory = () => {
   const q = (document.getElementById("search-input")?.value || "").toLowerCase();
   const hub = document.getElementById("filter-hub")?.value || "";
   const cat = document.getElementById("filter-category")?.value || "";
+  const country = document.getElementById("filter-country")?.value || currentDirectoryRoute.country || "";
+  const minRating = document.getElementById("filter-rating")?.checked ? 4 : 0;
   const allBusinesses = [
     ...firebaseBusinesses,
     ...(sharedBusiness && !firebaseBusinesses.some(b => b.id === sharedBusiness.id) ? [sharedBusiness] : [])
@@ -3652,7 +3864,10 @@ window.renderLiveDirectory = () => {
       whatsapp: b.whatsapp || b.phone || "",
       verified: isTopVerifiedActive(b)
     }));
-  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(listingPhone(b)));
+  // Strict rule: a card is only public when both the phone and the WhatsApp
+  // number are valid African mobiles, so every visible listing has a working
+  // wa.me link.
+  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && listingHasContactChannels(b));
   scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
   const profileBusiness = currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
@@ -3666,7 +3881,7 @@ window.renderLiveDirectory = () => {
     routeBusinessLookupKey = routeSlug;
     lookupDirectoryBusinessBySlug(routeSlug).then((business) => {
       if (currentDirectoryRoute.businessSlug !== routeSlug && currentDirectoryRoute.reviewSlug !== routeSlug) return;
-      if (business && listingPhone(business)) {
+      if (business && listingHasContactChannels(business)) {
         sharedBusiness = business;
         currentDirectoryRoute.businessId = business.id;
         window.renderLiveDirectory();
@@ -3688,7 +3903,9 @@ window.renderLiveDirectory = () => {
         : (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
           (!hub || businessCityLabel(b) === hub) &&
           (!routeState || businessStateLabel(b) === routeState) &&
-          (!cat || b.category === cat)
+          (!cat || b.category === cat) &&
+          (!country || listingCountry(b) === country || listingCountryCode(b) === country) &&
+          (!minRating || businessRating(b) >= minRating)
     )
     .sort((a, b) => (b.verified === true) - (a.verified === true));
   updateDirectoryMetadata(filtered);
@@ -3765,9 +3982,7 @@ window.renderLiveDirectory = () => {
     const profileSlug = directorySlug(b.name) || "profile";
     const profileHref = `/business/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
     const reviewHref = `/review/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
-    const rating = Number(b.ratingAverage) > 0
-      ? `<span class="text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}</span> <span class="text-slate-500">(${Number(b.reviewCount || 0)} reviews)</span>`
-      : `<span class="text-slate-500">No reviews yet</span>`;
+    const rating = starRatingMarkup(b);
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
     const escrowDisabled = trustState === TRUST_STATES.SUSPENDED;
@@ -3836,7 +4051,7 @@ function renderReviewRoute(business) {
   reviewBusinessId = business?.id || currentDirectoryRoute.businessId || "";
   title.textContent = business?.name || "Business review";
   summary.textContent = business
-    ? `${Number(business.ratingAverage || 0).toFixed(Number(business.reviewCount) ? 1 : 0)} ★ · ${Number(business.reviewCount || 0)} review${Number(business.reviewCount || 0) === 1 ? "" : "s"}`
+    ? `${businessRating(business).toFixed(businessReviewCount(business) ? 1 : 0)} ★ · ${businessReviewCount(business)} review${businessReviewCount(business) === 1 ? "" : "s"}`
     : "Loading business details…";
   if (contact && business) {
     const phone = listingPhone(business);
@@ -3850,6 +4065,7 @@ function renderReviewRoute(business) {
     contact.innerHTML = "";
   }
   if (feedback) feedback.classList.add("hidden");
+  if (business?.id) loadPublicReviews(business.id);
   if (!business && reviewBusinessId) {
     getDoc(doc(db, "businesses", reviewBusinessId)).then(snapshot => {
       if (snapshot.exists()) {
@@ -3892,6 +4108,7 @@ window.submitBusinessReview = async (event) => {
   }
   const rating = Number(document.getElementById("review-rating")?.value);
   const comment = document.getElementById("review-comment")?.value.trim() || "";
+  const reviewerName = (document.getElementById("review-name")?.value || "").trim().slice(0, 60) || "Anonymous buyer";
   const storageKey = `swiftfind_review_${reviewBusinessId}`;
   let reviewerKey = reviewSessionKeys.get(reviewBusinessId) || "";
   let inquirySessionKey = inquirySessionKeys.get(reviewBusinessId) || "";
@@ -3924,8 +4141,11 @@ window.submitBusinessReview = async (event) => {
   }
   try {
     const inquiryEventId = safeRecordId(`inquiry_${reviewBusinessId}_${inquirySessionKey}`);
+    // The review id is derived from the browser's reviewer key, so the same
+    // browser/device cannot review the same shop twice and the transaction can
+    // check for a duplicate before it touches the aggregate.
     const reviewId = await hashedRecordId(`${reviewBusinessId}:${reviewerKey}`);
-    const reviewRef = doc(db, "business_reviews", reviewId);
+    const reviewRef = doc(db, "businesses", reviewBusinessId, "reviews", reviewId);
     const businessRef = doc(db, "businesses", reviewBusinessId);
     const result = await runTransaction(db, async (transaction) => {
       const [businessSnap, reviewSnap] = await Promise.all([
@@ -3936,17 +4156,20 @@ window.submitBusinessReview = async (event) => {
       if (reviewSnap.exists()) return { submitted: false, alreadySubmitted: true };
       const business = businessSnap.data();
       const reviewCount = Number(business.reviewCount || 0);
-      const ratingAverage = Number(business.ratingAverage || 0);
+      const ratingAverage = businessRating(business);
       const nextReviewCount = reviewCount + 1;
       const nextRatingAverage = Math.round(((ratingAverage * reviewCount + rating) / nextReviewCount) * 100) / 100;
       transaction.set(reviewRef, {
         businessId: reviewBusinessId,
         rating,
         comment,
+        reviewerName,
         inquiryEventId,
+        reviewerKey,
         createdAt: serverTimestamp()
       });
       transaction.update(businessRef, {
+        averageRating: nextRatingAverage,
         ratingAverage: nextRatingAverage,
         reviewCount: nextReviewCount
       });
@@ -3961,10 +4184,12 @@ window.submitBusinessReview = async (event) => {
     }
     const cachedBusiness = firebaseBusinesses.find(item => item.id === reviewBusinessId);
     if (cachedBusiness && result.submitted) {
+      cachedBusiness.averageRating = result.ratingAverage;
       cachedBusiness.ratingAverage = result.ratingAverage;
       cachedBusiness.reviewCount = result.reviewCount;
       window.saveSwiftFindCache(firebaseBusinesses);
       renderReviewRoute(cachedBusiness);
+      window.renderLiveDirectory();
     }
   } catch (error) {
     if (feedback) {
@@ -6988,8 +7213,11 @@ function clearPendingClaim() {
 
 async function submitClaimRequest(payload) {
   if (!currentUser || !payload?.businessId) return false;
-  const phone = sanitizeNigerianPhone(payload.claimantPhone);
-  if (!phone) throw new Error("Enter a valid Nigerian shop phone number (070, 080, 081, 090, 091 or +234).");
+  // The claim carries the shop's hub, so a local number is expanded with the
+  // right country prefix instead of always assuming Nigeria.
+  const claimCountry = payload.country || countryForCity(payload.hub || payload.city || "") || "";
+  const phone = sanitizeAfricanPhone(payload.claimantPhone, { country: claimCountry });
+  if (!phone) throw new Error("Enter a valid African mobile number in international format, e.g. +234 803 123 4567 or +233 24 412 3456.");
   const businessId = String(payload.businessId);
   const existing = await getDocs(query(
     collection(db, "claim_requests"),

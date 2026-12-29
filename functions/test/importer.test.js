@@ -6,7 +6,9 @@ const {
   AREAS,
   GOOGLE_PLACE_QUERIES,
   buildCandidate,
-  buildGoogleCandidate
+  buildGoogleCandidate,
+  buildCitySweepAreas,
+  parseArgs
 } = require("../../scripts/import-nigeria-businesses");
 
 const NEW_HUBS = [
@@ -85,9 +87,47 @@ test("the nightly auto-importer also rejects listings without a mobile", () => {
 test("directory UI filters phone-less shops and no longer offers phone capture", () => {
   const ownerSource = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
   const indexSource = fs.readFileSync(path.join(__dirname, "..", "..", "index.html"), "utf8");
-  assert.match(ownerSource, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(listingPhone\(b\)\)\);/);
+  assert.match(ownerSource, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && listingHasContactChannels\(b\)\);/);
   assert.match(ownerSource, /listingWhatsAppUrl\(business\)/);
   assert.doesNotMatch(ownerSource, /openPhoneCaptureModal|savePhoneAndConnect|phoneCaptureTarget/);
   assert.doesNotMatch(indexSource, /phone-capture-modal|phone-modal-input|Add Phone \/ WhatsApp/);
-  assert.match(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
+  assert.match(indexSource, /Only shops with a verified African mobile number appear in the directory/);
+});
+
+test("every flag the nightly workflow passes is honoured", () => {
+  const options = parseArgs([
+    "--max-per-area", "80",
+    "--all-cities",
+    "--max-new", "600",
+    "--timeout-ms=300000",
+    "--max-retries=4",
+    "--delay-ms=4000"
+  ]);
+  assert.equal(options.maxPerArea, 80);
+  assert.equal(options.allCities, true);
+  assert.equal(options.maxNew, 600);
+  assert.equal(options.timeoutMs, 300000, "--timeout-ms was silently ignored");
+  assert.equal(options.maxRetries, 4);
+  assert.equal(options.delayMs, 4000);
+});
+
+test("the city sweep covers all 54 African countries, not just Nigeria", () => {
+  const areas = buildCitySweepAreas(AREAS);
+  assert.ok(areas.length > 300, `expected a continent-wide sweep, got ${areas.length} areas`);
+  const priorityNames = new Set(AREAS.map(area => area.area));
+  for (const area of areas) {
+    assert.ok(!priorityNames.has(area.area), `${area.area} is already a priority hub`);
+    assert.equal(area.bbox.length, 4);
+    const [south, west, north, east] = area.bbox;
+    assert.ok(south < north && west < east, `${area.area} bbox is inverted`);
+    assert.ok(south > -36 && north < 38, `${area.area} bbox is outside Africa (latitude)`);
+    assert.ok(west > -26 && east < 58, `${area.area} bbox is outside Africa (longitude)`);
+    assert.ok(area.countryCode, `${area.area} has no country code`);
+    assert.ok(area.dial, `${area.area} has no dialling code`);
+  }
+  const countries = new Set(areas.map(area => area.country));
+  assert.equal(countries.size, 54, `expected 54 countries, got ${countries.size}`);
+  for (const expected of ["Ghana", "Kenya", "South Africa", "Egypt", "Ethiopia", "Tanzania", "Uganda", "Rwanda", "Morocco", "Senegal"]) {
+    assert.ok(countries.has(expected), `${expected} is missing from the sweep`);
+  }
 });

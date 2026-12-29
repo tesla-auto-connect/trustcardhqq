@@ -302,7 +302,17 @@ function extractDeclaration(source, name) {
     if (!match) continue;
     const start = match.index;
     if (match[0].startsWith("function") || match[0].startsWith("async")) {
-      const bodyStart = source.indexOf("{", start);
+      // The first "{" after the keyword can belong to a default parameter
+      // (`business = {}`), so scan for the brace at paren depth zero.
+      let depth = 0;
+      let bodyStart = -1;
+      for (let index = source.indexOf("(", start); index < source.length; index += 1) {
+        const char = source[index];
+        if (char === "(") depth += 1;
+        else if (char === ")") depth -= 1;
+        else if (char === "{" && depth === 0) { bodyStart = index; break; }
+      }
+      if (bodyStart < 0) throw new Error(`could not find the body of ${name}`);
       return source.slice(start, bodyStart + balancedBlock(source, bodyStart).length);
     }
     const end = source.indexOf(";\n", start);
@@ -315,14 +325,17 @@ function extractDeclaration(source, name) {
 function loadVerificationHelpers() {
   const owner = readRepoFile("owner.js");
   const names = [
-    "NIGERIAN_MOBILE_PREFIXES", "VERIFICATION_TYPES", "isValidCacNumber", "normalizeCacNumber",
-    "isValidHttpsUrl", "hasLiveShopProof", "isValidNigerianMobile", "businessCityLabel",
+    "VERIFICATION_TYPES", "isValidCacNumber", "normalizeCacNumber",
+    "isValidHttpsUrl", "hasLiveShopProof", "businessCityLabel",
+    "listingCountry", "listingCountryCode", "sanitizeAfricanPhone", "isValidAfricanMobile",
+    "listingPhone", "listingWhatsApp", "listingHasContactChannels", "listingWhatsAppUrl",
+    "businessRating", "businessReviewCount", "starRatingMarkup",
     "verificationTypeOf", "verificationTypeOptionLabel", "verificationTypeBadgeLabel",
     "hasValidWhatsApp", "hasPhysicalAddress", "hasActiveSocialHandle",
     "verificationRequirements", "missingVerificationRequirements", "isBadgeVerificationEligible",
     "directorySlug", "businessVerificationUrl"
   ];
-  const sandbox = { URL, URLSearchParams, console };
+  const sandbox = { URL, URLSearchParams, console, ...require("../../scripts/africa_phone.mjs"), ...require("../../scripts/africa_geo.mjs") };
   vm.createContext(sandbox);
   vm.runInContext(names.map(name => extractDeclaration(owner, name)).join("\n\n"), sandbox);
   return sandbox;
@@ -351,7 +364,7 @@ test("Option A (with CAC) requires a CAC number, Option B (informal) does not", 
   assert.ok(!informalRequirements.includes("CAC RC / BN / IT number"));
   assert.ok(informalRequirements.includes("Physical shop address or landmark"));
   assert.ok(informalRequirements.includes("Active Instagram, Facebook or website handle"));
-  assert.ok(informalRequirements.includes("Valid +234 WhatsApp number"));
+  assert.ok(informalRequirements.includes("Valid African WhatsApp mobile number"));
   assert.ok(informalRequirements.includes("Live shop photo or shop-front video"));
 
   assert.equal(helpers.isBadgeVerificationEligible(cacShop, "cac"), true);
@@ -369,8 +382,18 @@ test("Option A (with CAC) requires a CAC number, Option B (informal) does not", 
   );
   assert.equal(
     helpers.isBadgeVerificationEligible({ ...informalShop, whatsapp: "08031234567" }, "informal"),
+    true,
+    "a local number is expanded to +234 using the shop's city"
+  );
+  assert.equal(
+    helpers.isBadgeVerificationEligible({ ...informalShop, whatsapp: "0123456" }, "informal"),
     false,
-    "a local-format number must be saved as +234 before checkout"
+    "a short code is never accepted as a WhatsApp number"
+  );
+  assert.equal(
+    helpers.isBadgeVerificationEligible({ ...informalShop, whatsapp: "+14155550100" }, "informal"),
+    false,
+    "numbers outside Africa are rejected"
   );
   assert.equal(
     helpers.isBadgeVerificationEligible({ ...informalShop, photo: "", shopVideoUrl: "" }, "informal"),
@@ -471,7 +494,8 @@ test("verification path, identity lock and proof make it into firestore.rules", 
   // Path-aware proof is enforced by the rules, not only by the browser.
   assert.match(rules, /function badgeVerificationProof\(\)/);
   assert.match(rules, /badgeVerificationProof\(\) &&\s*\n\s*request\.resource\.data\.topVerifiedPaymentReference is string/);
-  assert.match(rules, /\^234\(70\|80\|81\|90\|91\)\[0-9\]\{8\}\$/);
+  // The badge proof accepts any African mobile, not only +234 numbers.
+  assert.match(rules, /validAfricanMobile\(request\.resource\.data\.get\('whatsapp', ''\)\)/);
   assert.ok(rules.includes("^(RC|BN|IT) ?-? ?[0-9]{4,12}$"), "the rules must accept RC, BN and IT numbers");
   assert.match(rules, /verification_type', ''\) in \["cac", "informal"\]/);
   assert.match(rules, /cacVerified', true\) == false/, "Option B must not claim a CAC verification");
@@ -785,9 +809,9 @@ test("the loaded script is cache-busted and JS is served no-cache", () => {
 test("claiming an OpenStreetMap listing stores the pending claim", async () => {
   const owner = readRepoFile("owner.js");
   const names = [
-    "CLAIM_REQUEST_KEY", "currentClaim", "sanitizeNigerianPhone", "isValidNigerianMobile",
-    "NIGERIAN_MOBILE_PREFIXES", "readPendingClaim", "clearPendingClaim",
-    "submitClaimRequest"
+    "CLAIM_REQUEST_KEY", "currentClaim", "listingCountry", "listingCountryCode",
+    "sanitizeAfricanPhone", "isValidAfricanMobile", "businessCityLabel",
+    "readPendingClaim", "clearPendingClaim", "submitClaimRequest"
   ];
   const stored = new Map();
   const toasts = [];
@@ -823,7 +847,9 @@ test("claiming an OpenStreetMap listing stores the pending claim", async () => {
       added.push({ ref, payload });
       return { id: "claim-1" };
     },
-    serverTimestamp: () => "SERVER_TIMESTAMP"
+    serverTimestamp: () => "SERVER_TIMESTAMP",
+    ...require("../../scripts/africa_phone.mjs"),
+    ...require("../../scripts/africa_geo.mjs")
   };
   vm.createContext(sandbox);
   vm.runInContext([
@@ -847,7 +873,7 @@ test("claiming an OpenStreetMap listing stores the pending claim", async () => {
   await vm.runInContext(`window.startBusinessClaim("${businessId}", "Sims", "Ikeja", "Phone & Laptop Repairs")`, sandbox);
   assert.deepEqual(views, ["dashboard"]);
 
-  await sandbox.submitClaimRequest({ businessId, name: "Sims", claimantPhone: "0705 109 3233" });
+  await sandbox.submitClaimRequest({ businessId, name: "Sims", hub: "Ikeja", claimantPhone: "0705 109 3233" });
   assert.equal(added.length, 1);
   assert.equal(added[0].ref.args[1], "claim_requests");
   assert.equal(added[0].payload.businessId, businessId);
@@ -861,7 +887,7 @@ test("claiming an OpenStreetMap listing stores the pending claim", async () => {
 
   existingDocs = [{ data: () => ({ businessId, status: "pending" }) }];
   await assert.rejects(
-    sandbox.submitClaimRequest({ businessId, name: "Sims", claimantPhone: "07051093233" }),
+    sandbox.submitClaimRequest({ businessId, name: "Sims", hub: "Ikeja", claimantPhone: "07051093233" }),
     /already have a pending claim/
   );
   assert.equal(added.length, 1, "a duplicate claim is not written");
