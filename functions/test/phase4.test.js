@@ -45,6 +45,8 @@ test("static SEO builder emits title, meta, canonical, LocalBusiness and reviews
   assert.match(builder, /addressCountry/);
   assert.match(builder, /"@type": "ItemList"/);
   assert.match(builder, /writeSeoPage/);
+  assert.match(builder, /swiftfindShellBooted/);
+  assert.match(builder, /document\.write\(html\)/);
 });
 
 test("product catalogs cap at ten items and expose the requested fields", () => {

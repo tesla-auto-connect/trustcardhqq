@@ -166,7 +166,8 @@ Firebase web SDK config already embedded in `owner.js`.
   normally answers deep links with `404.html`, so these static shells are what
   let Google index all 7,000+ listings with a real 200 and route-specific
   title, description, Open Graph tags and LocalBusiness JSON-LD (including
-  `aggregateRating`). `.github/workflows/sitemap.yml` reruns it daily at 03:00
+  `aggregateRating`). Each shell then fetches `/index.html` and boots the full
+  SPA at the same clean URL, so visitors still get the interactive profile. `.github/workflows/sitemap.yml` reruns it daily at 03:00
   UTC (after the 01:00 UTC import) and commits all generated pages. Regenerate
   manually after bulk imports.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
