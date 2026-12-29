@@ -78,7 +78,7 @@ const token = process.env.GSC_ACCESS_TOKEN || await serviceAccountToken(account)
 
 const sites = await request(`${apiBase}/sites`, token);
 if (sites.response.status === 401 || sites.response.status === 403) {
-  warn(`Google Search Console authorization unavailable (HTTP ${sites.response.status}). Enable the Search Console API and add ${account?.client_email || "the service account"} as a user on the property.`);
+  warn(`Google Search Console authorization unavailable (HTTP ${sites.response.status}): ${sites.text.replace(/\s+/g, " ").slice(0, 600)} Enable the Search Console API and add ${account?.client_email || "the service account"} as a user on the property.`);
 }
 if (!sites.response.ok) {
   throw new Error(`Could not list Search Console properties: HTTP ${sites.response.status} ${sites.text.slice(0, 500)}`);
