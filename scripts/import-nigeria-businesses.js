@@ -123,6 +123,8 @@ function parseArgs(argv) {
     delayMs: Number(process.env.OSM_DELAY_MS || 4000),
     maxRetries: Number(process.env.OSM_MAX_RETRIES || 4),
     timeoutMs: Number(process.env.OSM_TIMEOUT_MS || 180000),
+    maxNew: Number(process.env.OSM_MAX_NEW || 0),
+    allCities: false,
     dryRun: false,
     endpoint: process.env.OVERPASS_ENDPOINT || ""
   };
@@ -135,6 +137,11 @@ function parseArgs(argv) {
     else if (arg.startsWith("--delay-ms=")) options.delayMs = Number(arg.split("=")[1]);
     else if (arg === "--max-retries") options.maxRetries = Number(next());
     else if (arg.startsWith("--max-retries=")) options.maxRetries = Number(arg.split("=")[1]);
+    else if (arg === "--timeout-ms") options.timeoutMs = Number(next());
+    else if (arg.startsWith("--timeout-ms=")) options.timeoutMs = Number(arg.split("=")[1]);
+    else if (arg === "--max-new") options.maxNew = Number(next());
+    else if (arg.startsWith("--max-new=")) options.maxNew = Number(arg.split("=")[1]);
+    else if (arg === "--all-cities") options.allCities = true;
     else if (arg === "--endpoint") options.endpoint = next();
     else if (arg.startsWith("--endpoint=")) options.endpoint = arg.slice(11);
     else if (arg === "--dry-run") options.dryRun = true;
@@ -144,6 +151,9 @@ function parseArgs(argv) {
   --max-per-area <n>  Maximum new/enriched listings per area (default: 80)
   --delay-ms <n>      Delay between Overpass requests (default: 4000)
   --max-retries <n>   Overpass retry attempts (default: 4)
+  --timeout-ms <n>    Overpass request timeout in milliseconds (default: 180000)
+  --max-new <n>       Stop after writing n new listings in one run (default: unlimited)
+  --all-cities        Also sweep every city in scripts/nigeria_geo.mjs
   --endpoint <url>    Force one Overpass endpoint
   --dry-run           Query and report without writing Firestore`);
       process.exit(0);
@@ -153,6 +163,7 @@ function parseArgs(argv) {
   if (!Number.isFinite(options.delayMs) || options.delayMs < 0) options.delayMs = 4000;
   if (!Number.isFinite(options.maxRetries) || options.maxRetries < 0) options.maxRetries = 4;
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) options.timeoutMs = 180000;
+  if (!Number.isFinite(options.maxNew) || options.maxNew < 0) options.maxNew = 0;
   return options;
 }
 
@@ -400,6 +411,36 @@ function googlePlacesApiKey() {
   return String(process.env.GOOGLE_PLACES_API_KEY || process.env.GOOGLE_MAPS_API_KEY || "").trim();
 }
 
+// The 27 priority hubs above are swept on every run and are long since
+// harvested, so the nightly job also needs the wider city list to keep finding
+// shops that have never been imported.
+const CITY_BBOX_DEG = 0.09;
+
+async function buildCitySweepAreas(priorityAreas) {
+  const { pathToFileURL } = require("node:url");
+  const { NIGERIA_STATES } = await import(pathToFileURL(path.join(__dirname, "nigeria_geo.mjs")).href);
+  const covered = new Set(priorityAreas.map(area => normalizeKey(area.area)));
+  const areas = [];
+  for (const state of NIGERIA_STATES) {
+    for (const city of state.cities) {
+      const key = normalizeKey(city.name);
+      if (covered.has(key)) continue;
+      covered.add(key);
+      areas.push({
+        area: city.name,
+        state: state.name,
+        bbox: [
+          Number((city.lat - CITY_BBOX_DEG).toFixed(4)),
+          Number((city.lon - CITY_BBOX_DEG).toFixed(4)),
+          Number((city.lat + CITY_BBOX_DEG).toFixed(4)),
+          Number((city.lon + CITY_BBOX_DEG).toFixed(4))
+        ]
+      });
+    }
+  }
+  return areas;
+}
+
 async function fetchGoogleJson(url, init, options) {
   let lastError = null;
   const attempts = Math.max(1, Math.min(3, Number(options.maxRetries) + 1 || 1));
@@ -581,7 +622,8 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas, max ${options.maxPerArea} per area${options.dryRun ? " (dry run)" : ""}`);
+  const areas = options.allCities ? [...AREAS, ...await buildCitySweepAreas(AREAS)] : AREAS;
+  console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas${options.allCities ? ` + ${areas.length - AREAS.length} extra cities` : ""}, max ${options.maxPerArea} per area, max ${options.maxNew || "unlimited"} new${options.dryRun ? " (dry run)" : ""}`);
 
   let db = null;
   let FieldValue = null;
@@ -621,8 +663,10 @@ async function main() {
   let totalSkipped = 0;
   let totalDuplicates = 0;
 
-  for (let i = 0; i < AREAS.length; i += 1) {
-    const area = AREAS[i];
+  let hitNewListingCap = false;
+  for (let i = 0; i < areas.length; i += 1) {
+    if (hitNewListingCap) break;
+    const area = areas[i];
     const query = buildQuery(area);
     let elements = [];
     try {
@@ -630,7 +674,7 @@ async function main() {
     } catch (error) {
       console.error(`x ${area.area}: Overpass failed after retries (${error.message})`);
       summary.push({ area: area.area, state: area.state, fetched: 0, candidates: 0, created: 0, enriched: 0, skipped: 0, failed: true });
-      if (i < AREAS.length - 1) await sleep(options.delayMs);
+      if (i < areas.length - 1) await sleep(options.delayMs);
       continue;
     }
 
@@ -662,6 +706,10 @@ async function main() {
       enriched += result.enriched || 0;
       skipped += result.skipped || 0;
       duplicates += result.duplicates || 0;
+      if (options.maxNew > 0 && totalCreated + created >= options.maxNew) {
+        hitNewListingCap = true;
+        break;
+      }
     }
 
     console.log(`${area.area}: fetched ${elements.length}, valid mobile ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
@@ -672,7 +720,7 @@ async function main() {
     totalSkipped += skipped;
     totalDuplicates += duplicates;
     summary.push({ area: area.area, state: area.state, fetched: elements.length, candidates, created, enriched, skipped: skipped + duplicates, failed: false });
-    if (i < AREAS.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
+    if (i < areas.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
   }
 
   let totalGoogleFetched = 0;
@@ -682,11 +730,11 @@ async function main() {
   let totalGoogleSkipped = 0;
   let totalGoogleDuplicates = 0;
   const googleApiKey = googlePlacesApiKey();
-  if (googleApiKey) {
-    console.log(`Google Places enabled — querying ${AREAS.length} areas × ${GOOGLE_PLACE_QUERIES.length} categories.`);
+  if (googleApiKey && !hitNewListingCap) {
+    console.log(`Google Places enabled — querying ${areas.length} areas × ${GOOGLE_PLACE_QUERIES.length} categories.`);
     const seenGoogle = new Set();
     let googleBlocked = false;
-    for (const area of AREAS) {
+    for (const area of areas) {
       if (googleBlocked) break;
       let fetched = 0;
       let candidates = 0;
@@ -760,16 +808,28 @@ async function main() {
     totalEnriched += totalGoogleEnriched;
     totalSkipped += totalGoogleSkipped;
     totalDuplicates += totalGoogleDuplicates;
+  } else if (googleApiKey) {
+    console.log("Google Places skipped — the run already reached its new-listing cap.");
   } else {
     console.log("Google Places skipped — set GOOGLE_PLACES_API_KEY to enable it.");
   }
 
   console.log(`\nDone. OSM: fetched ${totalFetched}, valid mobile ${totalCandidates}; Google Places: fetched ${totalGoogleFetched}, valid mobile ${totalGoogleCandidates}. Created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
+  // The nightly job has to answer "did the directory grow?", not just "did it run".
+  let directoryTotal = 0;
+  if (db) {
+    try {
+      directoryTotal = (await db.collection("businesses").count().get()).data().count;
+      console.log(`Directory now holds ${directoryTotal} businesses.`);
+    } catch (error) {
+      console.warn(`Could not count the directory: ${error.message}`);
+    }
+  }
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = summary.map(row => `| ${row.area} | ${row.fetched} | ${row.candidates} | ${row.created} | ${row.enriched} | ${row.failed ? "failed" : "ok"} |`).join("\n");
     require("node:fs").appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `### SwiftFind directory import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched}**\n`
+      `### SwiftFind directory import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched} · Directory total: ${directoryTotal}**\n`
     );
   }
   if (db) await db.terminate();
@@ -790,6 +850,8 @@ module.exports = {
   buildCandidate,
   buildGoogleCandidate,
   buildQuery,
+  buildCitySweepAreas,
+  parseArgs,
   AREAS,
   GOOGLE_PLACE_QUERIES
 };

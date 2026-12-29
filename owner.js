@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+import { getFirestore, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, getCountFromServer, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity, googleMapsSearchUrl } from "/scripts/nigeria_geo.mjs";
 
 const firebaseConfig = {
@@ -157,14 +157,15 @@ let currentUser = null;
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
+const ADMIN_BUSINESS_PAGE_SIZE = 300;
 let lastVisibleBusinessDoc = null;
-let lastLegacyBusinessDoc = null;
+let lastFeedBusinessDoc = null;
 let hasMoreBusinesses = false;
 let hasMoreOrderedBusinesses = false;
-let hasMoreLegacyBusinesses = false;
+let hasMoreFeedBusinesses = false;
 let isLoadingMoreBusinesses = false;
 let orderedPagesLoaded = 0;
-let legacyFallbackLoaded = false;
+let directoryFeedLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 10 * 60 * 1000;
 const DIRECTORY_REVALIDATE_LIMIT = 6;
@@ -183,6 +184,10 @@ let adminOutreachLoading = false;
 let adminOutreachTab = "pending";
 let adminServiceRequests = [];
 let adminBusinesses = [];
+// The admin snapshot is a capped page, so the headline count comes from a
+// server-side count aggregation instead of the page length.
+let adminBusinessTotal = 0;
+let adminBusinessTotalRequest = 0;
 let adminServiceRequestsUnsubscribe = null;
 let adminBusinessesUnsubscribe = null;
 let adminListingReportsUnsubscribe = null;
@@ -1535,9 +1540,12 @@ initializeDirectoryRouting();
   }
 
   const startDirectorySync = () => {
-    const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
+    // Two streams: live-badged shops are pinned first and stay subscribed, the
+    // feed behind them is newest-first so a fresh import is never buried under
+    // older documents. Neither needs a composite index.
+    const pinnedQuery = query(collection(db, "businesses"), where("isTopVerified", "==", true), limit(DIRECTORY_PAGE_SIZE));
 
-    onSnapshot(firstPageQuery, (snapshot) => {
+    onSnapshot(pinnedQuery, (snapshot) => {
       const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       const firstPageIds = new Set(firstPage.map(b => b.id));
       additionalBusinesses = additionalBusinesses.filter(b => !firstPageIds.has(b.id));
@@ -1546,25 +1554,25 @@ initializeDirectoryRouting();
         lastVisibleBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || null;
         hasMoreOrderedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
       }
-      hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+      hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
       window.saveSwiftFindCache(firebaseBusinesses);
       triggerDirectoryRender();
       if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
 
-      if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
-        legacyFallbackLoaded = true;
-        getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
+      if (!directoryFeedLoaded) {
+        directoryFeedLoaded = true;
+        getDocs(query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(DIRECTORY_PAGE_SIZE))).then((feedSnapshot) => {
           const existingIds = new Set(firebaseBusinesses.map(b => b.id));
-          const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-          const missingLegacyListings = legacyPage.filter(b => !existingIds.has(b.id));
-          additionalBusinesses.push(...missingLegacyListings);
-          firebaseBusinesses = [...firebaseBusinesses, ...missingLegacyListings];
-          lastLegacyBusinessDoc = legacySnapshot.docs[legacySnapshot.docs.length - 1] || null;
-          hasMoreLegacyBusinesses = legacySnapshot.docs.length === DIRECTORY_PAGE_SIZE;
-          hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+          const feedPage = feedSnapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+          const missingFeedListings = feedPage.filter(b => !existingIds.has(b.id));
+          additionalBusinesses.push(...missingFeedListings);
+          firebaseBusinesses = [...firebaseBusinesses, ...missingFeedListings];
+          lastFeedBusinessDoc = feedSnapshot.docs[feedSnapshot.docs.length - 1] || null;
+          hasMoreFeedBusinesses = feedSnapshot.docs.length === DIRECTORY_PAGE_SIZE;
+          hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
           window.saveSwiftFindCache(firebaseBusinesses);
           triggerDirectoryRender();
-        }).catch((err) => console.warn("Legacy listings could not be loaded:", err));
+        }).catch((err) => console.warn("Newest listings could not be loaded:", err));
       }
     }, (err) => console.warn("Directory refresh failed:", err));
 
@@ -1602,7 +1610,7 @@ window.loadMoreListings = async () => {
     if (hasMoreOrderedBusinesses && lastVisibleBusinessDoc) {
       pageRequests.push(getDocs(query(
         collection(db, "businesses"),
-        orderBy("isTopVerified", "desc"),
+        where("isTopVerified", "==", true),
         startAfter(lastVisibleBusinessDoc),
         limit(DIRECTORY_PAGE_SIZE)
       )).then(snapshot => {
@@ -1612,14 +1620,15 @@ window.loadMoreListings = async () => {
         return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }));
     }
-    if (hasMoreLegacyBusinesses && lastLegacyBusinessDoc) {
+    if (hasMoreFeedBusinesses && lastFeedBusinessDoc) {
       pageRequests.push(getDocs(query(
         collection(db, "businesses"),
-        startAfter(lastLegacyBusinessDoc),
+        orderBy("createdAt", "desc"),
+        startAfter(lastFeedBusinessDoc),
         limit(DIRECTORY_PAGE_SIZE)
       )).then(snapshot => {
-        lastLegacyBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastLegacyBusinessDoc;
-        hasMoreLegacyBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
+        lastFeedBusinessDoc = snapshot.docs[snapshot.docs.length - 1] || lastFeedBusinessDoc;
+        hasMoreFeedBusinesses = snapshot.docs.length === DIRECTORY_PAGE_SIZE;
         return snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
       }));
     }
@@ -1628,7 +1637,7 @@ window.loadMoreListings = async () => {
     const newBusinesses = pageBusinesses.filter(b => !existingIds.has(b.id));
     additionalBusinesses.push(...newBusinesses);
     firebaseBusinesses = [...firebaseBusinesses, ...newBusinesses];
-    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreLegacyBusinesses;
+    hasMoreBusinesses = hasMoreOrderedBusinesses || hasMoreFeedBusinesses;
     window.saveSwiftFindCache(firebaseBusinesses);
     triggerDirectoryRender();
   } catch (err) {
@@ -3223,12 +3232,22 @@ function renderAdminNotificationQueue() {
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
 
+function refreshAdminBusinessTotal() {
+  const requestId = adminBusinessTotalRequest + 1;
+  adminBusinessTotalRequest = requestId;
+  getCountFromServer(query(collection(db, "businesses"))).then((snapshot) => {
+    if (requestId !== adminBusinessTotalRequest) return;
+    adminBusinessTotal = snapshot.data().count;
+    renderAdminRevenueOverview();
+  }).catch((err) => console.warn("Could not count registered businesses:", err));
+}
+
 function renderAdminRevenueOverview() {
   const setText = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.textContent = String(value);
   };
-  const totalListings = adminBusinesses.length;
+  const totalListings = Math.max(adminBusinessTotal, adminBusinesses.length);
   const claimedShops = adminBusinesses.filter(business => Boolean(
     business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
   )).length;
@@ -3467,9 +3486,10 @@ function startAdminControlCenter() {
   }
   if (!adminBusinessesUnsubscribe) {
     adminBusinessesUnsubscribe = onSnapshot(
-      query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(300)),
+      query(collection(db, "businesses"), orderBy("createdAt", "desc"), limit(ADMIN_BUSINESS_PAGE_SIZE)),
       snapshot => {
         adminBusinesses = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+        refreshAdminBusinessTotal();
         renderAdminControlCenter();
       },
       err => showAdminListenerError("Could Not Load Registered Businesses", err)
@@ -3542,6 +3562,8 @@ function stopAdminControlCenter() {
   adminBuyerRequestStats = { total: 0, leads: 0 };
   adminServiceRequests = [];
   adminBusinesses = [];
+  adminBusinessTotal = 0;
+  adminBusinessTotalRequest = 0;
   adminListingReports = [];
   adminVendorNotifications = [];
   adminPlatformOverview = {};
@@ -3588,8 +3610,8 @@ async function revalidateCachedListings(listings, cacheSavedAt) {
 }
 
 // A badge write must flip the public card straight away. The directory only
-// subscribes to the first page ordered by isTopVerified, so a listing outside
-// that page would otherwise keep its stale cached copy until a full reload.
+// subscribes to the pinned verified page, so a listing outside that page would
+// otherwise keep its stale cached copy until a full reload.
 function syncDirectoryListing(businessId, data, { render = true } = {}) {
   if (!businessId || !data) return false;
   let touched = false;

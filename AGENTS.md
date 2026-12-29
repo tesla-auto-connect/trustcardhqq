@@ -20,8 +20,18 @@ buyer products feed.
   Place Details. It enriches phone-less listings and creates deduplicated
   `osm-*` / `google-*` businesses; it never creates a listing without a valid
   13-digit `23470/23480/23481/23490/23491` mobile number.
+  Those 27 hubs are fully harvested, so a run that only sweeps them logs
+  `created 0` and reports success. `--all-cities` appends a ±0.09° bbox for the
+  remaining cities in `scripts/nigeria_geo.mjs` (122 extra areas) and
+  `--max-new <n>` caps the writes per run; the run logs `Directory now holds N
+  businesses` and the same total in the step summary, so "did it grow?" is
+  answerable from the run page.
 - `.github/workflows/auto-import.yml` — the production 2:00 AM WAT daily import
-  (`0 1 * * *` UTC) using the strict importer and optional Google Places.
+  (`0 1 * * *` UTC) using the strict importer and optional Google Places. It
+  passes `--all-cities --max-new 600`. The cron has never produced a run in this
+  repository (every import run so far is a manual `workflow_dispatch`), so
+  `gh run list --workflow=auto-import.yml --event=schedule` is the check to make
+  before blaming the importer for a flat listing count.
 - `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
   using the same strict rules.
 
@@ -133,9 +143,21 @@ Firebase web SDK config already embedded in `owner.js`.
   the `verifiedSince`/`verifiedUntil` trio, `verification_level`,
   `verification_type`, `cacVerified`, `trust_status: "verified"`), then call
   `reloadDirectoryListing()` so the rendered card flips without a reload — the
-  directory only subscribes to the first page ordered by `isTopVerified`, so a
-  listing outside it would otherwise keep a stale cached copy. Revoke and expiry
-  write `trust_status: "unverified"`.
+  directory only subscribes to the pinned verified page, so a listing outside it
+  would otherwise keep a stale cached copy. Revoke and expiry write
+  `trust_status: "unverified"`.
+- The directory loads two streams, both 24 per page and both paginated by
+  `loadMoreListings()`: the pinned stream `where("isTopVerified", "==", true)`
+  (subscribed, so badge writes flip cards live) and the feed
+  `orderBy("createdAt", "desc")` (newest imports first, and it is the only stream
+  that contains listings missing the `isTopVerified` field). Do not go back to a
+  single `orderBy("isTopVerified", "desc")` stream: it excludes documents without
+  that field and orders the rest by document id, which buries a fresh import.
+- The admin control centre's "Total Listings" tile is a
+  `getCountFromServer()` count, not `adminBusinesses.length`: that snapshot is
+  capped by `ADMIN_BUSINESS_PAGE_SIZE` (300) and once reported exactly 300 while
+  Firestore held 562. The claimed/verified/outreach tiles are still derived from
+  the capped page.
 - Every `localStorage` key is a `*_KEY` string const declared at the top of
   `owner.js` (before any function reads it). A missing declaration only surfaces
   when a user clicks — `CLAIM_REQUEST_KEY` shipped undefined once and "Claim This

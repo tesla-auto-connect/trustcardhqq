@@ -6,7 +6,9 @@ const {
   AREAS,
   GOOGLE_PLACE_QUERIES,
   buildCandidate,
-  buildGoogleCandidate
+  buildGoogleCandidate,
+  buildCitySweepAreas,
+  parseArgs
 } = require("../../scripts/import-nigeria-businesses");
 
 const NEW_HUBS = [
@@ -90,4 +92,34 @@ test("directory UI filters phone-less shops and no longer offers phone capture",
   assert.doesNotMatch(ownerSource, /openPhoneCaptureModal|savePhoneAndConnect|phoneCaptureTarget/);
   assert.doesNotMatch(indexSource, /phone-capture-modal|phone-modal-input|Add Phone \/ WhatsApp/);
   assert.match(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
+});
+
+test("every flag the nightly workflow passes is honoured", () => {
+  const options = parseArgs([
+    "--max-per-area", "80",
+    "--all-cities",
+    "--max-new", "600",
+    "--timeout-ms=300000",
+    "--max-retries=4",
+    "--delay-ms=4000"
+  ]);
+  assert.equal(options.maxPerArea, 80);
+  assert.equal(options.allCities, true);
+  assert.equal(options.maxNew, 600);
+  assert.equal(options.timeoutMs, 300000, "--timeout-ms was silently ignored");
+  assert.equal(options.maxRetries, 4);
+  assert.equal(options.delayMs, 4000);
+});
+
+test("the city sweep reaches hubs the priority list never covers", async () => {
+  const areas = await buildCitySweepAreas(AREAS);
+  assert.ok(areas.length > 100, `expected a wide sweep, got ${areas.length} areas`);
+  const priorityNames = new Set(AREAS.map(area => area.area));
+  for (const area of areas) {
+    assert.ok(!priorityNames.has(area.area), `${area.area} is already a priority hub`);
+    assert.equal(area.bbox.length, 4);
+    const [south, west, north, east] = area.bbox;
+    assert.ok(south < north && west < east, `${area.area} bbox is inverted`);
+    assert.ok(south > 3.5 && north < 14.5 && west > 2.5 && east < 15, `${area.area} bbox is outside Nigeria`);
+  }
 });

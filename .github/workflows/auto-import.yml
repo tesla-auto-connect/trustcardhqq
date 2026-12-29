@@ -34,6 +34,11 @@ jobs:
       - name: Install functions dependencies
         run: npm --prefix functions ci
 
+      # The 27 priority hubs are already fully harvested, so a run that only
+      # sweeps them reports success while writing nothing. --all-cities adds the
+      # 122 remaining cities from scripts/nigeria_geo.mjs and --max-new bounds
+      # the writes per night. The step summary records the resulting directory
+      # total, so a run that wrote nothing is visible without opening Firestore.
       - name: Import phone-verified businesses
         env:
           GCLOUD_PROJECT: swiftfind-cacc3
@@ -42,6 +47,8 @@ jobs:
         run: |
           node scripts/import-nigeria-businesses.js \
             --max-per-area "${{ github.event.inputs.max_per_area || '80' }}" \
+            --all-cities \
+            --max-new 600 \
             --timeout-ms=300000 \
             --max-retries=4 \
             --delay-ms=4000
