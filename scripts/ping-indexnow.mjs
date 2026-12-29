@@ -23,15 +23,22 @@ const urls = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]
 const unique = [...new Set([`${origin}/`, ...urls])];
 const urlList = unique.slice(0, 10000);
 
-const response = await fetch("https://api.indexnow.org/indexnow", {
-  method: "POST",
-  headers: { "Content-Type": "application/json; charset=utf-8" },
-  body: JSON.stringify({ host, key, keyLocation, urlList })
-});
-const body = await response.text();
-
-if (!response.ok) {
-  throw new Error(`IndexNow rejected the batch: HTTP ${response.status} ${body.slice(0, 500)}`);
+let response;
+let body = "";
+for (let attempt = 1; attempt <= 3; attempt += 1) {
+  response = await fetch("https://api.indexnow.org/indexnow", {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ host, key, keyLocation, urlList })
+  });
+  body = await response.text();
+  if (response.ok) break;
+  const verificationPending = response.status === 403 && /SiteVerificationNotCompleted/i.test(body);
+  if (!verificationPending || attempt === 3) {
+    throw new Error(`IndexNow rejected the batch: HTTP ${response.status} ${body.slice(0, 500)}`);
+  }
+  console.log(`IndexNow verification pending (attempt ${attempt}); retrying in 60 seconds.`);
+  await new Promise((resolve) => setTimeout(resolve, 60000));
 }
 
 summarize([

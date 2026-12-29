@@ -17,12 +17,12 @@ test("IndexNow key file matches its public filename", () => {
 
 test("daily SEO refresh submits Search Console and pings IndexNow", () => {
   const workflow = read(".github/workflows/sitemap.yml");
-  assert.match(workflow, /google-github-actions\/auth@v2/);
-  assert.match(workflow, /https:\/\/www\.googleapis\.com\/auth\/webmasters/);
+  assert.match(workflow, /GSC_SERVICE_ACCOUNT_JSON/);
   assert.match(workflow, /scripts\/submit-search-console\.mjs/);
   assert.match(workflow, /scripts\/ping-indexnow\.mjs/);
   assert.match(workflow, /https:\/\/swiftfindhq\.com\.ng\/sitemap\.xml/);
   const gsc = read("scripts/submit-search-console.mjs");
+  assert.match(gsc, /www\.googleapis\.com\/auth\/webmasters/);
   assert.match(gsc, /webmasters\/v3/);
   assert.match(gsc, /method: "PUT"/);
   const indexnow = read("scripts/ping-indexnow.mjs");

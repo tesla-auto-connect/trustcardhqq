@@ -26,18 +26,10 @@ jobs:
         with:
           node-version: 24
 
-      - name: Authenticate to Google Search Console
-        id: gsc-auth
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          token_format: access_token
-          access_token_scopes: https://www.googleapis.com/auth/webmasters
-
       - name: Submit sitemap to Google Search Console
         continue-on-error: true
         env:
-          GSC_ACCESS_TOKEN: ${{ steps.gsc-auth.outputs.access_token }}
+          GSC_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GSC_SITE_URL: https://swiftfindhq.com.ng/
           GSC_SITEMAP_URL: https://swiftfindhq.com.ng/sitemap.xml
         run: node scripts/submit-search-console.mjs
