@@ -116,9 +116,8 @@ service cloud.firestore {
     // can never be raised by the business that owns them (see referralCounterAdjustment).
     function ownerBadgeClaim() {
       return request.resource.data.keys().hasAll([
-          "referralRewardsClaimed", "claimableReferrals", "isTopVerified",
-          "verified", "verifiedBadge", "tier1Verified", "verifiedAt",
-          "verifiedUntil", "verification_level"
+          "referralRewardsClaimed", "claimableReferrals", "is_featured",
+          "isFeatured", "featured", "featured_expires_at"
         ]) &&
         signedIn() &&
         resource.data.get('ownerUid', '') == request.auth.uid &&
@@ -128,25 +127,17 @@ service cloud.firestore {
         request.resource.data.claimableReferrals == resource.data.get('claimableReferrals', 0) - 15 &&
         request.resource.data.referralRewardsClaimed is int &&
         request.resource.data.referralRewardsClaimed == resource.data.get('referralRewardsClaimed', 0) + 1 &&
-        request.resource.data.isTopVerified == true &&
-        request.resource.data.verified == true &&
-        request.resource.data.verifiedBadge == true &&
-        request.resource.data.tier1Verified == true &&
-        request.resource.data.verifiedAt is timestamp &&
-        request.resource.data.verifiedUntil is timestamp &&
-        request.resource.data.verifiedUntil > request.time &&
-        request.resource.data.verifiedUntil <= request.time + duration.value(31, 'd') &&
-        request.resource.data.verification_level in ["tier_1", "tier_2"] &&
+        request.resource.data.is_featured == true &&
+        request.resource.data.isFeatured == true &&
+        request.resource.data.featured == true &&
+        request.resource.data.featured_expires_at is timestamp &&
+        request.resource.data.featured_expires_at > request.time &&
+        request.resource.data.featured_expires_at <= request.time + duration.value(31, 'd') &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-          "referralRewardsClaimed", "claimableReferrals", "isTopVerified",
-          "verified", "verifiedBadge", "verifiedAt", "verifiedUntil",
-          "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at",
-          "tier1Verified", "tier1VerificationEligible", "tier1VerifiedAt",
-          "tier1VerificationPending", "verification_level", "verificationLevel",
-          "top_verified", "verifiedTier"
-        ]) &&
-        request.resource.data.get('top_verified', true) == true &&
-        request.resource.data.get('verifiedTier', 'top_verified') == "top_verified";
+          "referralRewardsClaimed", "claimableReferrals", "is_featured",
+          "isFeatured", "featured", "featuredAt", "featured_expires_at",
+          "featuredUntil", "featuredExpiresAt", "topFeaturedPaymentStatus"
+        ]);
     }
 
     // Owners may only clear an already-expired badge. The badge clock is the gate,
@@ -177,6 +168,33 @@ service cloud.firestore {
         request.resource.data.get('paystackSubscriptionStatus', 'expired') in ["expired", "active"] &&
         request.resource.data.get('top_verified', false) == false &&
         request.resource.data.get('verifiedTier', 'listed') == "listed";
+    }
+
+    // Paid placement is separate from verification: ₦5,000/30 days buys a
+    // featured slot only. It never writes the verified badge fields.
+    function ownerSelfServeFeaturedPlacement() {
+      return signedIn() &&
+        resource.data.get('ownerUid', '') == request.auth.uid &&
+        request.resource.data.get('ownerUid', '') == request.auth.uid &&
+        request.resource.data.get('is_featured', false) == true &&
+        request.resource.data.get('isFeatured', false) == true &&
+        request.resource.data.get('featured', false) == true &&
+        request.resource.data.featured_expires_at is timestamp &&
+        request.resource.data.featured_expires_at > request.time &&
+        request.resource.data.featured_expires_at <= request.time + duration.value(31, 'd') &&
+        request.resource.data.topFeaturedPaymentReference is string &&
+        request.resource.data.topFeaturedPaymentReference.size() >= 8 &&
+        request.resource.data.topFeaturedPaymentReference.size() <= 128 &&
+        exists(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)) &&
+        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.ownerUid == request.auth.uid &&
+        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.amount == 500000 &&
+        get(/databases/$(database)/documents/paystack_subscriptions/$(request.resource.data.topFeaturedPaymentReference)).data.status == "active" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "is_featured", "isFeatured", "featured", "featured_expires_at",
+          "featuredUntil", "featuredExpiresAt", "featuredAt",
+          "topFeaturedPaymentReference", "topFeaturedPaymentStatus",
+          "topFeaturedPaymentAt", "paystackSubscriptionStatus", "updatedAt"
+        ]);
     }
 
     // Self-serve badge renewal. After a Paystack Inline payment the owner may
@@ -317,7 +335,7 @@ service cloud.firestore {
           "ownerUid", "businessId", "businessName", "email", "planCode",
           "amount", "currency", "paymentReference", "paymentType", "status",
           "verificationStatus", "activationStatus", "paymentChannel",
-          "createdAt", "paidAt", "badgeExpiresAt"
+          "createdAt", "paidAt", "badgeExpiresAt", "featuredExpiresAt"
         ]);
     }
 
@@ -589,6 +607,14 @@ service cloud.firestore {
         get(/databases/$(database)/documents/seller_kyc/$(request.auth.uid)).data.kyc_status == "verified";
     }
 
+    function claimedBusinessOwner(businessId) {
+      return signedIn() &&
+        businessExists(businessId) &&
+        get(/databases/$(database)/documents/businesses/$(businessId)).data.get('ownerUid', '') == request.auth.uid &&
+        (get(/databases/$(database)/documents/businesses/$(businessId)).data.get('is_claimed', false) == true ||
+         get(/databases/$(database)/documents/businesses/$(businessId)).data.get('claimed', false) == true);
+    }
+
     function cleanProductText(value, minLength, maxLength) {
       return value is string &&
         value.size() >= minLength &&
@@ -597,13 +623,13 @@ service cloud.firestore {
     }
 
     function validProductCreate() {
-      return verifiedSeller() &&
+      return (verifiedSeller() || claimedBusinessOwner(request.resource.data.business_id)) &&
         request.resource.data.sellerUid == request.auth.uid &&
         request.resource.data.business_id is string &&
         businessExists(request.resource.data.business_id) &&
         (get(/databases/$(database)/documents/businesses/$(request.resource.data.business_id)).data.get('ownerUid', '') == request.auth.uid ||
          request.resource.data.business_id == request.auth.uid) &&
-        request.resource.data.kyc_status == "verified" &&
+        request.resource.data.kyc_status in ["verified", "claimed_owner"] &&
         cleanProductText(request.resource.data.title, 3, 120) &&
         cleanProductText(request.resource.data.description, 10, 2000) &&
         request.resource.data.price is int &&
@@ -618,6 +644,9 @@ service cloud.firestore {
         request.resource.data.image_urls.size() <= 6 &&
         request.resource.data.image_urls[0] is string &&
         request.resource.data.image_urls[0].size() <= 400000 &&
+        request.resource.data.currency == "NGN" &&
+        request.resource.data.image_url is string &&
+        request.resource.data.image_url.size() <= 400000 &&
         request.resource.data.image_hashes is list &&
         request.resource.data.image_hashes.size() == request.resource.data.image_urls.size() &&
         request.resource.data.image_hashes[0] is string &&
@@ -641,8 +670,8 @@ service cloud.firestore {
         request.resource.data.keys().hasOnly([
           "business_id", "sellerUid", "business_name", "business_city",
           "business_address", "business_trust_status", "kyc_status", "title",
-          "description", "price", "category", "condition", "image_urls",
-          "image_hashes", "in_stock", "status", "moderation_reasons",
+          "description", "price", "currency", "category", "condition", "image_urls",
+          "image_url", "image_hashes", "in_stock", "status", "moderation_reasons",
           "expires_at", "created_at", "updated_at"
         ]);
     }
@@ -665,6 +694,31 @@ service cloud.firestore {
          (resource.data.expires_at < request.time &&
           request.resource.data.expires_at >= request.time + duration.value(29, 'd') &&
           request.resource.data.expires_at <= request.time + duration.value(31, 'd')));
+    }
+
+    function validProductOwnerEdit() {
+      return signedIn() &&
+        resource.data.sellerUid == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          "title", "description", "price", "currency", "category", "condition", "image_urls",
+          "image_url", "image_hashes", "status", "moderation_reasons", "kyc_status", "in_stock", "updated_at"
+        ]) &&
+        cleanProductText(request.resource.data.title, 3, 120) &&
+        cleanProductText(request.resource.data.description, 10, 2000) &&
+        request.resource.data.price is int &&
+        request.resource.data.price >= 1000 &&
+        request.resource.data.price <= 50000000 &&
+        request.resource.data.category is string &&
+        request.resource.data.category.size() >= 2 &&
+        request.resource.data.category.size() <= 80 &&
+        request.resource.data.condition in ["Brand New", "UK Used", "Refurbished", "Repair Service"] &&
+        request.resource.data.image_urls is list &&
+        request.resource.data.image_urls.size() >= 1 &&
+        request.resource.data.image_urls.size() <= 6 &&
+        request.resource.data.image_hashes is list &&
+        request.resource.data.image_hashes.size() == request.resource.data.image_urls.size() &&
+        request.resource.data.status == "active" &&
+        request.resource.data.updated_at == request.time;
     }
 
     function validClaimRequestCreate() {
@@ -717,7 +771,7 @@ service cloud.firestore {
         adminFreeBadgeActivation() ||
         ownerProfileUpdate() ||
         ownerBadgeClaim() ||
-        ownerSelfServeBadgeRenewal() ||
+        ownerSelfServeFeaturedPlacement() ||
         ownerBadgeExpiryDowngrade() ||
         referralCounterAdjustment() ||
         reviewAggregateUpdate() ||
@@ -738,7 +792,7 @@ service cloud.firestore {
         isAdmin() ||
         (signedIn() && resource.data.get('sellerUid', '') == request.auth.uid);
       allow create: if validProductCreate();
-      allow update: if validProductStockUpdate() || validProductRenewal();
+      allow update: if validProductStockUpdate() || validProductRenewal() || validProductOwnerEdit();
       allow delete: if isAdmin() ||
         (signedIn() && resource.data.sellerUid == request.auth.uid);
     }

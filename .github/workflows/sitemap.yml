@@ -1,4 +1,4 @@
-name: Refresh sitemap and robots.txt
+name: Refresh sitemap, robots.txt and crawlable SEO pages
 
 on:
   schedule:
@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Rebuild sitemap from public Firestore listings
+      - name: Rebuild sitemap and static SEO pages from public Firestore listings
         env:
           FIREBASE_PROJECT_ID: swiftfind-cacc3
         run: node scripts/build-sitemap.mjs
@@ -35,10 +35,10 @@ jobs:
         run: |
           git config user.name "openhands"
           git config user.email "openhands@all-hands.dev"
-          git add sitemap.xml robots.txt
+          git add -A
           if git diff --cached --quiet; then
             echo "No sitemap changes."
           else
-            git commit -m "chore(seo): refresh sitemap.xml and robots.txt"
+            git commit -m "chore(seo): refresh sitemap, robots.txt and crawlable pages"
             git push
           fi

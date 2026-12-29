@@ -55,11 +55,12 @@ Firebase web SDK config already embedded in `owner.js`.
   `trackingId`, `buyerName`, `buyerEmail`, `deliveryDetails`, `paystackReference`,
   `pinHash`, `itemAmount`/`escrowFee`/`totalPaid` (plus `itemPriceNgn`/`feeNgn`/`totalNgn`).
   Only the paying uid may set `DELIVERY_CONFIRMED`; only the admin may set `RELEASED`.
-- Vendors are self-serve: public profile links (`websiteUrl`, `instagramUrl`,
-  `facebookUrl`) save straight to the profile, and a successful ₦5,000 Paystack
-  payment lets the owner activate/renew their own 30-day badge via
-  `ownerSelfServeBadgeRenewal()` (verified against `paystack_subscriptions`).
-  Admin release and shop suspension stay admin-only.
+- Vendors are self-serve for profile details (`websiteUrl`, `instagramUrl`,
+  `facebookUrl`) and for a separate ₦5,000/30-day **Top Featured placement**
+  (`ownerSelfServeFeaturedPlacement()`), which pins a shop above standard
+  listings in its city and category. Payment never buys the Verified badge:
+  `is_verified`/`isTopVerified` is admin-only (`adminGrantVerifiedBadge()`,
+  `adminFreeBadgeActivation()`). Admin release and shop suspension stay admin-only.
 - Every card and profile shows the public trust ledger: status
   (Active Verified / Unverified · Proceed with Caution / Suspended · Do Not Pay),
   verified-since date, completed escrow count and badge countdown.
@@ -70,29 +71,30 @@ Firebase web SDK config already embedded in `owner.js`.
   1080×1920 Trust Card preview (`#claim-trust-preview`, stamped
   "Pending Verification ⚠️" via `paintTrustCard(business, url, { pending: true })`
   and `drawPendingVerificationStamp`) with the vendor's WhatsApp/Instagram
-  handles. The ₦5,000 "Activate Verified Badge" block
+  handles. The ₦5,000 "Get ★ Top Featured Placement" block
   (`#claim-activate-billing`, `activateVerifiedBadgeFromPreview`) sits directly
-  below that preview and is the only entry point to the badge checkout. Never
+  below that preview and is the only entry point to the featured checkout. Never
   put a payment wall before the free save/preview step.
-- Badge payment activates itself with no admin step and no Cloud Function:
+- Top Featured payment activates itself with no admin step and no Cloud Function:
   Paystack Inline `callback` → `saveTopVerifiedSubscription` writes
   `paystack_subscriptions/{reference}` (`status: active`, `amount: 500000`,
-  `activationStatus: auto_activated`, `badgeExpiresAt` = paid window) →
-  `activateSelfServeBadge` updates the business. `firestore.rules`
-  (`ownerSelfServeBadgeRenewal`) is what authorises that write: it re-checks the
-  reference, owner, ₦5,000 amount and `status == "active"`, and caps
-  `verifiedUntil` at 31 days, so the client clamps the expiry with
-  `Math.min(subscription.badgeExpiresAt, now + 30 days)`.
-- The badge is a one-off ₦5,000 charge for 30 days, not a Paystack recurring
-  plan: Spark cannot receive renewal webhooks, so a live badge is blocked from a
-  second checkout (`isTopVerifiedActive`) and the vendor renews manually after
-  expiry. `expireOwnTopVerifiedBadge` downgrades a lapsed badge on sign-in through
-  `ownerBadgeExpiryDowngrade`, which only accepts an already-expired badge.
-- Spark caveat: the paid reference is asserted by the browser, so a determined
-  owner could write their own subscription doc. Reconcile monthly against the
-  Paystack dashboard using `paystack_subscriptions` (doc id == Paystack
-  reference, admin-readable). Only a Blaze webhook can remove this trust
-  assumption.
+  `activationStatus: auto_activated`, `featuredExpiresAt`/`badgeExpiresAt` = paid
+  window) → `activateSelfServeBadge` updates only featured fields.
+  `firestore.rules` (`ownerSelfServeFeaturedPlacement`) re-checks the reference,
+  owner, ₦5,000 amount and `status == "active"`, and caps `featured_expires_at`
+  at 31 days.
+- Featured placement is a one-off ₦5,000 for 30 days, not a Paystack recurring
+  plan: Spark cannot receive renewal webhooks, so a live placement is blocked
+  from a second checkout and the vendor renews manually after expiry.
+- Verification is permanent while admin-approved: admins grant or revoke it for
+  ₦0 from the dashboard preview or control center. `expireOwnTopVerifiedBadge`
+  still downgrades a lapsed legacy admin badge on sign-in through
+  `ownerBadgeExpiryDowngrade`.
+- Spark caveat: the paid featured reference is asserted by the browser, so a
+  determined owner could write their own subscription doc. Reconcile monthly
+  against the Paystack dashboard using `paystack_subscriptions` (doc id ==
+  Paystack reference, admin-readable). Only a Blaze webhook can remove this
+  trust assumption.
 - The 3% fee is rounded to the nearest naira, with a ₦400 minimum and ₦5,000
   cap, in client, Firestore rules and all server payout paths. Never trust `order.feeNgn` alone.
 - The Spark plan is the deployment target: browser code talks straight to
@@ -122,8 +124,12 @@ Firebase web SDK config already embedded in `owner.js`.
   `topVerifiedPaymentStatus: "admin_grant"`, `topVerifiedGrantedBy` and a 30-day
   expiry, and never opens Paystack or writes `paystack_subscriptions`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
-- Product writes require a verified `seller_kyc/{uid}` and a business owned by
-  the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
+- Product writes require either a verified `seller_kyc/{uid}` or an approved
+  claimed business owned by the seller. A seller may keep at most 10 products
+  (`MAX_OWNER_PRODUCTS`, backend `MAX_PRODUCTS_PER_SELLER`). Product documents
+  carry `currency: "NGN"`, `image_url`, `image_urls`, and `kyc_status` of
+  `verified` or `claimed_owner`. Stock/renewal updates may only touch `in_stock`
+  / `expires_at`.
 - The public directory hides every business without a valid international
   WhatsApp number, so each visible African card has a direct WhatsApp action.
   `sanitizeInternationalPhone` in `owner.js` keeps E.164 digits, upgrades
@@ -152,11 +158,17 @@ Firebase web SDK config already embedded in `owner.js`.
   routes. `updateDirectoryMetadata()` rewrites title, description, canonical,
   Open Graph/Twitter tags and a `LocalBusiness` + `CollectionPage` JSON-LD graph
   with `aggregateRating` from `ratingAverage`/`reviewCount`.
-- `scripts/build-sitemap.mjs` is the zero-cost sitemap writer: it reads the
-  public `businesses` collection through the Firestore REST API with the web
-  API key (no `firebase-admin`, no Cloud Function) and writes root
-  `sitemap.xml` + `robots.txt`. `.github/workflows/sitemap.yml` reruns it daily
-  at 03:00 UTC (after the 01:00 UTC import) and commits changes. Regenerate manually after bulk imports.
+- `scripts/build-sitemap.mjs` is the zero-cost sitemap and static-SEO writer:
+  it reads the public `businesses` collection through the Firestore REST API
+  with the web API key (no `firebase-admin`, no Cloud Function) and writes root
+  `sitemap.xml` + `robots.txt`, plus a lightweight crawlable `index.html` for
+  every business, country, city, category and city/category route. GitHub Pages
+  normally answers deep links with `404.html`, so these static shells are what
+  let Google index all 7,000+ listings with a real 200 and route-specific
+  title, description, Open Graph tags and LocalBusiness JSON-LD (including
+  `aggregateRating`). `.github/workflows/sitemap.yml` reruns it daily at 03:00
+  UTC (after the 01:00 UTC import) and commits all generated pages. Regenerate
+  manually after bulk imports.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   and `activateSelfServeBadge()` both write the full set the cards read
   (`isTopVerified`/`top_verified`, `verified`, `verifiedBadge`, `tier1Verified`,

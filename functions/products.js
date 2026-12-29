@@ -11,7 +11,7 @@ const {
 } = require("./lib/moderation");
 const { KYC_STATUS, TRUST_STATUS } = require("./lib/kyc");
 
-const MAX_PRODUCTS_PER_SELLER = 60;
+const MAX_PRODUCTS_PER_SELLER = 10;
 const MAX_IMAGES = 6;
 const MAX_DATA_URL_LENGTH = 400_000;
 
@@ -58,13 +58,14 @@ function cleanImageHashes(value) {
   });
 }
 
-async function requireVerifiedSeller(uid) {
+async function loadSellerKyc(uid) {
   const kycSnap = await db().collection("seller_kyc").doc(uid).get();
-  const kyc = kycSnap.exists ? kycSnap.data() : null;
-  if (!kyc || kyc.kyc_status !== KYC_STATUS.VERIFIED) {
-    throw new HttpsError("permission-denied", "Verify your NIN identity before posting products.");
-  }
-  return kyc;
+  return kycSnap.exists ? kycSnap.data() : null;
+}
+
+function isClaimedBusiness(business, uid) {
+  return business.ownerUid === uid &&
+    (business.is_claimed === true || business.claimed === true || business.claimStatus === "approved");
 }
 
 async function resolveSellerBusiness(uid, requestedBusinessId = "") {
@@ -103,8 +104,11 @@ async function loadOwnedProduct(productId, uid) {
 exports.createProduct = onCall(async (request) => {
   const uid = requireUid(request);
   const data = request.data || {};
-  await requireVerifiedSeller(uid);
+  const sellerKyc = await loadSellerKyc(uid);
   const business = await resolveSellerBusiness(uid, String(data.business_id || data.businessId || "").trim());
+  if (sellerKyc?.kyc_status !== KYC_STATUS.VERIFIED && !isClaimedBusiness(business.data, uid)) {
+    throw new HttpsError("permission-denied", "Claim this shop or verify your NIN identity before posting products.");
+  }
   if (business.data.trust_status === TRUST_STATUS.SUSPENDED) {
     throw new HttpsError("permission-denied", "This shop is suspended and cannot post new products.");
   }
@@ -152,13 +156,15 @@ exports.createProduct = onCall(async (request) => {
     business_city: business.data.hub || business.data.city || "",
     business_address: business.data.address || "",
     business_trust_status: business.data.trust_status || TRUST_STATUS.PROBATION,
-    kyc_status: KYC_STATUS.VERIFIED,
+    kyc_status: sellerKyc?.kyc_status === KYC_STATUS.VERIFIED ? KYC_STATUS.VERIFIED : "claimed_owner",
     title,
     description,
     price,
+    currency: "NGN",
     category,
     condition,
     image_urls: imageUrls,
+    image_url: imageUrls[0],
     image_hashes: imageHashes,
     in_stock: true,
     status: verdict.status,

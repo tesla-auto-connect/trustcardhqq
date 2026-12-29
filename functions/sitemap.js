@@ -1,5 +1,5 @@
 const SITE_ORIGIN = "https://swiftfindhq.com.ng";
-const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
+const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu"];
 const AFRICA_COUNTRIES = [
   "Algeria", "Angola", "Benin", "Botswana", "Burkina Faso", "Burundi",
   "Cabo Verde", "Cameroon", "Central African Republic", "Chad", "Comoros",
@@ -33,6 +33,26 @@ function directorySlug(value) {
     .replace(/^-|-$/g, "");
 }
 
+
+// Short category slugs used by the `/[category]/[city]` landing pages.
+const CATEGORY_SEO_ALIASES = {
+  "Fashion Designer & Tailor": "fashion-designers",
+  "Auto Spare Parts & Accessories": "auto-parts",
+  "Auto Mechanic & Rewire": "auto-mechanics",
+  "Phone & Laptop Repairs": "phones",
+  "Electronics & Gadgets": "electronics",
+  "Restaurants & Food": "restaurants",
+  "Hair Salon & Barbing": "salons",
+  "Building Materials & Plumbing": "builders",
+  "Generator Repair & Servicing": "generators",
+  "Solar & Inverter Sales": "solar",
+  "Logistics, Dispatch & Haulage": "logistics",
+  "Printing Press & Branding": "printing",
+  "Pharmacy & Patent Medicine": "pharmacies",
+  "Supermarket & Provisions": "supermarkets",
+  "Photography & Videography": "photographers"
+};
+
 function toIsoDate(value) {
   if (!value) return "";
   const millis = typeof value.toMillis === "function"
@@ -54,14 +74,17 @@ function buildSitemapEntries(businesses = []) {
     }
   };
   addEntry("/");
+  addEntry("/services");
 
   const countries = new Set(AFRICA_COUNTRIES.map(directorySlug));
   const categories = new Set(DIRECTORY_CATEGORIES.map(directorySlug));
   const pairs = new Set();
   const usedSlugs = new Set();
+  const seenBusinessSlugs = new Set();
   const published = businesses
     .map((business) => ({ id: business.id, data: business }))
     .filter(({ data }) => data && data.published !== false &&
+      data.trust_status !== "suspended" && data.account_locked !== true &&
       typeof data.name === "string" && data.name.trim());
 
   for (const { id, data } of published) {
@@ -72,24 +95,31 @@ function buildSitemapEntries(businesses = []) {
     const countrySlug = directorySlug(country);
     const citySlug = directorySlug(city);
     const categorySlug = directorySlug(category);
+    const usableCitySlug = citySlug === "worldwide" ? "" : citySlug;
     if (countrySlug) countries.add(countrySlug);
     if (categorySlug) categories.add(categorySlug);
-    if (citySlug && categorySlug) pairs.add(`/${citySlug}/${categorySlug}`);
+    if (usableCitySlug && categorySlug) {
+      pairs.add(`/${usableCitySlug}/${categorySlug}`);
+      const seoCategorySlug = CATEGORY_SEO_ALIASES[category] || categorySlug;
+      pairs.add(`/${seoCategorySlug}/${usableCitySlug}`);
+    }
     if (countrySlug) {
       addEntry(`/country/${countrySlug}`, lastmod);
-      if (citySlug) addEntry(`/country/${countrySlug}/${citySlug}`, lastmod);
+      if (usableCitySlug) addEntry(`/country/${countrySlug}/${usableCitySlug}`, lastmod);
       if (categorySlug) addEntry(`/country/${countrySlug}/category/${categorySlug}`, lastmod);
-      if (citySlug && categorySlug) addEntry(`/country/${countrySlug}/${citySlug}/${categorySlug}`, lastmod);
+      if (usableCitySlug && categorySlug) addEntry(`/country/${countrySlug}/${usableCitySlug}/${categorySlug}`, lastmod);
     }
 
-    const businessSlug = directorySlug(data.name) || "profile";
-    const cleanPath = `/business/${businessSlug}`;
+    let businessSlug = String(data.slug || "").trim() || directorySlug(data.name) || "profile";
     if (usedSlugs.has(businessSlug)) {
-      if (id) addEntry(`${cleanPath}?id=${encodeURIComponent(id)}`, lastmod);
-    } else {
-      usedSlugs.add(businessSlug);
-      addEntry(cleanPath, lastmod);
+      const base = businessSlug;
+      let suffix = 2;
+      while (usedSlugs.has(`${base}-${suffix}`)) suffix += 1;
+      businessSlug = `${base}-${suffix}`;
     }
+    usedSlugs.add(businessSlug);
+    seenBusinessSlugs.add(id || businessSlug);
+    addEntry(`/business/${businessSlug}`, lastmod);
   }
 
   for (const country of countries) addEntry(`/country/${country}`);
@@ -121,10 +151,155 @@ function buildSitemapXml(businesses = []) {
     `\n</urlset>\n`;
 }
 
+function publicBusinessRecords(businesses = []) {
+  return businesses
+    .filter((data) => data && data.published !== false && data.trust_status !== "suspended" && data.account_locked !== true && typeof data.name === "string" && data.name.trim())
+    .map((data) => {
+      const city = String(data.hub || data.city || "").trim();
+      const country = String(data.country || "").trim() || "Nigeria";
+      const category = String(data.category || "").trim();
+      return {
+        ...data,
+        city,
+        country,
+        category,
+        citySlug: directorySlug(city),
+        countrySlug: directorySlug(country),
+        categorySlug: directorySlug(category),
+        seoCategorySlug: CATEGORY_SEO_ALIASES[category] || directorySlug(category)
+      };
+    });
+}
+
+function uniqueBusinessSlugs(businesses = []) {
+  const used = new Set();
+  return new Map(businesses.map((business) => {
+    let slug = String(business.slug || "").trim() || directorySlug(business.name) || "profile";
+    if (used.has(slug)) {
+      const base = slug;
+      let suffix = 2;
+      while (used.has(`${base}-${suffix}`)) suffix += 1;
+      slug = `${base}-${suffix}`;
+    }
+    used.add(slug);
+    return [business.id || slug, slug];
+  }));
+}
+
+function slugLabelFromPath(slug, labelToSlug) {
+  const found = [...labelToSlug.entries()].find(([, value]) => value === slug);
+  return found ? found[0] : "";
+}
+
+function buildStaticSeoPages(businesses = []) {
+  const published = publicBusinessRecords(businesses);
+  const slugs = uniqueBusinessSlugs(published);
+  const businessPages = published.map((business) => {
+    const slug = slugs.get(business.id) || directorySlug(business.name) || "profile";
+    business.seoSlug = slug;
+    const title = `${business.name}${business.city ? ` in ${business.city}` : ""}${business.country ? `, ${business.country}` : ""} | SwiftFind HQ`;
+    const rating = Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0
+      ? ` ${Number(business.ratingAverage).toFixed(1)}★ from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}.`
+      : "";
+    const description = String(business.description || "").trim()
+      ? String(business.description).trim().slice(0, 155)
+      : `View ${business.name}${business.city ? ` in ${business.city}` : ""}, contact the shop directly on WhatsApp and see its SwiftFind trust status.${rating}`;
+    return {
+      path: `/business/${slug}`,
+      title,
+      description,
+      heading: business.name,
+      type: "business",
+      business
+    };
+  });
+
+  const labelToSlug = new Map([
+    ...DIRECTORY_CATEGORIES.map((label) => [label, directorySlug(label)]),
+    ...Object.entries(CATEGORY_SEO_ALIASES)
+  ]);
+  const categoryLabels = new Map();
+  for (const business of published) {
+    if (!business.category) continue;
+    categoryLabels.set(business.category, directorySlug(business.category));
+    categoryLabels.set(business.category, CATEGORY_SEO_ALIASES[business.category] || directorySlug(business.category));
+    labelToSlug.set(business.category, CATEGORY_SEO_ALIASES[business.category] || directorySlug(business.category));
+  }
+  const cityLabels = new Map(DIRECTORY_CITIES.map((city) => [city, directorySlug(city)]));
+  for (const business of published) {
+    if (business.city) cityLabels.set(business.city, directorySlug(business.city));
+  }
+  const countryLabels = new Map(AFRICA_COUNTRIES.map((country) => [country, directorySlug(country)]));
+  for (const business of published) {
+    if (business.country) countryLabels.set(business.country, directorySlug(business.country));
+  }
+
+  const landingPaths = [...new Set(buildSitemapEntries(businesses).map((entry) => {
+    try {
+      return new URL(entry.loc).pathname;
+    } catch {
+      return "";
+    }
+  }))].filter((path) => path && path !== "/" && path !== "/services" && !path.startsWith("/business/"));
+
+  const landingPages = landingPaths.map((path) => {
+    const segments = path.split("/").filter(Boolean);
+    let country = "";
+    let city = "";
+    let category = "";
+    if (segments[0] === "country") {
+      country = slugLabelFromPath(segments[1], countryLabels);
+      if (segments[2] === "category") category = slugLabelFromPath(segments[3], labelToSlug);
+      else {
+        city = slugLabelFromPath(segments[2], cityLabels);
+        category = slugLabelFromPath(segments[3], labelToSlug);
+      }
+    } else if (segments[0] === "category") {
+      category = slugLabelFromPath(segments[1], labelToSlug);
+    } else if (segments.length === 1) {
+      city = slugLabelFromPath(segments[0], cityLabels);
+      if (!city) category = slugLabelFromPath(segments[0], labelToSlug);
+    } else if (segments.length === 2) {
+      if (slugLabelFromPath(segments[1], cityLabels)) {
+        category = slugLabelFromPath(segments[0], labelToSlug);
+        city = slugLabelFromPath(segments[1], cityLabels);
+      } else {
+        city = slugLabelFromPath(segments[0], cityLabels);
+        category = slugLabelFromPath(segments[1], labelToSlug);
+      }
+    }
+    const matched = published.filter((business) => {
+      if (country && business.country !== country) return false;
+      if (city && business.city !== city) return false;
+      if (category && business.category !== category) return false;
+      return true;
+    });
+    const place = [city, country].filter(Boolean).join(", ");
+    const subject = category ? `${category}${place ? ` in ${place}` : " across Africa"}` : place || "local businesses";
+    return {
+      path,
+      title: `Verified ${subject} | SwiftFind HQ`,
+      description: `Browse ${matched.length || "verified"} ${subject} on SwiftFind HQ. Compare shops, see trust badges and contact businesses directly on WhatsApp.`,
+      heading: `Verified ${subject}`,
+      type: "landing",
+      country,
+      city,
+      category,
+      businesses: matched.slice(0, 60)
+    };
+  });
+
+  return { businessPages, landingPages };
+}
+
 module.exports = {
   SITE_ORIGIN,
   AFRICA_COUNTRIES,
   directorySlug,
+  DIRECTORY_CITIES,
+  DIRECTORY_CATEGORIES,
+  CATEGORY_SEO_ALIASES,
   buildSitemapEntries,
-  buildSitemapXml
+  buildSitemapXml,
+  buildStaticSeoPages
 };

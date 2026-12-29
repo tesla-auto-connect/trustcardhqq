@@ -153,6 +153,31 @@ const CATEGORIES = [
   "Borehole Drilling & Water Treatment", "Tiles & Marble Installation"
 ];
 
+// Short SEO aliases for `/[category]/[city]` routes. The stored category names
+// stay unchanged so existing records and filters keep working.
+const CATEGORY_ROUTE_ALIASES = Object.freeze({
+  "fashion-designers": "Fashion Designer & Tailor",
+  "fashion-designer": "Fashion Designer & Tailor",
+  "auto-parts": "Auto Spare Parts & Accessories",
+  "auto-mechanics": "Auto Mechanic & Rewire",
+  "phones": "Phone & Laptop Repairs",
+  "phone-repairs": "Phone & Laptop Repairs",
+  "electronics": "Electronics & Gadgets",
+  "restaurants": "Restaurants & Food",
+  "food": "Restaurants & Food",
+  "salons": "Hair Salon & Barbing",
+  "hair-salons": "Hair Salon & Barbing",
+  "builders": "Building Materials & Plumbing",
+  "plumbers": "Building Materials & Plumbing",
+  "generators": "Generator Repair & Servicing",
+  "solar": "Solar & Inverter Sales",
+  "logistics": "Logistics, Dispatch & Haulage",
+  "printing": "Printing Press & Branding",
+  "pharmacies": "Pharmacy & Patent Medicine",
+  "supermarkets": "Supermarket & Provisions",
+  "photographers": "Photography & Videography"
+});
+
 let isSignupMode = true;
 let currentUser = null;
 let firebaseBusinesses = [];
@@ -178,6 +203,7 @@ let highlightedShopId = new URLSearchParams(window.location.search).get("biz")
   || "";
 let dashboardListingId = "";
 let latestOwnerListing = null;
+let ownerBusinessClaimed = false;
 let adminOutreachBusinesses = [];
 let adminOutreachLoaded = false;
 let adminOutreachLoading = false;
@@ -198,7 +224,7 @@ let topVerifiedExpiryTimer = null;
 let ownerListingUnsubscribe = null;
 let adminPlatformOverviewUnsubscribe = null;
 let adminBuyerRequestsUnsubscribe = null;
-const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu", "Worldwide"];
+const DIRECTORY_CITIES = ["Lagos", "Abuja", "Onitsha", "Nnewi", "Awka", "Enugu"];
 const TOP_VERIFIED_MONTHLY_NGN = 5000;
 const TOP_VERIFIED_AMOUNT_KOBO = TOP_VERIFIED_MONTHLY_NGN * 100;
 const TOP_VERIFIED_SLOTS_PER_MARKET = 3;
@@ -576,16 +602,14 @@ function renderPublicLinks(business) {
 }
 
 function businessVerificationUrl(business, vendorId = "", referralId = "") {
-  const slug = directorySlug(business?.name) || "profile";
   const id = vendorId || business?.id || business?.ownerUid || "";
   // `ref` credits the shop that referred this one, so it must never repeat the
   // business id: scanning your own card would otherwise refer yourself.
   const referrer = String(referralId || business?.referredBy || "").trim();
   const params = new URLSearchParams();
-  if (id) params.set("id", id);
   if (referrer && referrer !== id) params.set("ref", referrer);
   const query = params.toString();
-  return `https://swiftfindhq.com.ng/business/${slug}${query ? `?${query}` : ""}`;
+  return `${businessProfileUrl(business, true)}${query ? `?${query}` : ""}`;
 }
 
 function businessClaimUrl(business) {
@@ -855,6 +879,49 @@ function directorySlug(value) {
     .replace(/^-|-$/g, "");
 }
 
+function businessSlugFor(business) {
+  return String(business?.slug || "").trim() || directorySlug(business?.name) || "profile";
+}
+
+function businessProfilePath(business) {
+  return `/business/${businessSlugFor(business)}`;
+}
+
+function businessProfileUrl(business, absolute = false) {
+  const path = businessProfilePath(business);
+  return absolute ? `https://swiftfindhq.com.ng${path}` : path;
+}
+
+function isBusinessClaimed(business) {
+  return business?.is_claimed === true || business?.isClaimed === true ||
+    business?.claimed === true || Boolean(business?.ownerUid);
+}
+
+function businessCategoryCityPath(category, city) {
+  return `/${directorySlug(category)}/${directorySlug(city)}`;
+}
+
+// Keep legacy `?id=` links working while making `/business/[slug]` the URL that
+// is shared, indexed and stored in the browser history.
+function canonicalizeBusinessRoute(business) {
+  if (!business) return;
+  const desired = businessProfilePath(business);
+  const params = new URLSearchParams(window.location.search);
+  ["biz", "id", "shop", "business", "route"].forEach(key => params.delete(key));
+  const query = params.toString();
+  const target = `${desired}${query ? `?${query}` : ""}`;
+  if (window.location.pathname !== desired || window.location.search !== (query ? `?${query}` : "")) {
+    try {
+      window.history.replaceState(null, "", target);
+    } catch (error) {
+      console.warn("Could not clean the business profile URL:", error);
+    }
+  }
+  currentDirectoryRoute.businessSlug = businessSlugFor(business);
+  currentDirectoryRoute.businessId = business.id || "";
+  currentDirectoryRoute.legacyBusinessId = false;
+}
+
 function businessCountryLabel(business) {
   return countryName(business?.country || business?.addressCountry || "Nigeria");
 }
@@ -870,7 +937,9 @@ function matchAfricaCountry(slug) {
 }
 
 function matchDirectoryCategory(slug) {
-  return CATEGORIES.find(category => directorySlug(category) === String(slug || "").toLowerCase()) || "";
+  const needle = String(slug || "").toLowerCase();
+  return CATEGORY_ROUTE_ALIASES[needle] ||
+    CATEGORIES.find(category => directorySlug(category) === needle) || "";
 }
 
 // GitHub Pages serves 404.html for deep links, which bounces here as ?route=/deep/path.
@@ -889,6 +958,32 @@ function restoreSpaFallbackPath() {
   }
 }
 
+async function lookupDirectoryBusinessBySlug(slug) {
+  const cleanSlug = String(slug || "").trim().toLowerCase();
+  if (!cleanSlug) return null;
+  const indexed = await getDocs(query(collection(db, "businesses"), where("slug", "==", cleanSlug), limit(2)));
+  if (indexed.size === 1) {
+    const business = { id: indexed.docs[0].id, ...indexed.docs[0].data() };
+    return listingPhone(business) ? business : null;
+  }
+  if (indexed.size > 1) return null;
+  const allBusinesses = await getDocs(collection(db, "businesses"));
+  const all = allBusinesses.docs
+    .map(item => ({ id: item.id, ...item.data() }))
+    .filter(item => listingPhone(item));
+  const direct = all.filter(item => directorySlug(item.name) === cleanSlug);
+  if (direct.length === 1) return direct[0];
+  const suffixed = /^(.*)-(\d+)$/.exec(cleanSlug);
+  if (suffixed) {
+    const baseMatches = all
+      .filter(item => directorySlug(item.name) === suffixed[1])
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    const chosen = baseMatches[Number(suffixed[2]) - 1];
+    if (chosen) return chosen;
+  }
+  return null;
+}
+
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean);
   const params = new URLSearchParams(window.location.search);
@@ -899,24 +994,22 @@ function parseDirectoryRoute() {
     route.businessId = params.get("id") || "";
     return route;
   }
-  if (segments[0] === "business" && segments[1]) {
-    route.businessSlug = segments[1].toLowerCase();
+  if (segments[0] === "business") {
+    route.businessSlug = (segments[1] || "").toLowerCase();
     route.businessId = params.get("biz") || params.get("id") || params.get("shop") || params.get("business") || "";
+    route.legacyBusinessId = !route.businessSlug && Boolean(route.businessId);
     return route;
   }
 
-  async function lookupDirectoryBusinessBySlug(slug) {
-    const indexed = await getDocs(query(collection(db, "businesses"), where("slug", "==", slug), limit(2)));
-    if (indexed.size === 1) {
-      const business = { id: indexed.docs[0].id, ...indexed.docs[0].data() };
-      return listingPhone(business) ? business : null;
-    }
-    if (indexed.size > 1) return null;
-    const allBusinesses = await getDocs(collection(db, "businesses"));
-    const matches = allBusinesses.docs
-      .map(item => ({ id: item.id, ...item.data() }))
-      .filter(item => directorySlug(item.name) === slug && listingPhone(item));
-    return matches.length === 1 ? matches[0] : null;
+  // /fashion-designers/tema, /auto-parts/nnewi, /phones/lagos
+  const categoryAlias = CATEGORY_ROUTE_ALIASES[String(segments[0] || "").toLowerCase()];
+  if (categoryAlias && segments[1]) {
+    const cityName = knownCityNames().find(name => directorySlug(name) === segments[1].toLowerCase());
+    route.category = categoryAlias;
+    route.city = cityName || segments[1].replace(/-/g, " ").replace(/\b\w/g, char => char.toUpperCase());
+    route.state = stateForCity(route.city);
+    route.country = cityCountryLabel(route.city);
+    return route;
   }
 
   if (segments[0] === "category" && segments[1]) {
@@ -997,7 +1090,7 @@ function populateCountryOptions() {
   const current = countrySelect.value;
   const countries = new Set(AFRICA_COUNTRIES.map(country => country.name));
   firebaseBusinesses.forEach(business => countries.add(businessCountryLabel(business)));
-  countrySelect.innerHTML = '<option value="">All Countries (Worldwide)</option>';
+  countrySelect.innerHTML = '<option value="">Nigeria &amp; Africa · verified local businesses</option>';
   Array.from(countries).sort((a, b) => a.localeCompare(b)).forEach((country) => {
     const option = document.createElement("option");
     option.value = country;
@@ -1366,7 +1459,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   }
 
   const profileBusiness = businessSlug || reviewSlug
-    ? listedBusinesses.find(item => (businessId && item.id === businessId) || directorySlug(item.name) === (businessSlug || reviewSlug))
+    ? listedBusinesses.find(item => (businessId && item.id === businessId) || businessSlugFor(item) === (businessSlug || reviewSlug) || directorySlug(item.name) === (businessSlug || reviewSlug))
     : null;
   if (profileBusiness && businessSlug) {
     const location = businessMarketLabel(profileBusiness);
@@ -1385,10 +1478,10 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     : businessSlug || reviewSlug
       ? `View this business profile on Swift Find and contact the shop directly.`
       : countryLabel
-        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp across Africa.`
+        ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Featured spots still open. Chat with local businesses directly on WhatsApp across Africa.`
         : placeLabel
-          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Verified spots still open. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
-          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops, see open Top Verified spots and contact businesses directly.`;
+          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. ${slotSummary.remaining} of ${slotSummary.total} ★ Top Featured spots still open. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
+          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops, see open Top Featured spots and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) headingElement.textContent = heading;
@@ -1399,8 +1492,12 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const socialDescription = document.querySelector('meta[property="og:description"]');
   if (socialDescription) socialDescription.content = description;
   const socialUrl = document.querySelector('meta[property="og:url"]');
-  const canonicalId = (businessSlug || reviewSlug) && businessId ? `?id=${encodeURIComponent(businessId)}` : "";
-  const canonicalUrl = `https://swiftfindhq.com.ng${window.location.pathname}${canonicalId}`;
+  const canonicalPath = profileBusiness && businessSlug
+    ? businessProfilePath(profileBusiness)
+    : reviewSlug && profileBusiness
+      ? `/review/${businessSlugFor(profileBusiness)}`
+      : window.location.pathname;
+  const canonicalUrl = `https://swiftfindhq.com.ng${canonicalPath}`;
   if (socialUrl) socialUrl.content = canonicalUrl;
   const canonical = document.querySelector('link[rel="canonical"]');
   if (canonical) canonical.href = canonicalUrl;
@@ -1426,7 +1523,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const localBusinesses = (businessForSchema ? [businessForSchema] : listedBusinesses)
     .filter(business => business.name)
     .map(business => {
-      const businessUrl = `https://swiftfindhq.com.ng/business/${directorySlug(business.name) || "profile"}${business.id ? `?id=${encodeURIComponent(business.id)}` : ""}`;
+      const businessUrl = businessProfileUrl(business, true);
       const city = businessCityLabel(business);
       const level = businessVerificationLevel(business);
       const phone = formatWhatsApp(business.whatsapp || business.phone);
@@ -1549,8 +1646,10 @@ function initializeDirectoryRouting() {
   populateCountryOptions();
   applyDirectoryRoute(parseDirectoryRoute());
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
-  document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
+  const isServicesRoute = window.location.pathname === "/services";
+  document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute || isServicesRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
+  document.getElementById("view-services")?.classList.toggle("hidden", !isServicesRoute);
   updateDirectoryMetadata();
   if (new URLSearchParams(window.location.search).get("request") === "1" &&
     (currentDirectoryRoute.city || currentDirectoryRoute.category)) {
@@ -1581,6 +1680,7 @@ document.addEventListener("click", event => {
     pathSegments[0] === "state" ||
     pathSegments[0] === "business" ||
     pathSegments[0] === "review" ||
+    pathSegments[0] === "services" ||
     DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
   if (!isDirectoryRoute) return;
   event.preventDefault();
@@ -1860,7 +1960,7 @@ if (document.readyState === "loading") {
 }
 
 window.showView = (v) => {
-  ["home", "auth", "dashboard", "feed"].forEach(id => {
+  ["home", "auth", "dashboard", "feed", "services"].forEach(id => {
     const el = document.getElementById("view-" + id);
     if (el) el.classList.add("hidden");
   });
@@ -1878,6 +1978,11 @@ window.showView = (v) => {
       : "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition";
     directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
     feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
+  }
+  if (v === "services") {
+    document.title = "Vendor Services | SwiftFind HQ";
+    document.querySelector('meta[name="description"]')?.setAttribute("content", "Optional vendor services from SwiftFind HQ: business websites, Google Maps and WhatsApp catalog setup, and physical shop verification across Nigeria and Africa.");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   }
   if (v === "feed") {
     attachProductFeedHandlers();
@@ -2057,6 +2162,7 @@ async function loadUserDashboard() {
   ownerListingUnsubscribe = onSnapshot(ownerRef, (listingSnap) => {
     if (!listingSnap.exists()) return;
     const listing = listingSnap.data();
+    ownerBusinessClaimed = isBusinessClaimed(listing);
     const referralCountEl = document.getElementById("owner-referral-count");
     const referralPanel = document.getElementById("referral-reward-panel");
     const claimButton = document.getElementById("claim-referral-reward");
@@ -2080,11 +2186,11 @@ async function loadUserDashboard() {
     applyBadgeFieldLocks(listing);
     const upgradeButton = document.getElementById("upgrade-btn");
     if (upgradeButton) {
-      upgradeButton.textContent = isTopVerifiedActive(listing)
-        ? "★ Top Verified · renew after expiry"
-        : listing.topVerifiedPaymentStatus === "paid"
-          ? "Renew ★ Top Verified"
-          : "Upgrade to ★ Top Verified";
+      upgradeButton.textContent = isFeaturedActive(listing)
+        ? "★ Top Featured · renew after expiry"
+        : listing.topFeaturedPaymentStatus === "paid"
+          ? "Renew ★ Top Featured"
+          : "Upgrade to ★ Top Featured";
     }
   }, (err) => console.warn("Could not refresh owner dashboard metrics:", err));
   const claimRequestRaw = localStorage.getItem("swiftfind_claim_request");
@@ -2099,6 +2205,7 @@ async function loadUserDashboard() {
   }
   dashboardListingId = snap.exists() ? currentUser.uid : "";
   const initialListing = snap.exists() ? snap.data() : null;
+  ownerBusinessClaimed = isBusinessClaimed(initialListing);
   setDashboardMetric("owner-profile-views-count", initialListing?.profile_views ?? initialListing?.profileViews);
   setDashboardMetric("owner-inquiries-count", initialListing?.buyer_inquiries ?? initialListing?.buyerInquiries ?? initialListing?.inquiriesCount);
   setDashboardMetric("owner-whatsapp-clicks-count", initialListing?.whatsapp_clicks ?? initialListing?.whatsappClicks);
@@ -2891,8 +2998,8 @@ function renderClaimBillingState(business) {
   const heading = document.getElementById("claim-activate-heading");
   const note = document.getElementById("claim-activate-note");
   const step = document.getElementById("claim-activate-step");
-  const active = isTopVerifiedActive(business);
   const admin = isAuthorizedAdmin(currentUser);
+  const active = admin ? isTopVerifiedActive(business) : isFeaturedActive(business);
   const type = verificationTypeOf(business);
   const requirements = verificationRequirements(business, type);
   const missing = requirements.filter(requirement => !requirement.ok);
@@ -2900,7 +3007,7 @@ function renderClaimBillingState(business) {
   if (step) {
     step.textContent = admin
       ? "Admin · verify free"
-      : active ? "Step 3 · Badge active" : "Step 3 · Optional activation";
+      : active ? "Step 3 · Featured placement active" : "Step 3 · Optional featured placement";
   }
   button.disabled = active && !admin;
   button.classList.toggle("opacity-60", active && !admin);
@@ -2912,13 +3019,13 @@ function renderClaimBillingState(business) {
       : "Verify this business free (Admin · ₦0)";
     if (note) note.textContent = "Admin access bypasses Paystack entirely. The badge is granted for 30 days at ₦0.";
   } else if (active) {
-    if (heading) heading.textContent = "Your badge is live";
-    button.textContent = `Badge active until ${badgeExpiryLabel(business)}`;
-    if (note) note.textContent = "Paid, activated and stamped on your Trust Card automatically. Renew from here once the expiry date passes.";
+    if (heading) heading.textContent = "Your featured placement is live";
+    button.textContent = "★ Top Featured Placement active";
+    if (note) note.textContent = "Paid and live for 30 days. Verification remains an admin review and is never bought with this payment.";
   } else {
-    if (heading) heading.textContent = "Unlock what you already built";
-    button.textContent = "Activate Verified Badge (₦5,000)";
-    if (note) note.textContent = "₦5,000 for 30 days · Paystack card checkout · the badge activates the moment payment succeeds";
+    if (heading) heading.textContent = "Get seen above standard listings";
+    button.textContent = "Get ★ Top Featured Placement (₦5,000)";
+    if (note) note.textContent = "₦5,000 for 30 days · Paystack card checkout · placement activates after payment. Verified status stays admin-approved.";
   }
 
   const list = document.getElementById("claim-verify-requirements");
@@ -3048,14 +3155,7 @@ window.activateVerifiedBadgeFromPreview = async () => {
     }
     return;
   }
-  const type = verificationTypeOf(business);
-  const missing = missingVerificationRequirements(business, type);
   await window.openVerifyModal();
-  if (missing.length) {
-    say(`${verificationTypeOptionLabel(type)} still needs your ${missing.map(item => item.label.toLowerCase()).join(", ")} — your free profile stays live in the meantime.`);
-    document.getElementById(missing[0].field)?.focus();
-    return;
-  }
   say("Opening secure Paystack checkout…", "success");
   await window.startTopVerifiedCheckout();
 };
@@ -3174,15 +3274,23 @@ function openExternalUrl(url) {
 }
 
 function isTopVerifiedActive(business, now = Date.now()) {
-  if (business.isTopVerified !== true && business.top_verified !== true) return false;
+  if (business?.is_verified === true || business?.isVerified === true) {
+    const adminExpiry = firstLedgerMillis(business, ["verifiedUntil", "verifiedExpiresAt", "badgeExpiresAt", "badge_expires_at"]);
+    return !Number.isFinite(adminExpiry) || adminExpiry > now;
+  }
+  if (business?.isTopVerified !== true && business?.top_verified !== true) return false;
   const expiry = business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at;
   if (expiry === undefined || expiry === null) return false;
   return ledgerMillis(expiry) > now;
 }
 
+function isVerifiedBusiness(business, now = Date.now()) {
+  return isTopVerifiedActive(business, now);
+}
+
 function isFeaturedActive(business, now = Date.now()) {
-  if (business?.featured !== true && business?.isFeatured !== true) return false;
-  const expiry = firstLedgerMillis(business, ["featuredUntil", "featuredExpiresAt"]);
+  if (business?.is_featured !== true && business?.isFeatured !== true && business?.featured !== true) return false;
+  const expiry = firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"]);
   return !Number.isFinite(expiry) || expiry > now;
 }
 
@@ -3229,11 +3337,18 @@ function knownCityNames() {
   return Array.from(names).sort((a, b) => a.localeCompare(b));
 }
 
+function cityCountryLabel(city) {
+  const needle = directorySlug(city);
+  if (!needle) return "";
+  const match = firebaseBusinesses.find(business => directorySlug(businessCityLabel(business)) === needle);
+  return match ? businessCountryLabel(match) : "Nigeria";
+}
+
 function topVerifiedSlotSummary(businesses, { city = "", state = "", category = "" } = {}) {
   const cityNeedle = String(city || "").toLowerCase();
   const stateNeedle = String(state || "").toLowerCase();
   const claimed = businesses.filter((business) => {
-    if (!isTopVerifiedActive(business)) return false;
+    if (!isFeaturedActive(business)) return false;
     if (category && business.category !== category) return false;
     if (cityNeedle && businessCityLabel(business).toLowerCase() !== cityNeedle) return false;
     if (stateNeedle && businessStateLabel(business).toLowerCase() !== stateNeedle) return false;
@@ -3250,7 +3365,7 @@ function updateScarcityBanner(businesses) {
   const city = route.city || "";
   const state = route.state || "";
   const category = route.category || "";
-  const onProfile = Boolean(route.businessSlug || route.reviewSlug);
+  const onProfile = Boolean(route.businessSlug || route.reviewSlug || route.businessId);
   const locationLabel = city || state || "";
   if (onProfile || !locationLabel) {
     banner.classList.add("hidden");
@@ -3262,12 +3377,12 @@ function updateScarcityBanner(businesses) {
   const copy = document.getElementById("scarcity-banner-copy");
   const dots = document.getElementById("scarcity-banner-dots");
   if (headline) {
-    headline.textContent = `${summary.claimed} of ${summary.total} Top Verified Spots Claimed — ${summary.remaining} Spot${summary.remaining === 1 ? "" : "s"} Left`;
+    headline.textContent = `${summary.claimed} of ${summary.total} Top Featured Spots Claimed — ${summary.remaining} Spot${summary.remaining === 1 ? "" : "s"} Left`;
   }
   if (copy) {
     copy.textContent = summary.remaining > 0
-      ? `Only ${summary.total} ★ Top Verified slots exist for ${scope}. Claimed shops get first place and every buyer request routed to them.`
-      : `All ${summary.total} ★ Top Verified slots for ${scope} are taken. The next opening is announced to the waiting list first.`;
+      ? `Only ${summary.total} ★ Top Featured slots exist for ${scope}. Claimed shops get first place and every buyer request routed to them.`
+      : `All ${summary.total} ★ Top Featured slots for ${scope} are taken. The next opening is announced to the waiting list first.`;
   }
   if (dots) {
     dots.innerHTML = Array.from({ length: summary.total }, (_, index) => {
@@ -3280,8 +3395,11 @@ function updateScarcityBanner(businesses) {
 }
 
 function ownerBadgeStatusLabel(business) {
-  if (isTopVerifiedActive(business)) return "Active ★ Top Verified";
-  if (business?.topVerifiedPaymentStatus === "paid") return "Badge lapsed · renew to relist at the top";
+  if (isVerifiedBusiness(business)) return "Verified · Admin Approved";
+  if (isFeaturedActive(business)) return "★ Top Featured Placement";
+  if (business?.topFeaturedPaymentStatus === "paid" || business?.topVerifiedPaymentStatus === "paid") {
+    return "Featured placement lapsed · renew to relist at the top";
+  }
   return "Standard Free Listing";
 }
 
@@ -3392,7 +3510,7 @@ function renderAdminListingReports() {
             ${report.note ? `<p class="mt-1 text-[11px] text-slate-700">${escapeHtml(report.note)}</p>` : ""}
             <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(createdLabel)} · status: ${escapeHtml(status)}</p>
             <div class="mt-2 flex flex-wrap gap-2">
-              ${business?.id ? `<a href="/business/${directorySlug(business.name)}?id=${encodeURIComponent(business.id)}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">View listing</a>` : ""}
+              ${business?.id ? `<a href="${escapeHtml(businessProfilePath(business))}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">View listing</a>` : ""}
               ${isNew
                 ? `<button type="button" data-admin-report-action="reviewed" data-admin-report-id="${escapeHtml(report.id)}" class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white">Mark Reviewed</button>
                    <button type="button" data-admin-report-action="dismissed" data-admin-report-id="${escapeHtml(report.id)}" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Dismiss</button>`
@@ -3525,7 +3643,8 @@ function renderAdminRevenueOverview() {
   const claimedShops = adminBusinesses.filter(business => Boolean(
     business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
   )).length;
-  const activeTopVerified = adminBusinesses.filter(business => isTopVerifiedActive(business)).length;
+  const activeVerified = adminBusinesses.filter(business => isVerifiedBusiness(business)).length;
+  const activeFeatured = adminBusinesses.filter(business => isFeaturedActive(business)).length;
   const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
   const buyerRequests = Math.max(
     Number(adminPlatformOverview.total_buyer_requests || 0),
@@ -3537,8 +3656,8 @@ function renderAdminRevenueOverview() {
   );
   setText("admin-stat-total-listings", totalListings.toLocaleString("en-NG"));
   setText("admin-stat-claimed-shops", claimedShops.toLocaleString("en-NG"));
-  setText("admin-stat-active-verified", activeTopVerified.toLocaleString("en-NG"));
-  setText("admin-stat-mrr", `₦${(activeTopVerified * TOP_VERIFIED_MONTHLY_NGN).toLocaleString("en-NG")}/mo`);
+  setText("admin-stat-active-verified", activeVerified.toLocaleString("en-NG"));
+  setText("admin-stat-mrr", `₦${(activeFeatured * TOP_VERIFIED_MONTHLY_NGN).toLocaleString("en-NG")}/mo`);
   setText("admin-stat-pending-outreach", pendingOutreach.toLocaleString("en-NG"));
   setText("admin-stat-buyer-leads", buyerLeads.toLocaleString("en-NG"));
   setText("admin-stat-buyer-requests", buyerRequests.toLocaleString("en-NG"));
@@ -3601,17 +3720,19 @@ function renderAdminControlCenter() {
     .sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
   businessesContainer.innerHTML = matches.length
     ? matches.map(business => {
-        const active = isTopVerifiedActive(business);
+        const active = isVerifiedBusiness(business);
+        const featured = isFeaturedActive(business);
         const expiry = timestampMillis(business.verifiedUntil ?? business.verifiedExpiresAt ?? business.badgeExpiresAt ?? business.badge_expires_at);
-        let expiryLabel = "No active expiry";
-        if (active && Number.isFinite(expiry)) {
-          const remaining = Math.max(0, expiry - Date.now());
+        const featuredExpiry = firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"]);
+        const remainingLabel = (millis) => {
+          if (!Number.isFinite(millis)) return "No active expiry";
+          const remaining = Math.max(0, millis - Date.now());
           const days = Math.floor(remaining / 86400000);
           const hours = Math.floor((remaining % 86400000) / 3600000);
-          expiryLabel = `${days}d ${hours}h remaining`;
-        } else if (business.isTopVerified === true && Number.isFinite(expiry)) {
-          expiryLabel = "Expired";
-        }
+          return `${days}d ${hours}h remaining`;
+        };
+        const expiryLabel = remainingLabel(expiry);
+        const featuredLabel = remainingLabel(featuredExpiry);
         const views = Number(business.profile_views ?? business.profileViews ?? 0);
         const inquiries = Number(business.buyer_inquiries ?? business.buyerInquiries ?? 0);
         const level = businessVerificationLevel({ ...business, verified: active });
@@ -3622,11 +3743,12 @@ function renderAdminControlCenter() {
                 <p class="text-xs font-bold text-slate-900">${escapeHtml(business.name || "Unnamed business")}</p>
                 <p class="mt-1 text-[11px] text-slate-500">${escapeHtml(business.hub || business.city || "Location unavailable")} · ${escapeHtml(business.category || "Category unavailable")}</p>
                 <p class="mt-1 text-[11px] font-semibold text-slate-600">&#128065; ${views} profile views · &#128172; ${inquiries} buyer inquiries · ${escapeHtml(verificationLevelLabel(level))}</p>
-                <p class="mt-1 text-[11px] font-semibold ${active ? "text-amber-700" : "text-slate-500"}">${active ? "★ Top Verified" : business.isTopVerified === true ? "Badge expired" : "Not Top Verified"} · ${escapeHtml(expiryLabel)} · ${Number(business.referralCount || 0)} referrals</p>
+                <p class="mt-1 text-[11px] font-semibold ${active ? "text-emerald-700" : "text-slate-500"}">${active ? "✔ Admin Verified" : "Not verified"} · ${escapeHtml(expiryLabel)}</p>
+                <p class="mt-1 text-[11px] font-semibold ${featured ? "text-indigo-700" : "text-slate-500"}">${featured ? "★ Top Featured" : "Not featured"} · ${escapeHtml(featuredLabel)} · ${Number(business.referralCount || 0)} referrals</p>
               </div>
               <div class="flex shrink-0 flex-wrap gap-2">
-                <button type="button" data-admin-badge-action="activate" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-white hover:bg-amber-600">${active ? "Renew 30-Day ★ Top Verified" : "Activate 30-Day ★ Top Verified"}</button>
-                ${active ? `<button type="button" data-admin-badge-action="revoke" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700">Revoke Badge</button>` : ""}
+                <button type="button" data-admin-badge-action="${active ? "revoke" : "activate"}" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg ${active ? "bg-red-600 hover:bg-red-700" : "bg-emerald-600 hover:bg-emerald-700"} px-3 py-2 text-xs font-bold text-white">${active ? "Remove Verification" : "Verify (Admin)"}</button>
+                <button type="button" data-admin-feature-action="${featured ? "unfeature" : "feature"}" data-admin-business-id="${escapeHtml(business.id)}" class="rounded-lg ${featured ? "border border-indigo-300 bg-white text-indigo-800" : "bg-indigo-600 text-white"} px-3 py-2 text-xs font-bold">${featured ? "Remove Featured" : "Make Featured"}</button>
               </div>
             </div>
           </article>
@@ -3697,6 +3819,19 @@ function startAdminControlCenter() {
         return;
       }
 
+      const featureButton = event.target.closest("[data-admin-feature-action]");
+      if (featureButton) {
+        featureButton.disabled = true;
+        try {
+          await adminSetFeaturedPlacement(featureButton.dataset.adminBusinessId, featureButton.dataset.adminFeatureAction === "feature");
+          await reloadDirectoryListing(doc(db, "businesses", featureButton.dataset.adminBusinessId));
+        } catch (err) {
+          showToast("Could Not Update Featured Placement", err.message, "error");
+          featureButton.disabled = false;
+        }
+        return;
+      }
+
       const badgeButton = event.target.closest("[data-admin-badge-action]");
       if (!badgeButton) return;
       const businessId = badgeButton.dataset.adminBusinessId;
@@ -3721,6 +3856,8 @@ function startAdminControlCenter() {
           await adminGrantVerifiedBadge(businessId);
         } else {
           await updateDoc(doc(db, "businesses", businessId), {
+            is_verified: false,
+            isVerified: false,
             isTopVerified: false,
             verified: false,
             verifiedBadge: false,
@@ -3944,17 +4081,19 @@ window.renderLiveDirectory = () => {
       description: b.description || b.desc || "",
       photo: b.photo || b.photoUrl || b.image || "",
       whatsapp: b.whatsapp || b.phone || "",
-      verified: isTopVerifiedActive(b)
+      verified: isVerifiedBusiness(b)
     }));
   const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(listingPhone(b)));
   scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
-  const profileBusiness = currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
+  const profileBusiness = (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId)
     ? directoryBusinesses.find(b =>
         (currentDirectoryRoute.businessId && b.id === currentDirectoryRoute.businessId) ||
+        businessSlugFor(b) === (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug) ||
         directorySlug(b.name) === (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug)
       )
     : null;
+  if (profileBusiness && currentDirectoryRoute.businessSlug) canonicalizeBusinessRoute(profileBusiness);
   const routeSlug = currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug;
   if (routeSlug && !profileBusiness && routeBusinessLookupKey !== routeSlug) {
     routeBusinessLookupKey = routeSlug;
@@ -3978,16 +4117,16 @@ window.renderLiveDirectory = () => {
   const routeCountry = currentDirectoryRoute.country || "";
   const filtered = directoryBusinesses
     .filter(b =>
-      currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug
+      currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId
         ? b === profileBusiness
-        : (!q || (b.name + b.category + b.description + b.address).toLowerCase().includes(q)) &&
+        : (!q || `${b.name} ${b.category} ${b.description} ${b.address} ${(productSearchIndex.get(b.id) || []).join(" ")}`.toLowerCase().includes(q)) &&
           (!routeCountry || businessCountryLabel(b).toLowerCase() === routeCountry.toLowerCase()) &&
           (!hub || businessCityLabel(b) === hub || directorySlug(businessCityLabel(b)) === directorySlug(hub)) &&
           (!routeState || businessStateLabel(b) === routeState) &&
           (!cat || b.category === cat)
     )
     .sort((a, b) => Number(isFeaturedActive(b)) - Number(isFeaturedActive(a)) ||
-      Number(b.verified === true) - Number(a.verified === true));
+      Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
   updateDirectoryMetadata(filtered);
   updateScarcityBanner(directoryBusinesses);
   if (currentDirectoryRoute.businessSlug && profileBusiness?.id) {
@@ -4005,7 +4144,9 @@ window.renderLiveDirectory = () => {
 
   const grid = document.getElementById("directory-grid");
   if (!grid) return;
-  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(currentDirectoryRoute.reviewSlug));
+  const onServicesRoute = window.location.pathname === "/services";
+  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(currentDirectoryRoute.reviewSlug) || onServicesRoute);
+  document.getElementById("view-services")?.classList.toggle("hidden", !onServicesRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !currentDirectoryRoute.reviewSlug);
   if (currentDirectoryRoute.reviewSlug) renderReviewRoute(profileBusiness);
   if (!grid.dataset.inquiryHandlersAttached) {
@@ -4059,6 +4200,7 @@ window.renderLiveDirectory = () => {
     });
     grid.dataset.inquiryHandlersAttached = "true";
   }
+  if (isProfileRoute && profileBusiness) loadProfileProducts(profileBusiness);
   const loadMoreButton = document.getElementById("load-more-btn");
   if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !hasMoreBusinesses);
 
@@ -4068,33 +4210,34 @@ window.renderLiveDirectory = () => {
   }
 
   grid.innerHTML = filtered.map(b => {
-    const profileSlug = directorySlug(b.name) || "profile";
-    const profileHref = `/business/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
-    const reviewHref = `/review/${profileSlug}${b.id ? `?id=${encodeURIComponent(b.id)}` : ""}`;
+    const profileHref = businessProfilePath(b);
+    const reviewHref = `/review/${businessSlugFor(b)}`;
     const rating = Number(b.ratingAverage) > 0
       ? `<span class="text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}</span> <span class="text-slate-500">(${Number(b.reviewCount || 0)} reviews)</span>`
       : `<span class="text-slate-500">No reviews yet</span>`;
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
     const escrowDisabled = trustState === TRUST_STATES.SUSPENDED;
+    const cardFeatured = isFeaturedActive(b);
     // One verified flag for the whole card: the stored `verified` field can lag
     // behind an admin grant, while the ledger state is what buyers trust.
-    const cardVerified = Boolean(b.verified) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
+    const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
     return `
-    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
+    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : cardFeatured ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
       <div class="p-4">
         <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
           <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
           <span class="flex items-center gap-1 shrink-0">
-            ${isFeaturedActive(b) ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-indigo-600 text-white">★ Featured</span>` : ''}
+            ${!isBusinessClaimed(b) ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200" title="The owner has not claimed this listing yet">Unclaimed Listing</span>` : ''}
+            ${isFeaturedActive(b) ? `<span class="text-[11px] font-extrabold px-2.5 py-0.5 rounded-full bg-amber-500 text-white">★ Top Featured</span>` : ''}
             ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Top Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
             <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200" title="Buyers can pay through SwiftFind Escrow">🛡️ Escrow</span>
           </span>
         </div>
         <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${escapeHtml(b.name)}</a></h3>
         ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!b.ownerUid ? "Claim This Business" : "Own this shop? Claim &amp; Verify"}</button>`
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!isBusinessClaimed(b) ? "Claim &amp; Verify" : "Own this shop? Claim &amp; Verify"}</button>`
           : ""}
         <p class="mt-1 text-xs">${rating}</p>
         ${renderTrustLedger(b, { compact: true })}
@@ -4106,7 +4249,7 @@ window.renderLiveDirectory = () => {
           <div>${escapeHtml(b.hours)}</div>
         </div>
       </div>
-      ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}` : ""}
+      ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="px-4 pb-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>` : ""}
       ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
         ? `<div class="px-4 pb-2"><button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-2.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button></div>`
         : ""}
@@ -4485,48 +4628,35 @@ if (firebaseBusinesses && firebaseBusinesses.length) window.renderLiveDirectory(
 async function activateSelfServeBadge(paidReference) {
   const businessRef = await resolveOwnerBusinessRef();
   const snapshot = await getDoc(businessRef);
-  if (!snapshot.exists()) throw new Error("Your business profile could not be found for badge activation.");
+  if (!snapshot.exists()) throw new Error("Your business profile could not be found for featured placement.");
   const business = snapshot.data();
   const now = Date.now();
-  // The paid subscription carries the badge window, so the badge can never
-  // outlive the payment it was bought with.
   const subscriptionSnap = paidReference
     ? await getDoc(doc(db, "paystack_subscriptions", paidReference))
     : null;
   const paidUntil = subscriptionSnap?.exists?.()
-    ? ledgerMillis(subscriptionSnap.data().badgeExpiresAt)
+    ? ledgerMillis(subscriptionSnap.data().featuredExpiresAt || subscriptionSnap.data().badgeExpiresAt)
     : NaN;
   const expiresAtMs = Math.min(
     Number.isFinite(paidUntil) ? paidUntil : now + TOP_VERIFIED_DAYS_MS,
     now + TOP_VERIFIED_DAYS_MS
   );
   if (expiresAtMs <= now) {
-    throw new Error("This payment reference has already covered its badge period. Contact support if you were charged twice.");
+    throw new Error("This payment reference has already covered its featured period. Contact support if you were charged twice.");
   }
   const expiresAt = Timestamp.fromMillis(expiresAtMs);
-  const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
   await updateDoc(businessRef, {
-    isTopVerified: true,
-    verified: true,
-    verifiedBadge: true,
-    tier1Verified: true,
-    verifiedSince: business.verifiedSince || business.verifiedAt || Timestamp.fromMillis(now),
-    verifiedAt: Timestamp.fromMillis(now),
-    verifiedUntil: expiresAt,
-    verifiedExpiresAt: expiresAt,
-    badgeExpiresAt: expiresAt,
-    badge_expires_at: expiresAt,
-    verification_level: tier2 ? "tier_2" : "tier_1",
-    verificationLevel: tier2 ? "tier_2" : "tier_1",
-    top_verified: true,
-    verifiedTier: "top_verified",
-    verification_type: verificationTypeOf(business),
-    cacVerified: verificationTypeOf(business) === VERIFICATION_TYPES.CAC,
-    topVerifiedPaymentReference: paidReference,
-    topVerifiedPaymentStatus: "paid",
-    topVerifiedPaymentAt: serverTimestamp(),
+    is_featured: true,
+    isFeatured: true,
+    featured: true,
+    featuredAt: Timestamp.fromMillis(now),
+    featured_expires_at: expiresAt,
+    featuredUntil: expiresAt,
+    featuredExpiresAt: expiresAt,
+    topFeaturedPaymentReference: paidReference,
+    topFeaturedPaymentStatus: "paid",
+    topFeaturedPaymentAt: serverTimestamp(),
     paystackSubscriptionStatus: "active",
-    trust_status: "verified",
     updatedAt: serverTimestamp()
   });
   await reloadDirectoryListing(businessRef);
@@ -4535,6 +4665,27 @@ async function activateSelfServeBadge(paidReference) {
 // Admins verify a shop for ₦0 from the dashboard or the control center. This
 // never opens Paystack and never writes paystack_subscriptions; firestore.rules
 // lets the admin branch of the businesses update rule carry the badge fields.
+async function adminSetFeaturedPlacement(businessId, featured) {
+  if (!isAuthorizedAdmin(currentUser)) throw new Error("Admin access only.");
+  if (!businessId) throw new Error("Choose a business first.");
+  const now = Date.now();
+  const expiresAt = Timestamp.fromMillis(featured ? now + TOP_VERIFIED_DAYS_MS : now);
+  await updateDoc(doc(db, "businesses", businessId), {
+    is_featured: featured,
+    isFeatured: featured,
+    featured,
+    featured_expires_at: expiresAt,
+    featuredUntil: expiresAt,
+    featuredExpiresAt: expiresAt,
+    topFeaturedPaymentStatus: featured ? "admin_grant" : "revoked",
+    topFeaturedPaymentAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  });
+  showToast(featured ? "Featured Placement On" : "Featured Placement Off", featured
+    ? "The shop now sorts above non-featured listings in its category and city."
+    : "The shop is back in the standard listing order.");
+}
+
 async function adminGrantVerifiedBadge(target) {
   if (!isAuthorizedAdmin(currentUser)) throw new Error("Admin access only.");
   const businessRef = typeof target === "string"
@@ -4552,6 +4703,8 @@ async function adminGrantVerifiedBadge(target) {
   const expiresAt = Timestamp.fromMillis(now + TOP_VERIFIED_DAYS_MS);
   const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
   await updateDoc(businessRef, {
+    is_verified: true,
+    isVerified: true,
     isTopVerified: true,
     top_verified: true,
     verified: true,
@@ -4605,7 +4758,8 @@ async function saveTopVerifiedSubscription(response, fallbackReference) {
       paymentChannel: String(response?.channel || ""),
       createdAt: serverTimestamp(),
       paidAt: serverTimestamp(),
-      badgeExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000)
+      badgeExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000),
+      featuredExpiresAt: Timestamp.fromMillis(Date.now() + 30 * 24 * 60 * 60 * 1000)
     });
   }
   await activateSelfServeBadge(paidReference);
@@ -4630,21 +4784,13 @@ window.openVerifyModal = async () => {
     }
     return;
   }
-  if (isTopVerifiedActive(business)) {
+  if (isFeaturedActive(business)) {
     if (feedback) {
-      feedback.textContent = `Your Gold ★ Top Verified badge is live until ${badgeExpiryLabel(business)}. Nothing else to pay — renew after it expires.`;
+      feedback.textContent = `Your ★ Top Featured Placement is live until ${new Date(firstLedgerMillis(business, ["featured_expires_at", "featuredUntil", "featuredExpiresAt"])).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}. Nothing else to pay — renew after it expires.`;
       feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-emerald-50 border border-emerald-200 text-emerald-800";
       feedback.classList.remove("hidden");
     }
     return;
-  }
-  if (!isBadgeVerificationEligible(business)) {
-    const missing = missingVerificationRequirements(business);
-    if (feedback) {
-      feedback.textContent = `${verificationTypeOptionLabel(verificationTypeOf(business))} needs your ${missing.map(item => item.label.toLowerCase()).join(", ")} before checkout.`;
-      feedback.className = "mt-3 text-xs font-semibold rounded-lg px-3 py-2 text-center bg-amber-50 border border-amber-200 text-amber-800";
-      feedback.classList.remove("hidden");
-    }
   }
 };
 window.closeVerifyModal = () => document.getElementById("verify-modal").classList.add("hidden");
@@ -4691,12 +4837,11 @@ window.startTopVerifiedCheckout = async () => {
     }
     return;
   }
-  if (!await ensureTierOneEligibility()) return;
   const business = await loadOwnListing();
-  if (business && isTopVerifiedActive(business)) {
+  if (business && isFeaturedActive(business)) {
     showToast(
-      "Badge Already Active",
-      `Your Gold ★ Top Verified badge runs until ${badgeExpiryLabel(business)}. You can renew it after it expires.`,
+      "Featured Placement Active",
+      "Your Top Featured Placement is already live. You can renew it after it expires.",
       "warning"
     );
     return;
@@ -5137,31 +5282,23 @@ window.claimReferralReward = async () => {
     await updateDoc(businessRef, {
       referralRewardsClaimed: rewardsClaimed + 1,
       claimableReferrals: claimableReferrals - REFERRALS_PER_REWARD,
-      isTopVerified: true,
-      top_verified: true,
-      verifiedTier: "top_verified",
-      verified: true,
-      verifiedBadge: true,
-      verifiedAt,
-      verifiedUntil,
-      verifiedExpiresAt: verifiedUntil,
-      badgeExpiresAt: verifiedUntil,
-      badge_expires_at: verifiedUntil,
-      tier1Verified: true,
-      tier1VerificationEligible: true,
-      tier1VerifiedAt: verifiedAt,
-      tier1VerificationPending: false,
-      verification_level: verificationLevel,
-      verificationLevel
+      is_featured: true,
+      isFeatured: true,
+      featured: true,
+      featuredAt: verifiedAt,
+      featured_expires_at: verifiedUntil,
+      featuredUntil: verifiedUntil,
+      featuredExpiresAt: verifiedUntil,
+      topFeaturedPaymentStatus: "referral_reward"
     });
-    showToast("Free Badge Activated", "Your referral reward is active for 30 days.");
+    showToast("Free Featured Placement Activated", "Your referral reward gives 30 days of Top Featured placement. Verification is still reviewed by an admin.");
     await loadUserDashboard();
   } catch (err) {
     showToast("Could Not Claim Reward", err.message, "error");
   } finally {
     if (button) {
       button.disabled = false;
-      button.textContent = "Claim Free 30-Day ★ Top Verified Badge";
+      button.textContent = "Claim Free 30-Day ★ Top Featured Placement";
     }
   }
 };
@@ -5208,7 +5345,7 @@ window.sendThreeDayGmail = async function (bizId, bizName, ownerEmail) {
 // ---------------------------------------------------------------------------
 
 const OUTREACH_TABS = [
-  { id: "uncontacted", label: "Uncontacted", statuses: ["uncontacted", "pending"] },
+  { id: "uncontacted", label: "Ready to Outreach", statuses: ["uncontacted", "pending"] },
   { id: "contacted", label: "Contacted", statuses: ["contacted", "followed_up"] },
   { id: "claimed", label: "Claimed", statuses: ["claimed"] }
 ];
@@ -5369,7 +5506,9 @@ window.refreshAdminOutreachQueue = async function () {
       const data = item.data();
       rows.set(item.id, { id: item.id, ...data, outreachStage: normalizeOutreachStatus(data.outreachStatus) });
     }));
-    adminOutreachRows = Array.from(rows.values());
+    adminOutreachRows = Array.from(rows.values()).sort((a, b) =>
+      timestampMillis(b.createdAt) - timestampMillis(a.createdAt)
+    );
     adminOutreachBusinesses = adminOutreachRows;
   } catch (err) {
     showToast("Could Not Load Outreach Queue", err.message, "error");
@@ -5414,6 +5553,30 @@ window.openOutreachWhatsApp = async function (bizId) {
     window.refreshAdminOutreachQueue();
   } catch (err) {
     showToast("Could Not Save Contact Status", err.message, "error");
+  }
+};
+
+window.copyClaimInvite = async function (bizId) {
+  const business = adminOutreachRows.find(item => item.id === bizId);
+  if (!business) return;
+  const message = buildClaimInviteMessage(business);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(message);
+    } else {
+      const area = document.createElement("textarea");
+      area.value = message;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      document.execCommand("copy");
+      area.remove();
+    }
+    showToast("WhatsApp Invite Copied", `Paste it into a chat with ${business.name || "this business"}. The clean claim link is included.`);
+  } catch (error) {
+    showToast("Could Not Copy Invite", error.message || "Copy the message manually from the profile link.", "error");
   }
 };
 
@@ -5525,6 +5688,7 @@ window.renderAdminFollowUpPanel = function () {
       const { outreachAction, businessId, outreachIntent } = button.dataset;
       if (outreachAction === "open") window.openOutreachWhatsApp(businessId);
       if (outreachAction === "claim-invite") window.sendClaimInvite(businessId);
+      if (outreachAction === "copy-invite") window.copyClaimInvite(businessId);
       if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId, outreachIntent);
       if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
       if (outreachAction === "three-day-whatsapp") {
@@ -5560,10 +5724,11 @@ window.renderAdminFollowUpPanel = function () {
           .map(escapeHtml)
           .join(" • ");
         const stamp = outreachTimestampLabel(business.followedUpAt || business.contactedAt || business.claimInviteSentAt);
-        const profileHref = `/business/${directorySlug(business.name) || "profile"}${business.id ? `?id=${encodeURIComponent(business.id)}` : ""}`;
+        const profileHref = businessProfilePath(business);
         const claimButton = adminOutreachTab === "claimed"
           ? ""
-          : `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>`;
+          : `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>
+             <button type="button" data-outreach-action="copy-invite" data-business-id="${escapeHtml(business.id)}" class="border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold px-3 py-2 rounded-lg">Copy WhatsApp Invite</button>`;
         const actions = adminOutreachTab === "contacted"
           ? `<div class="flex flex-wrap gap-1.5 justify-end">
                ${claimButton}
@@ -5649,6 +5814,10 @@ const feedBusinessCache = new Map();
 let feedProducts = [];
 let feedLoaded = false;
 let myInventory = [];
+let editingProductId = "";
+let editingProductImage = "";
+const MAX_OWNER_PRODUCTS = 10;
+const productSearchIndex = new Map();
 let sellerKyc = null;
 
 function setInlineFeedback(elementId, message, tone = "error") {
@@ -5882,15 +6051,15 @@ function renderKycState() {
       ? `Payout account locked to ${sellerKyc.payout_account_name} · ${sellerKyc.payout_bank_code} · ****${String(sellerKyc.payout_account_number || "").slice(-4)}`
       : "Add the bank account that should receive escrow payouts. The account name must match your verified NIN name.";
   }
-  const verified = status === "verified";
-  document.getElementById("inventory-lock")?.classList.toggle("hidden", verified);
-  document.getElementById("inventory-tools")?.classList.toggle("hidden", !verified);
+  const unlocked = status === "verified" || ownerBusinessClaimed;
+  document.getElementById("inventory-lock")?.classList.toggle("hidden", unlocked);
+  document.getElementById("inventory-tools")?.classList.toggle("hidden", !unlocked);
   const inventoryBadge = document.getElementById("inventory-status-badge");
   if (inventoryBadge) {
-    inventoryBadge.textContent = verified ? "Unlocked" : "Locked";
-    inventoryBadge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${verified ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`;
+    inventoryBadge.textContent = unlocked ? (status === "verified" ? "Verified Seller" : "Claimed Shop") : "Locked";
+    inventoryBadge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${unlocked ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`;
   }
-  if (verified) refreshMyInventory();
+  if (unlocked) refreshMyInventory();
 }
 
 window.previewSelfie = async (event) => {
@@ -6354,10 +6523,36 @@ function setupClaimVerification(claimRequest) {
   loadClaimPaymentSettings();
   getDoc(doc(db, "businesses", currentClaim.businessId)).then(snapshot => {
     if (!snapshot.exists()) return;
-    const business = snapshot.data();
+    const business = { id: snapshot.id, ...snapshot.data() };
     const count = document.getElementById("claim-lead-count");
     if (count) count.textContent = String(Number(business.lead_clicks ?? business.leadClicks ?? 0));
+    renderClaimBusinessSnapshot(business);
   }).catch(() => {});
+}
+
+function renderClaimBusinessSnapshot(business) {
+  const container = document.getElementById("claim-business-snapshot");
+  if (!container || !business) return;
+  const location = businessMarketLabel(business);
+  const phone = listingPhone(business);
+  container.innerHTML = `
+    <div class="mt-3 rounded-xl border border-blue-200 bg-white p-3">
+      <div class="flex flex-col gap-2 sm:flex-row sm:items-start">
+        ${business.photo ? `<img src="${escapeHtml(business.photo)}" alt="${escapeHtml(business.name)}" class="h-20 w-full rounded-lg object-cover sm:w-24" loading="lazy" />` : ""}
+        <div class="min-w-0 flex-1">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-blue-700">Live public profile</p>
+          <p class="text-sm font-extrabold text-slate-900">${escapeHtml(business.name || "Business")}</p>
+          <p class="text-[11px] font-semibold text-slate-600">${escapeHtml(business.category || "Local business")} · ${escapeHtml(location)}</p>
+          <p class="mt-1 text-[11px] text-slate-600">${escapeHtml(business.address || "")}</p>
+          <p class="mt-1 line-clamp-2 text-[11px] text-slate-500">${escapeHtml(business.description || "")}</p>
+          <div class="mt-2 flex flex-wrap gap-2 text-[10px] font-bold">
+            ${phone ? `<a href="https://wa.me/${phone}" target="_blank" rel="noopener" class="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-white">WhatsApp ${escapeHtml(`+${phone}`)}</a>` : ""}
+            <a href="${escapeHtml(businessProfilePath(business))}" target="_blank" rel="noopener" class="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-blue-800">View live profile</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function readClaimRequestForm() {
@@ -6422,6 +6617,53 @@ window.previewProductPhoto = async (event) => {
   preview.classList.remove("hidden");
 };
 
+async function loadProfileProducts(business) {
+  const container = document.getElementById("profile-products");
+  if (!container || !business?.id) return;
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "products"),
+      where("business_id", "==", business.id),
+      limit(MAX_OWNER_PRODUCTS)
+    ));
+    const products = snapshot.docs
+      .map(item => ({ id: item.id, ...item.data() }))
+      .filter(product => product.status === "active" && product.in_stock !== false);
+    container.innerHTML = products.length
+      ? `<div class="mb-2 flex items-center justify-between"><h4 class="text-xs font-extrabold text-slate-900">Products & Services</h4><span class="text-[10px] font-semibold text-slate-400">${products.length} listed</span></div>
+         <div class="grid grid-cols-2 gap-2">${products.map(product => `
+           <article class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+             ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title || "Product")}" loading="lazy" class="h-24 w-full object-cover" />` : ""}
+             <div class="p-2">
+               <p class="line-clamp-2 text-[11px] font-extrabold text-slate-900">${escapeHtml(product.title || "Product")}</p>
+               <p class="mt-0.5 text-xs font-extrabold text-emerald-700">${formatNaira(product.price)}</p>
+               <p class="mt-0.5 line-clamp-2 text-[10px] text-slate-500">${escapeHtml(product.description || "")}</p>
+             </div>
+           </article>`).join("")}</div>`
+      : "";
+  } catch (error) {
+    container.innerHTML = `<p class="text-[11px] text-slate-400">Products could not be loaded.</p>`;
+  }
+}
+async function loadProductSearchIndex() {
+  try {
+    const snapshot = await getDocs(query(
+      collection(db, "products"),
+      where("status", "==", "active"),
+      limit(300)
+    ));
+    productSearchIndex.clear();
+    snapshot.docs.forEach(item => {
+      const product = item.data();
+      if (!product.business_id || product.in_stock === false) return;
+      const titles = productSearchIndex.get(product.business_id) || [];
+      titles.push(product.title || "", product.category || "");
+      productSearchIndex.set(product.business_id, titles);
+    });
+  } catch (error) {
+    console.warn("Could not build the product search index:", error?.message || error);
+  }
+}
 async function refreshMyInventory() {
   if (!currentUser) return;
   const list = document.getElementById("my-products-list");
@@ -6453,7 +6695,7 @@ function renderMyInventory() {
       : product.status === "flagged" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700";
     return `
       <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
-        ${product.image_urls?.[0] ? `<img src="${escapeHtml(product.image_urls[0])}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg object-cover border" />` : ""}
+        ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg object-cover border" />` : ""}
         <div class="min-w-0 flex-1">
           <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(product.title)}</p>
           <p class="text-[11px] text-slate-500">${formatNaira(product.price)} · ${escapeHtml(product.condition)} · expires ${new Date(timestampMillis(product.expires_at)).toLocaleDateString("en-NG")}</p>
@@ -6461,6 +6703,7 @@ function renderMyInventory() {
           <span class="ml-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold bg-slate-100 text-slate-700">${product.in_stock === false ? "Sold Out" : "In Stock"}</span>
         </div>
         <div class="flex flex-wrap gap-1.5">
+          <button type="button" onclick="editProductListing('${escapeHtml(product.id)}')" class="rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-800">Edit</button>
           <button type="button" onclick="toggleProductStock('${escapeHtml(product.id)}', ${product.in_stock === false ? "false" : "true"})" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[10px] font-bold text-slate-700">${product.in_stock === false ? "Mark In Stock" : "Mark Sold Out"}</button>
           <button type="button" onclick="renewProductListing('${escapeHtml(product.id)}')" class="rounded-lg bg-blue-600 px-2.5 py-1.5 text-[10px] font-bold text-white">Renew / Bump</button>
           <button type="button" onclick="deleteProductListing('${escapeHtml(product.id)}')" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[10px] font-bold text-red-700">Delete</button>
@@ -6505,11 +6748,45 @@ window.deleteProductListing = async (productId) => {
   if (!confirm("Delete this product from your inventory?")) return;
   try {
     await deleteDoc(doc(db, "products", productId));
+    if (editingProductId === productId) resetProductForm();
     await refreshMyInventory();
+    await loadProductSearchIndex();
     showToast("Product Deleted", "The product was removed.");
   } catch (error) {
     showToast("Could Not Delete", error.message, "error");
   }
+};
+
+function resetProductForm() {
+  editingProductId = "";
+  editingProductImage = "";
+  ["product-title", "product-price", "product-category", "product-desc", "product-photo"].forEach((id) => {
+    const element = document.getElementById(id);
+    if (element) element.value = "";
+  });
+  document.getElementById("product-photo-preview")?.classList.add("hidden");
+  const button = document.getElementById("product-submit-btn");
+  if (button) button.textContent = "Post Item to Marketplace";
+}
+
+window.editProductListing = (productId) => {
+  const product = myInventory.find(item => item.id === productId);
+  if (!product) return;
+  editingProductId = product.id;
+  editingProductImage = product.image_urls?.[0] || "";
+  document.getElementById("product-title").value = product.title || "";
+  document.getElementById("product-price").value = String(product.price || "");
+  document.getElementById("product-category").value = product.category || "";
+  document.getElementById("product-desc").value = product.description || "";
+  document.getElementById("product-condition").value = product.condition || "";
+  const preview = document.getElementById("product-photo-preview");
+  if (preview && editingProductImage) {
+    preview.src = editingProductImage;
+    preview.classList.remove("hidden");
+  }
+  const button = document.getElementById("product-submit-btn");
+  if (button) button.textContent = "Save Product Changes";
+  document.getElementById("inventory-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
 window.postProduct = async (event) => {
@@ -6524,12 +6801,16 @@ window.postProduct = async (event) => {
   const condition = String(document.getElementById("product-condition")?.value || "").trim();
   const price = Math.round(Number(document.getElementById("product-price")?.value || 0));
   const file = document.getElementById("product-photo")?.files?.[0];
-  if (!file) {
+  if (!file && !editingProductId) {
     setInlineFeedback("product-feedback", "Add a product photo.");
     return;
   }
-  if (sellerKyc?.kyc_status !== "verified") {
-    setInlineFeedback("product-feedback", "Complete the 17+ NIN age gate before posting inventory.");
+  if (sellerKyc?.kyc_status !== "verified" && !ownerBusinessClaimed) {
+    setInlineFeedback("product-feedback", "Claim this shop or complete the 17+ NIN age gate before posting inventory.");
+    return;
+  }
+  if (!editingProductId && myInventory.length >= MAX_OWNER_PRODUCTS) {
+    setInlineFeedback("product-feedback", `You can keep up to ${MAX_OWNER_PRODUCTS} products. Edit or delete an older item to add another.`);
     return;
   }
   if (title.length < 3 || description.length < 10) {
@@ -6554,46 +6835,60 @@ window.postProduct = async (event) => {
   if (button) button.disabled = true;
   setInlineFeedback("product-feedback", "Compressing photo and running the scam & stolen-image checks…", "success");
   try {
-    const compressed = await compressImageFile(file, 700, 0.6);
-    const hash = await computeImageDHash(compressed);
+    const compressed = file ? await compressImageFile(file, 700, 0.6) : editingProductImage;
+    const hash = file ? await computeImageDHash(compressed) : "";
     const businessRef = await resolveOwnerBusinessRef();
     const businessSnap = await getDoc(businessRef);
     if (!businessSnap.exists()) throw new Error("Publish your business profile before posting inventory.");
     const business = businessSnap.data();
-    const duplicate = await findDuplicateProductImage(hash, businessRef.id);
-    if (duplicate) throw new Error("This photo is already used by another shop. Upload an original photo.");
+    ownerBusinessClaimed = isBusinessClaimed(business);
+    if (file) {
+      const duplicate = await findDuplicateProductImage(hash, businessRef.id);
+      if (duplicate) throw new Error("This photo is already used by another shop. Upload an original photo.");
+    }
+    const existing = editingProductId ? myInventory.find(item => item.id === editingProductId) : null;
+    if (editingProductId && !existing) throw new Error("That product could not be found in your inventory.");
     const now = Date.now();
-    await addDoc(collection(db, "products"), {
-      business_id: businessRef.id,
-      sellerUid: currentUser.uid,
-      business_name: String(business.name || "").slice(0, 160),
-      business_city: String(business.hub || business.city || business.state || "").slice(0, 80),
-      business_address: String(business.address || "").slice(0, 240),
-      business_trust_status: ["probation", "verified", "suspended"].includes(business.trust_status) ? business.trust_status : "probation",
-      kyc_status: "verified",
+    const kycStatus = sellerKyc?.kyc_status === "verified" ? "verified" : "claimed_owner";
+    const productKycStatus = kycStatus === "verified" ? "verified" : "claimed_owner";
+    const editable = {
       title,
       description,
       price,
+      currency: "NGN",
       category,
       condition,
-      image_urls: [compressed],
-      image_hashes: [hash],
-      in_stock: true,
+      image_urls: file ? [compressed] : existing.image_urls,
+      image_url: file ? compressed : (existing.image_url || existing.image_urls?.[0] || ""),
+      image_hashes: file ? [hash] : existing.image_hashes,
       status: "active",
       moderation_reasons: [],
-      expires_at: Timestamp.fromMillis(now + PRODUCT_EXPIRY_MS),
-      created_at: serverTimestamp(),
+      kyc_status: productKycStatus,
       updated_at: serverTimestamp()
-    });
-    setInlineFeedback("product-feedback", "Item posted live to the Products Feed.", "success");
-    document.getElementById("product-title").value = "";
-    document.getElementById("product-price").value = "";
-    document.getElementById("product-category").value = "";
-    document.getElementById("product-desc").value = "";
-    document.getElementById("product-photo").value = "";
-    document.getElementById("product-photo-preview")?.classList.add("hidden");
+    };
+    if (editingProductId) {
+      await updateDoc(doc(db, "products", editingProductId), editable);
+      setInlineFeedback("product-feedback", "Product changes saved.", "success");
+    } else {
+      await addDoc(collection(db, "products"), {
+        ...editable,
+        business_id: businessRef.id,
+        sellerUid: currentUser.uid,
+        business_name: String(business.name || "").slice(0, 160),
+        business_city: String(business.hub || business.city || business.state || "").slice(0, 80),
+        business_address: String(business.address || "").slice(0, 240),
+        business_trust_status: ["probation", "verified", "suspended"].includes(business.trust_status) ? business.trust_status : "probation",
+        in_stock: true,
+        expires_at: Timestamp.fromMillis(now + PRODUCT_EXPIRY_MS),
+        created_at: serverTimestamp()
+      });
+      setInlineFeedback("product-feedback", "Item posted live to the Products Feed.", "success");
+    }
+    resetProductForm();
     await refreshMyInventory();
+    await loadProductSearchIndex();
     feedLoaded = false;
+    if (currentDirectoryRoute.businessSlug) await loadProfileProducts({ id: businessRef.id, ...business });
   } catch (error) {
     const reasons = Array.isArray(error?.details?.reasons) ? ` (${error.details.reasons.join(", ").replace(/_/g, " ")})` : "";
     setInlineFeedback("product-feedback", `${error.message || "Could not post this item."}${reasons}`);
@@ -6688,7 +6983,7 @@ window.renderProductsFeed = () => {
     const escrowOnly = productIsEscrowOnly(product);
     return `
       <article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-        ${product.image_urls?.[0] ? `<img src="${escapeHtml(product.image_urls[0])}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full object-cover border-b border-slate-100" />` : ""}
+        ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full object-cover border-b border-slate-100" />` : ""}
         <div class="p-3 flex-1 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
             <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">${escapeHtml(product.condition)}</span>
@@ -7608,6 +7903,7 @@ window.approveClaimRequest = async (requestId, businessId, claimantUid, grantBad
     const type = verificationTypeOf(business);
     const tier2 = business.verification_level === "tier_2" || business.tier2Verified === true || business.physicalVerified === true;
     const badgeFields = grantBadge === false ? {} : {
+      is_verified: true,
       isVerified: true,
       isTopVerified: true,
       top_verified: true,
@@ -7639,6 +7935,7 @@ window.approveClaimRequest = async (requestId, businessId, claimantUid, grantBad
     await updateDoc(businessRef, {
       ownerUid: claimantUid,
       claimed: true,
+      is_claimed: true,
       claimedAt: serverTimestamp(),
       claimedBy: claimantUid,
       claimStatus: "approved",
@@ -7681,6 +7978,7 @@ window.dismissClaimRequest = async (requestId) => {
   }
 };
 
+loadProductSearchIndex();
 document.getElementById("escrow-item-price")?.addEventListener("input", updateEscrowSummary);
 
 document.getElementById("buyer-request-city")?.addEventListener("change", updateBuyerRequestCityLabel);

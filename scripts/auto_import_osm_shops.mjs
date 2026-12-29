@@ -4,6 +4,7 @@
 // unclaimed listings into Firestore. One state per request, with backoff and
 // endpoint rotation so Overpass never rate-limits the nightly run.
 
+import { createRequire } from "node:module";
 import {
   NIGERIA_STATES,
   findState,
@@ -12,6 +13,9 @@ import {
   googleMapsSearchUrl,
   slugify
 } from "./nigeria_geo.mjs";
+
+const require = createRequire(import.meta.url);
+const { buildListingDescription } = require("./listing_copy.cjs");
 
 const OVERPASS_ENDPOINTS = [
   "https://overpass-api.de/api/interpreter",
@@ -288,7 +292,16 @@ function buildCandidate(element, state) {
     osmKey: `${osmType}/${osmId}`,
     lat: Number.isFinite(lat) ? Number(lat.toFixed(6)) : null,
     lon: Number.isFinite(lon) ? Number(lon.toFixed(6)) : null,
-    description: `${category} in ${city || state.name}, ${state.name}. Imported from OpenStreetMap — claim this business to update your phone, hours and photos.`
+    country: "Nigeria",
+    description: buildListingDescription({
+      name: name.replace(/\s+/g, " ").trim(),
+      category,
+      city: city || state.name,
+      state: state.name,
+      country: "Nigeria",
+      address,
+      phone: primaryPhone
+    })
   };
 }
 
@@ -391,6 +404,9 @@ async function main() {
         photoUrl: "",
         source: "osm",
         claimed: false,
+        is_claimed: false,
+        is_verified: false,
+        is_featured: false,
         top_verified: false,
         isTopVerified: false,
         verified: false,

@@ -15,6 +15,7 @@
  */
 
 const path = require("node:path");
+const { buildListingDescription } = require("./listing_copy.cjs");
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "swiftfind-cacc3";
 const OVERPASS_ENDPOINTS = [
@@ -314,7 +315,16 @@ function buildCandidate(element, area) {
     osmKey: `${osmType}/${osmId}`,
     lat: Number(lat.toFixed(6)),
     lon: Number(lon.toFixed(6)),
-    description: `${category} in ${city}, ${area.state}. Imported from OpenStreetMap — claim this business to update your phone, hours and photos.`
+    country: "Nigeria",
+    description: buildListingDescription({
+      name,
+      category,
+      city,
+      state: area.state,
+      country: "Nigeria",
+      address,
+      phone
+    })
   };
 }
 
@@ -494,7 +504,16 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
     osmId: placeId,
     lat: Number(latitude.toFixed(6)),
     lon: Number(longitude.toFixed(6)),
-    description: `${querySpec.category} in ${area.area}, ${area.state}. Imported from Google Places — claim this business to update your hours and photos.`
+    country: "Nigeria",
+    description: buildListingDescription({
+      name,
+      category: querySpec.category,
+      city: area.area,
+      state: area.state,
+      country: "Nigeria",
+      address,
+      phone
+    })
   };
 }
 
@@ -540,6 +559,9 @@ async function persistCandidate(candidate, area, options, index, db, FieldValue)
     source: candidate.source || "osm",
     phone_source: candidate.phoneSource || candidate.source || "osm",
     claimed: false,
+    is_claimed: false,
+    is_verified: false,
+    is_featured: false,
     top_verified: false,
     isTopVerified: false,
     verified: false,

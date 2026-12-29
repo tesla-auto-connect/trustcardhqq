@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=49">
+    <link rel="modulepreload" href="/owner.js?v=51">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -109,7 +109,7 @@
       <input id="search-input" oninput="renderLiveDirectory()" type="text" placeholder="Search business, auto parts, plumber..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
               <!-- 1. Worldwide Country Dropdown -->
         <select id="filter-country" onchange="loadStatesWorldwide()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
-          <option value="">All Countries (Worldwide)</option>
+          <option value="">Nigeria &amp; Africa · verified local businesses</option>
         </select>
 
         <!-- 2. State / Province Dropdown -->
@@ -143,13 +143,13 @@
     <section id="scarcity-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#101828] via-[#1b2a41] to-[#233a54] p-5 text-white shadow-lg" aria-labelledby="scarcity-banner-headline">
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">Top Verified slots · live counter</p>
-          <h2 id="scarcity-banner-headline" class="mt-1 text-lg font-extrabold">0 of 3 Top Verified Spots Claimed — 3 Spots Left</h2>
-          <p id="scarcity-banner-copy" class="mt-1 max-w-xl text-xs text-slate-300">Only three Top Verified slots exist for this category in this city.</p>
+          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-amber-300">Top Featured slots · live counter</p>
+          <h2 id="scarcity-banner-headline" class="mt-1 text-lg font-extrabold">0 of 3 Top Featured Spots Claimed — 3 Spots Left</h2>
+          <p id="scarcity-banner-copy" class="mt-1 max-w-xl text-xs text-slate-300">Only three Top Featured slots exist for this category in this city.</p>
           <div id="scarcity-banner-dots" class="mt-2 flex items-center gap-1.5" aria-hidden="true"></div>
         </div>
         <button type="button" onclick="openVerifyModal()" class="shrink-0 rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 shadow transition hover:bg-amber-300">
-          Claim a Top Verified Slot →
+          Claim a Top Featured Slot →
         </button>
       </div>
     </section>
@@ -157,7 +157,7 @@
     <!-- Live Directory Section -->
     <div>
       <div class="flex items-center justify-between mb-3">
-        <h2 id="directory-heading" class="font-extrabold text-lg text-slate-900">Verified Businesses &amp; Services Worldwide</h2>
+        <h2 id="directory-heading" class="font-extrabold text-lg text-slate-900">Verified Businesses &amp; Services Across Africa</h2>
       </div>
       <div id="directory-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
       <button id="load-more-btn" type="button" onclick="loadMoreListings()" class="hidden mx-auto mt-5 bg-white border border-slate-300 text-slate-700 font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm hover:bg-slate-50">
@@ -165,7 +165,98 @@
       </button>
     </div>
 
-    <!-- 3 SERVICE CARDS -->
+    <!-- SERVICES LINK (cards live on /services) -->
+    <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4 text-center">
+      <p class="text-sm font-extrabold text-blue-950">Need a website, Google Maps setup or a physical shop inspection?</p>
+      <p class="mt-1 text-xs text-blue-800">These optional vendor services now live on their own page so the directory stays focused on browsing businesses and products.</p>
+      <a href="/services" onclick="event.preventDefault(); history.pushState({}, '', '/services'); initializeDirectoryRouting(); showView('services')" class="mt-3 inline-block rounded-xl bg-blue-700 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-blue-800">View vendor services →</a>
+    </div>
+
+    <!-- ★ TOP FEATURED PLACEMENT CARD -->
+    <div class="bg-white rounded-3xl border-2 border-blue-600 p-6 shadow-md max-w-xl mx-auto">
+      <p class="text-sm font-extrabold text-slate-900 mb-1">★ Top Featured Placement</p>
+      <div class="flex items-baseline gap-1.5 mb-3">
+        <span class="text-3xl font-extrabold text-slate-900">Featured</span>
+        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/month)</span>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed mb-4">
+        Pin your business above standard listings in your city to capture urgent leads first.
+      </p>
+      <ul class="text-xs text-slate-700 space-y-2.5 mb-6">
+        <li>✓ Pinned #1 above standard listings</li>
+        <li>✓ ★ Top Featured badge pinned above standard listings</li>
+        <li>✓ Highlighted border for higher clicks</li>
+        <li>✓ Priority visibility in search results</li>
+      </ul>
+      <button type="button" onclick="openVerifyModal()" class="block text-center w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3.5 rounded-xl shadow transition">
+        Get ★ Top Featured →
+      </button>
+    </div>
+
+    <!-- FREQUENTLY ASKED QUESTIONS -->
+    <div class="max-w-xl mx-auto space-y-3">
+      <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-4">Frequently Asked Questions</h2>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">Is it free to list my business on SwiftFind?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Yes! Creating an account and publishing your business card in Nnewi, Onitsha, Awka, Enugu, Lagos, Abuja, or Worldwide is 100% free.
+        </p>
+      </details>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do customers contact listed businesses?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Buyers tap the green <strong>WhatsApp</strong> button to chat with you directly or tap <strong>Call Direct</strong> to phone your shop immediately—zero middleman fees.
+        </p>
+      </details>
+
+      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
+        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Verified badge or ★ Top Featured placement?</summary>
+        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
+          Claim your listing free, then submit CAC details or a live shop video for admin verification. The Verified badge is never sold. Separately, you can buy 30 days of ★ Top Featured placement for ₦5,000 through Paystack to pin your shop above standard listings in its city and category.
+        </p>
+      </details>
+    </div>
+  </main>
+
+  <!-- VIEW 1B: PRODUCTS FEED -->
+  <main id="view-feed" class="hidden max-w-5xl mx-auto px-4 py-6 space-y-5">
+    <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg">
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">Buyer marketplace · escrow protected</p>
+      <h1 class="mt-1 text-lg font-extrabold">Products &amp; Services Feed</h1>
+      <p class="mt-1 max-w-2xl text-xs text-slate-300">Browse active items from verified sellers across Nigeria and Africa. Pay via SwiftFind Escrow to hold your money until you confirm delivery.</p>
+    </div>
+
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
+      <input id="product-search" oninput="renderProductsFeed()" type="text" placeholder="Search product, laptop, generator..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
+      <select id="product-filter-city" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Cities / Locations</option>
+      </select>
+      <select id="product-filter-condition" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
+        <option value="">All Conditions</option>
+        <option value="Brand New">Brand New</option>
+        <option value="UK Used">UK Used</option>
+        <option value="Refurbished">Refurbished</option>
+        <option value="Repair Service">Repair Service</option>
+      </select>
+    </div>
+
+    <div id="products-feed-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    <p id="products-feed-empty" class="hidden text-center py-12 text-slate-500 text-sm">No products match this filter yet. Try another city or condition.</p>
+  </main>
+
+  <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
+    <!-- SERVICES MOVED OFF THE HOMEPAGE -->
+    <section id="view-services" class="hidden max-w-3xl mx-auto px-4 py-8 space-y-5">
+      <div class="flex items-center justify-between gap-3">
+        <div>
+          <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-blue-700">SwiftFind vendor services</p>
+          <h1 class="mt-1 text-2xl font-extrabold text-slate-900">Get your business online and easier to trust</h1>
+          <p class="mt-1 text-sm text-slate-600">Optional paid add-ons for vendors. Claiming your listing, adding products and receiving WhatsApp leads stay free.</p>
+        </div>
+        <button type="button" onclick="showView('home')" class="shrink-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700">Back to directory</button>
+      </div>
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between">
         <div>
@@ -206,85 +297,12 @@
       </div>
     </div>
 
-    <!-- ★ TOP VERIFIED PLACEMENT CARD -->
-    <div class="bg-white rounded-3xl border-2 border-blue-600 p-6 shadow-md max-w-xl mx-auto">
-      <p class="text-sm font-extrabold text-slate-900 mb-1">★ Top Verified Placement</p>
-      <div class="flex items-baseline gap-1.5 mb-3">
-        <span class="text-3xl font-extrabold text-slate-900">Featured</span>
-        <span class="text-sm font-semibold text-emerald-600">/ priority spot (₦5,000/month)</span>
-      </div>
-      <p class="text-xs text-slate-600 leading-relaxed mb-4">
-        Pin your business above standard listings in your city to capture urgent leads first.
-      </p>
-      <ul class="text-xs text-slate-700 space-y-2.5 mb-6">
-        <li>✓ Pinned #1 above standard listings</li>
-        <li>✓ Gold "★ Top Verified" trust badge</li>
-        <li>✓ Highlighted gold border for higher clicks</li>
-        <li>✓ Priority visibility in search results</li>
-      </ul>
-      <button type="button" onclick="openVerifyModal()" class="block text-center w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm py-3.5 rounded-xl shadow transition">
-        Get ★ Top Verified →
-      </button>
-    </div>
+    </section>
 
-    <!-- FREQUENTLY ASKED QUESTIONS -->
-    <div class="max-w-xl mx-auto space-y-3">
-      <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-4">Frequently Asked Questions</h2>
-
-      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-        <summary class="font-bold text-sm text-slate-900 cursor-pointer">Is it free to list my business on SwiftFind?</summary>
-        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
-          Yes! Creating an account and publishing your business card in Nnewi, Onitsha, Awka, Enugu, Lagos, Abuja, or Worldwide is 100% free.
-        </p>
-      </details>
-
-      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do customers contact listed businesses?</summary>
-        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
-          Buyers tap the green <strong>WhatsApp</strong> button to chat with you directly or tap <strong>Call Direct</strong> to phone your shop immediately—zero middleman fees.
-        </p>
-      </details>
-
-      <details class="bg-white border border-slate-200 rounded-xl p-4 shadow-sm">
-        <summary class="font-bold text-sm text-slate-900 cursor-pointer">How do I get the Gold ★ Top Verified badge?</summary>
-        <p class="text-xs text-slate-600 mt-2 leading-relaxed">
-          Sign up, publish your business profile, and subscribe for ₦5,000/month through secure Paystack checkout. Your badge activates automatically after verified payment.
-        </p>
-      </details>
-    </div>
-  </main>
-
-  <!-- VIEW 1B: PRODUCTS FEED -->
-  <main id="view-feed" class="hidden max-w-5xl mx-auto px-4 py-6 space-y-5">
-    <div class="rounded-2xl border border-emerald-200 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg">
-      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">Buyer marketplace · escrow protected</p>
-      <h1 class="mt-1 text-lg font-extrabold">Products &amp; Services Feed</h1>
-      <p class="mt-1 max-w-2xl text-xs text-slate-300">Browse active items from verified Nigerian sellers. Pay via SwiftFind Escrow to hold your money until you confirm delivery.</p>
-    </div>
-
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
-      <input id="product-search" oninput="renderProductsFeed()" type="text" placeholder="Search product, laptop, generator..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
-      <select id="product-filter-city" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-        <option value="">All Cities / Locations</option>
-      </select>
-      <select id="product-filter-condition" onchange="renderProductsFeed()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-        <option value="">All Conditions</option>
-        <option value="Brand New">Brand New</option>
-        <option value="UK Used">UK Used</option>
-        <option value="Refurbished">Refurbished</option>
-        <option value="Repair Service">Repair Service</option>
-      </select>
-    </div>
-
-    <div id="products-feed-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"></div>
-    <p id="products-feed-empty" class="hidden text-center py-12 text-slate-500 text-sm">No products match this filter yet. Try another city or condition.</p>
-  </main>
-
-  <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
   <section id="view-auth" class="hidden max-w-md mx-auto px-4 py-10">
     <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6">
       <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-1" id="auth-title">Create Business Account</h2>
-      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can edit your shop anytime or upgrade to ★ Top Verified.</p>
+      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can edit your shop anytime, add products, or upgrade to ★ Top Featured placement.</p>
 
       <form onsubmit="handleEmailAuth(event)" class="space-y-4 mt-6">
         <input id="auth-email" type="email" required placeholder="Your email address" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
@@ -317,11 +335,11 @@
 
     <div class="bg-amber-50 border border-amber-300 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
       <div>
-        <span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ TOP VERIFIED</span>
+        <span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ TOP FEATURED</span>
         <span class="text-xs font-semibold text-amber-800 ml-2" id="verification-status-label">Standard Free Listing</span>
-        <h3 class="font-bold text-slate-900 text-sm mt-1">Stand out with the Gold ★ Top Verified Badge</h3>
+        <h3 class="font-bold text-slate-900 text-sm mt-1">Stand out with ★ Top Featured Placement</h3>
       </div>
-      <button id="upgrade-btn" onclick="openVerifyModal()" class="gold-badge font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">Upgrade to ★ Top Verified</button>
+      <button id="upgrade-btn" onclick="openVerifyModal()" class="gold-badge font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">Upgrade to ★ Top Featured</button>
     </div>
 
     <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
@@ -336,11 +354,11 @@
             <p class="text-2xl font-extrabold text-slate-900"><span id="owner-inquiries-count">0</span></p>
           </div>
           <div>
-            <p class="text-xs font-semibold text-slate-500">WhatsApp clicks</p>
+            <p class="text-xs font-semibold text-slate-500">WhatsApp leads</p>
             <p class="text-2xl font-extrabold text-emerald-700"><span id="owner-whatsapp-clicks-count">0</span></p>
           </div>
           <div>
-            <p class="text-xs font-semibold text-slate-500">Call clicks</p>
+            <p class="text-xs font-semibold text-slate-500">Call leads</p>
             <p class="text-2xl font-extrabold text-slate-700"><span id="owner-call-clicks-count">0</span></p>
           </div>
         </div>
@@ -348,7 +366,7 @@
           Copy Verification Link
         </button>
       </div>
-      <p class="mt-3 text-[11px] text-slate-500">Buyer inquiries combine WhatsApp and Call Direct taps and update in real time.</p>
+      <p class="mt-3 text-[11px] text-slate-500">Profile views and direct WhatsApp/Call leads update in real time from public directory traffic.</p>
     </div>
 
     <div id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -356,7 +374,7 @@
         <p class="text-sm font-bold text-emerald-900">Referral rewards</p>
         <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals · <span id="owner-referral-claimable">0</span> claimable. Every 15 unlocks a free 30-day badge.</p>
       </div>
-      <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Claim Free 30-Day ★ Top Verified Badge</button>
+      <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Claim Free 30-Day ★ Top Featured Placement</button>
     </div>
 
     <section class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
@@ -457,6 +475,7 @@
     <section id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
       <h2 class="text-sm font-extrabold text-slate-900">Claim &amp; Verify — free to start</h2>
       <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Step 1 costs <strong>₦0</strong>: sign in, complete your business details, add your WhatsApp and Instagram handles, and save. You only pay later if you decide to activate the verified badge.</p>
+      <div id="claim-business-snapshot" aria-live="polite"></div>
       <ol class="mt-2 flex flex-wrap gap-1.5 text-[10px] font-extrabold uppercase tracking-wide text-blue-900">
         <li class="rounded-full border border-blue-300 bg-white px-2.5 py-1">1 · Claim &amp; customize · ₦0</li>
         <li class="rounded-full border border-blue-200 bg-blue-100 px-2.5 py-1">2 · Preview Trust Card</li>
@@ -525,7 +544,7 @@
           <option value="Enugu">Enugu</option>
           <option value="Lagos">Lagos</option>
           <option value="Abuja">Abuja</option>
-          <option value="Worldwide">Worldwide</option>
+          <option value="Africa">Africa</option>
         </select>
         <input id="biz-address" type="text" required placeholder="Street / Market Address (e.g., Shop 14, Nkwo Nnewi) *" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
       </div>
@@ -620,13 +639,13 @@
       <!-- BILLING: sits directly under the completed preview -->
       <div id="claim-activate-billing" class="mt-4 rounded-2xl border-2 border-emerald-500 bg-emerald-50 p-4">
         <p id="claim-activate-step" class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-800">Step 3 · Optional activation</p>
-        <h3 id="claim-activate-heading" class="mt-0.5 text-sm font-extrabold text-slate-900">Unlock what you already built</h3>
-        <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay to remove the pending stamp and switch on the Gold ★ Top Verified badge for 30 days.</p>
+        <h3 id="claim-activate-heading" class="mt-0.5 text-sm font-extrabold text-slate-900">Get seen above standard listings</h3>
+        <p class="mt-1 text-[11px] text-slate-700">Keep the free profile forever, or pay for 30 days of ★ Top Featured placement above standard listings. Verification is always reviewed by an admin.</p>
         <ul id="claim-verify-requirements" class="mt-2 space-y-1 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[10px] font-semibold text-slate-700" aria-label="Badge requirements"></ul>
         <button id="claim-activate-btn" type="button" onclick="activateVerifiedBadgeFromPreview()" class="mt-2 w-full rounded-xl bg-emerald-600 py-3 text-sm font-extrabold text-white shadow hover:bg-emerald-700">
-          Activate Verified Badge (₦5,000)
+          Get ★ Top Featured Placement (₦5,000)
         </button>
-        <p id="claim-activate-note" class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 for 30 days · Paystack card checkout · the badge activates the moment payment succeeds</p>
+        <p id="claim-activate-note" class="mt-1.5 text-center text-[10px] font-semibold text-emerald-900">₦5,000 for 30 days · Paystack card checkout · placement activates after payment · verified status remains admin-approved</p>
         <p id="claim-billing-feedback" class="hidden mt-2 rounded-lg px-3 py-2 text-center text-[11px] font-semibold"></p>
       </div>
     </section>
@@ -638,7 +657,7 @@
         <span id="inventory-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Locked</span>
       </div>
       <div id="inventory-lock" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-        Verify your NIN above to unlock product uploads and your live inventory.
+        Claim your shop to unlock up to 10 product uploads. NIN verification is optional and only needed for payouts.
       </div>
       <div id="inventory-tools" class="mt-3 hidden">
         <form onsubmit="postProduct(event)" class="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
@@ -653,7 +672,7 @@
           </select>
           <input id="product-category" type="text" required maxlength="80" placeholder="Category (e.g. Laptops)" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
           <textarea id="product-desc" rows="2" required minlength="10" maxlength="2000" placeholder="Describe the item, condition and what is included *" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm md:col-span-2"></textarea>
-          <input id="product-photo" type="file" accept="image/*" required onchange="previewProductPhoto(event)" class="w-full text-xs md:col-span-2" />
+          <input id="product-photo" type="file" accept="image/*" onchange="previewProductPhoto(event)" class="w-full text-xs md:col-span-2" />
           <img id="product-photo-preview" class="hidden h-20 w-28 rounded-lg border object-cover" alt="Product photo preview" />
           <p id="product-feedback" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold md:col-span-2"></p>
           <button id="product-submit-btn" type="submit" class="rounded-xl bg-emerald-600 py-2.5 text-xs font-extrabold text-white hover:bg-emerald-700 md:col-span-2">Post Item to Marketplace</button>
@@ -706,7 +725,7 @@
             <p class="text-[10px] text-slate-500">owner-linked</p>
           </div>
           <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Active ★ Top Verified</p>
+            <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Verified Shops</p>
             <p id="admin-stat-active-verified" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
             <p class="text-[10px] font-semibold text-amber-700">MRR <span id="admin-stat-mrr">₦0</span></p>
           </div>
@@ -725,7 +744,7 @@
 
       <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
         <h2 id="admin-control-center-title" class="text-lg font-extrabold text-slate-900">Admin Control Center</h2>
-        <p class="mt-1 text-xs text-slate-600">Manage service requests and Top Verified business badges.</p>
+        <p class="mt-1 text-xs text-slate-600">Manage claims, independent verification and featured placement.</p>
       </div>
 
       <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -846,14 +865,14 @@
   <div id="verify-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl">
       <div class="flex justify-between items-center mb-3">
-        <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP VERIFIED</span>
+        <span class="gold-badge text-xs font-extrabold px-3 py-1 rounded-full">★ TOP FEATURED</span>
         <button onclick="closeVerifyModal()" class="text-slate-400">✕</button>
       </div>
-      <h3 class="text-lg font-extrabold text-slate-900 mb-2">Gold ★ Top Verified · ₦5,000/month</h3>
-      <p class="text-xs text-slate-600 mb-4">Self-serve Paystack renewal. On Spark the badge activates instantly from your own account after a successful payment — no admin wait.</p>
+      <h3 class="text-lg font-extrabold text-slate-900 mb-2">★ Top Featured Placement · ₦5,000/month</h3>
+      <p class="text-xs text-slate-600 mb-4">Self-serve Paystack checkout. The featured slot activates instantly after payment; the Verified badge is a separate admin review.</p>
       <label for="badge-payment-type" class="mb-1 block text-xs font-semibold text-slate-700">Payment option</label>
       <select id="badge-payment-type" class="mb-3 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-        <option value="monthly">Monthly subscription · ₦5,000</option>
+        <option value="monthly">30-day featured placement · ₦5,000</option>
         <option id="badge-one-time-option" value="one-time" class="hidden">One-time 30-day badge</option>
       </select>
       <button id="paystack-checkout-btn" type="button" onclick="startTopVerifiedCheckout()" class="block text-center w-full gold-badge font-bold py-3 rounded-xl shadow">
@@ -966,7 +985,7 @@
       <button type="button" onclick="copySwiftRefLink()" class="bg-amber-500 text-white px-4 py-2 rounded-lg text-xs font-bold">Copy</button>
     </div>
         <div id="refCopySuccess" class="hidden mt-3 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-xl text-xs font-semibold">
-      ✅ Copied successful! You can now share with friends to win free badges for 15 real business users you bring.
+      ✅ Link copied! You can now share with friends to win free badges for 15 real business users you bring.
         </div>
   </div>
 </section>
@@ -983,7 +1002,7 @@
       <a href="/nnewi" class="text-emerald-600 hover:underline">Nnewi</a>
       <a href="/awka" class="text-emerald-600 hover:underline">Awka</a>
       <a href="/enugu" class="text-emerald-600 hover:underline">Enugu</a>
-      <a href="/worldwide" class="text-emerald-600 hover:underline">Worldwide</a>
+      <a href="/country/nigeria" class="text-emerald-600 hover:underline">Africa</a>
     </div>
   </nav>
   <nav aria-label="Browse categories" class="mb-3">
@@ -1602,7 +1621,7 @@
 
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=49"></script>
+<script type="module" src="/owner.js?v=51"></script>
   
   
 </body>

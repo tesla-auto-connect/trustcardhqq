@@ -165,12 +165,14 @@ test("Send Claim Invite opens wa.me and moves the listing to contacted", () => {
   assert.match(owner, /function buildClaimInviteMessage[\s\S]*Claim & verify here: \$\{link\}/);
 });
 
-test("claim invite URLs carry the listing id and open the claim flow", () => {
+test("claim invite URLs use the clean profile path and open the claim flow", () => {
   const helpers = loadOwnerHelpers([
-    "directorySlug", "businessVerificationUrl", "businessClaimUrl"
+    "directorySlug", "businessSlugFor", "businessProfilePath", "businessProfileUrl",
+    "businessVerificationUrl", "businessClaimUrl"
   ]);
-  const url = helpers.businessClaimUrl({ id: "accra-1", name: "Accra Pharmacy" });
-  assert.equal(url, "https://swiftfindhq.com.ng/business/accra-pharmacy?id=accra-1&claim=1");
+  const url = helpers.businessClaimUrl({ id: "accra-1", name: "Accra Pharmacy", slug: "accra-pharmacy" });
+  assert.equal(url, "https://swiftfindhq.com.ng/business/accra-pharmacy?claim=1");
+  assert.doesNotMatch(url, /[?&]id=/, "clean profile URLs must not carry the document id");
   assert.match(readRepoFile("owner.js"), /get\("claim"\) === "1"/);
 });
 
@@ -200,7 +202,9 @@ test("sitemap build is free-tier and refreshes robots.txt on a schedule", () => 
   const workflow = readRepoFile(".github/workflows/sitemap.yml");
   assert.match(workflow, /cron: "0 3 \* \* \*"/);
   assert.match(workflow, /node scripts\/build-sitemap\.mjs/);
-  assert.match(workflow, /git add sitemap\.xml robots\.txt/);
+  assert.match(workflow, /git add -A/);
+  assert.match(builder, /buildStaticSeoPages/);
+  assert.match(builder, /writeSeoPage/);
 
   const robots = readRepoFile("robots.txt");
   assert.match(robots, /Sitemap: https:\/\/swiftfindhq\.com\.ng\/sitemap\.xml/);

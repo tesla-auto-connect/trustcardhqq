@@ -37,20 +37,29 @@ test("sitemap lists home, city, category, city/category and clean business URLs"
 
 test("sitemap includes every configured city and category page", () => {
   const locations = buildSitemapEntries([]).map((entry) => entry.loc);
-  for (const city of ["lagos", "abuja", "onitsha", "nnewi", "awka", "enugu", "worldwide"]) {
+  for (const city of ["lagos", "abuja", "onitsha", "nnewi", "awka", "enugu"]) {
     assert.ok(locations.includes(`https://swiftfindhq.com.ng/${city}`), `missing /${city}`);
   }
   assert.ok(locations.includes("https://swiftfindhq.com.ng/category/tiles-marble-installation"));
   assert.ok(locations.includes("https://swiftfindhq.com.ng/category/phone-laptop-repairs"));
 });
 
-test("duplicate business slugs fall back to an id-qualified URL", () => {
+test("duplicate business slugs stay clean with a numeric suffix", () => {
   const locations = buildSitemapEntries([
     { id: "biz-1", name: "Same Name", hub: "Lagos", category: "Carpentry & Furniture Making" },
     { id: "biz-2", name: "Same Name", hub: "Lagos", category: "Carpentry & Furniture Making" }
   ]).map((entry) => entry.loc);
   assert.ok(locations.includes("https://swiftfindhq.com.ng/business/same-name"));
-  assert.ok(locations.includes("https://swiftfindhq.com.ng/business/same-name?id=biz-2"));
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/business/same-name-2"));
+  assert.ok(locations.every(loc => !loc.includes("?id=")), "clean sitemap URLs never expose document ids");
+});
+
+test("sitemap includes the canonical category/city SEO route", () => {
+  const locations = buildSitemapEntries([
+    { id: "gh-1", name: "Kholibea Designs", slug: "kholibea-designs", country: "Ghana", hub: "Tema", category: "Fashion Designer & Tailor" }
+  ]).map((entry) => entry.loc);
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/fashion-designers/tema"));
+  assert.ok(locations.includes("https://swiftfindhq.com.ng/business/kholibea-designs"));
 });
 
 test("sitemap XML is valid and escapes business data", () => {

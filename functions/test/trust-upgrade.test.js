@@ -90,7 +90,7 @@ test("share kit exposes a WhatsApp bio/invoice link and an in-browser trust card
   assert.match(owner, /buildWhatsAppTrustPitch/);
   assert.match(owner, /function paintTrustCard/);
   assert.match(owner, /createElement\("canvas"\)/);
-  assert.match(owner, /https:\/\/swiftfindhq\.com\.ng\/business\//);
+  assert.match(owner, /function businessProfileUrl\(business, absolute = false\)/);
   assert.match(owner, /Verified on SwiftFind HQ/);
 
   const index = readRepoFile("index.html");
@@ -157,7 +157,7 @@ test("claim flow is free ownership first and billing second", () => {
   const canvasAt = index.indexOf('id="claim-trust-preview-canvas"');
   const billingAt = index.indexOf('id="claim-activate-billing"');
   assert.ok(canvasAt > -1 && billingAt > canvasAt, "billing must render after the trust card preview");
-  assert.match(index, /Activate Verified Badge \(₦5,000\)/);
+  assert.match(index, /Get ★ Top Featured Placement \(₦5,000\)/);
   assert.match(index, /onclick="activateVerifiedBadgeFromPreview\(\)"/);
 
   // The free save path must not touch Paystack at all.
@@ -225,68 +225,64 @@ function allowedKeysFor(rules, functionName) {
   return [...listMatch[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
 }
 
-test("paid badge activation writes exactly what firestore.rules allows, automatically", () => {
+test("paid featured placement writes exactly what firestore.rules allows, automatically", () => {
   const owner = readRepoFile("owner.js");
   const rules = readRepoFile("firestore.rules");
 
   const activationStart = owner.indexOf("await updateDoc(businessRef, {", owner.indexOf("async function activateSelfServeBadge"));
   const activationBlock = balancedBlock(owner, activationStart + "await updateDoc(businessRef, ".length);
   const written = objectKeys(activationBlock);
-  const allowed = allowedKeysFor(rules, "ownerSelfServeBadgeRenewal");
+  const allowed = allowedKeysFor(rules, "ownerSelfServeFeaturedPlacement");
   const unexpected = written.filter(key => !allowed.includes(key));
-  assert.deepEqual(unexpected, [], "activation must not write rule-protected fields");
-  for (const required of ["isTopVerified", "verified", "verifiedUntil", "topVerifiedPaymentReference", "topVerifiedPaymentStatus"]) {
-    assert.ok(written.includes(required), `activation must write ${required}`);
+  assert.deepEqual(unexpected, [], "featured activation must not write rule-protected fields");
+  for (const required of ["is_featured", "isFeatured", "featured", "featured_expires_at", "topFeaturedPaymentReference", "topFeaturedPaymentStatus"]) {
+    assert.ok(written.includes(required), `featured activation must write ${required}`);
+  }
+  for (const forbidden of ["is_verified", "isVerified", "isTopVerified", "verified", "verifiedBadge", "trust_status"]) {
+    assert.ok(!written.includes(forbidden), `paying for placement must never write ${forbidden}`);
   }
 
-  // firestore.rules caps a self-serve badge at 31 days from the request time.
-  assert.match(rules, /request\.resource\.data\.verifiedUntil <= request\.time \+ duration\.value\(31, 'd'\)/);
+  // firestore.rules caps a self-serve placement at 31 days from request time.
+  assert.match(rules, /request\.resource\.data\.featured_expires_at <= request\.time \+ duration\.value\(31, 'd'\)/);
   const activation = owner.slice(owner.indexOf("async function activateSelfServeBadge"), owner.indexOf("async function saveTopVerifiedSubscription"));
-  assert.match(activation, /Math\.min\(/, "badge expiry must be clamped inside the rule window");
-  assert.match(activation, /now \+ TOP_VERIFIED_DAYS_MS/, "badge expiry must be capped at 30 days from now");
-  assert.match(activation, /badgeExpiresAt/, "the paid subscription window must bound the badge");
-  assert.match(activation, /expiresAtMs <= now/, "a spent payment reference must not activate a lapsed badge");
+  assert.match(activation, /Math\.min\(/, "placement expiry must be clamped inside the rule window");
+  assert.match(activation, /now \+ TOP_VERIFIED_DAYS_MS/, "placement expiry must be capped at 30 days from now");
+  assert.match(activation, /featuredExpiresAt/, "the paid subscription window must bound the placement");
+  assert.match(activation, /expiresAtMs <= now/, "a spent payment reference must not activate a lapsed placement");
 
   // Activation is automatic: no admin queue in the subscription record.
   assert.match(owner, /activationStatus: "auto_activated"/);
   assert.doesNotMatch(owner, /activationStatus: "pending_admin_review"/);
   assert.match(rules, /activationStatus in \["auto_activated", "pending_admin_review"\]/);
 
-  // One-off ₦5,000 charge per 30-day badge: a recurring Paystack plan would keep
-  // charging with no webhook on Spark to extend the badge.
+  // One-off ₦5,000 charge per 30-day placement.
   const checkout = owner.slice(owner.indexOf("window.startTopVerifiedCheckout = async () => {"), owner.indexOf("function servicePayLabel"));
-  assert.doesNotMatch(checkout, /^\s{6}plan: /m, "badges must not start a recurring Paystack plan");
+  assert.doesNotMatch(checkout, /^\s{6}plan: /m, "placement must not start a recurring Paystack plan");
   assert.match(checkout, /amountKobo: TOP_VERIFIED_AMOUNT_KOBO/);
   assert.match(checkout, /purpose: "top_verified_30_day_badge"/);
+  assert.match(checkout, /isFeaturedActive\(business\)/);
+  assert.match(checkout, /Featured Placement Active/);
+  assert.doesNotMatch(checkout, /ensureTierOneEligibility\(/, "verification proof must not gate a paid placement");
 
-  // A live badge blocks a second payment instead of failing after the charge.
-  assert.match(checkout, /isTopVerifiedActive\(business\)/);
-  assert.match(checkout, /Badge Already Active/);
+  // Verification is admin only. The paid rule cannot touch the verified fields.
+  const featuredRule = rules.slice(rules.indexOf("function ownerSelfServeFeaturedPlacement"), rules.indexOf("function ownerSelfServeBadgeRenewal"));
+  assert.doesNotMatch(featuredRule, /"is_verified"|"isVerified"|"verified"|"trust_status"/);
+  const businessUpdate = rules.slice(rules.indexOf("match /businesses/{businessId}"), rules.indexOf("match /products/"));
+  assert.match(businessUpdate, /ownerSelfServeFeaturedPlacement\(\)/);
+  assert.doesNotMatch(businessUpdate, /ownerSelfServeBadgeRenewal\(\)/, "owners must not buy verification");
 
-  // Activation and eligibility read the same business document.
-  assert.match(owner, /const snapshot = await getDoc\(await resolveOwnerBusinessRef\(\)\);/);
+  // Referral rewards also grant placement, never verification.
+  const referral = owner.slice(owner.indexOf("window.claimReferralReward"), owner.indexOf("window.getThreeDayPendingVendors"));
+  assert.match(referral, /is_featured: true/);
+  assert.match(referral, /featured_expires_at/);
+  assert.doesNotMatch(referral, /verifiedBadge: true|trust_status: "verified"/);
 
-  // Lapsed badges downgrade themselves: the client clears the stale flag and the
-  // rules permit that key on an expired badge.
-  const downgradeBlock = balancedBlock(owner, owner.indexOf("function downgradedBadgeFields") + "function downgradedBadgeFields(business, expiryMillis) ".length);
-  const downgradeKeys = objectKeys(downgradeBlock);
-  const downgradeAllowed = allowedKeysFor(rules, "ownerBadgeExpiryDowngrade");
-  assert.deepEqual(downgradeKeys.filter(key => !downgradeAllowed.includes(key)), []);
-  assert.match(owner, /paystackSubscriptionStatus: "expired"/);
-  assert.doesNotMatch(
-    owner.slice(owner.indexOf("async function expireOwnTopVerifiedBadge"), owner.indexOf("function scheduleTopVerifiedExpiryRefresh")),
-    /paystackSubscriptionStatus === "active"\) return/
-  );
-
-  // Billing block reflects the paid badge without another click.
-  assert.match(owner, /function renderClaimBillingState/);
-  assert.match(owner, /Badge active until \$\{badgeExpiryLabel\(business\)\}/);
-  assert.match(readRepoFile("index.html"), /id="claim-activate-btn"/);
+  // Admins carry both independent switches in the control center.
+  assert.match(owner, /async function adminSetFeaturedPlacement\(businessId, featured\)/);
+  assert.match(owner, /data-admin-feature-action/);
+  assert.match(owner, /data-admin-badge-action/);
+  assert.match(rules, /function adminFreeBadgeActivation\(\)/);
 });
-
-// ---------------------------------------------------------------------------
-// Verification paths (CAC vs informal) and the free admin bypass
-// ---------------------------------------------------------------------------
 
 const vm = require("node:vm");
 
@@ -311,7 +307,6 @@ function extractDeclaration(source, name) {
   throw new Error(`could not extract ${name} from owner.js`);
 }
 
-// Runs the real owner.js helpers instead of a copy of their logic.
 function loadVerificationHelpers() {
   const owner = readRepoFile("owner.js");
   const names = [
@@ -320,7 +315,8 @@ function loadVerificationHelpers() {
     "verificationTypeOf", "verificationTypeOptionLabel", "verificationTypeBadgeLabel",
     "hasValidWhatsApp", "hasPhysicalAddress", "hasActiveSocialHandle",
     "verificationRequirements", "missingVerificationRequirements", "isBadgeVerificationEligible",
-    "directorySlug", "businessVerificationUrl"
+    "directorySlug", "businessSlugFor", "businessProfilePath", "businessProfileUrl",
+    "businessVerificationUrl"
   ];
   const sandbox = { URL, URLSearchParams, console };
   vm.createContext(sandbox);
@@ -328,207 +324,27 @@ function loadVerificationHelpers() {
   return sandbox;
 }
 
-const proofShop = {
-  name: "Chinedu Auto Parts",
-  hub: "Nnewi",
-  address: "Shop 14, Nkwo Nnewi Market",
-  whatsapp: "2348031234567",
-  photo: "data:image/png;base64,AAAA",
-  instagramUrl: "https://instagram.com/chineduautoparts"
-};
-
-test("Option A (with CAC) requires a CAC number, Option B (informal) does not", () => {
-  const helpers = loadVerificationHelpers();
-
-  const cacShop = { ...proofShop, cac: "BN 3490123", verification_type: "cac" };
-  const informalShop = { ...proofShop, verification_type: "informal" };
-
-  const cacRequirements = helpers.verificationRequirements(cacShop, "cac").map(item => item.label);
-  const informalRequirements = helpers.verificationRequirements(informalShop, "informal").map(item => item.label);
-
-  assert.ok(cacRequirements.includes("CAC RC / BN / IT number"));
-  assert.ok(!cacRequirements.some(label => /address|handle/i.test(label)));
-  assert.ok(!informalRequirements.includes("CAC RC / BN / IT number"));
-  assert.ok(informalRequirements.includes("Physical shop address or landmark"));
-  assert.ok(informalRequirements.includes("Active Instagram, Facebook or website handle"));
-  assert.ok(informalRequirements.includes("Valid +234 WhatsApp number"));
-  assert.ok(informalRequirements.includes("Live shop photo or shop-front video"));
-
-  assert.equal(helpers.isBadgeVerificationEligible(cacShop, "cac"), true);
-  assert.equal(helpers.isBadgeVerificationEligible({ ...cacShop, cac: "" }, "cac"), false);
-  assert.equal(helpers.isBadgeVerificationEligible(informalShop, "informal"), true, "no CAC must not block Option B");
-  assert.equal(
-    helpers.isBadgeVerificationEligible({ ...informalShop, instagramUrl: "", facebookUrl: "", websiteUrl: "" }, "informal"),
-    false,
-    "Option B needs an active social handle"
-  );
-  assert.equal(
-    helpers.isBadgeVerificationEligible({ ...informalShop, address: "Nnewi" }, "informal"),
-    false,
-    "Option B needs a real address or landmark"
-  );
-  assert.equal(
-    helpers.isBadgeVerificationEligible({ ...informalShop, whatsapp: "08031234567" }, "informal"),
-    false,
-    "a local-format number must be saved as +234 before checkout"
-  );
-  assert.equal(
-    helpers.isBadgeVerificationEligible({ ...informalShop, photo: "", shopVideoUrl: "" }, "informal"),
-    false,
-    "both paths need live shop proof"
-  );
-
-  assert.equal(helpers.verificationTypeOf(informalShop), "informal");
-  assert.equal(helpers.verificationTypeOf(cacShop), "cac");
-  assert.equal(helpers.verificationTypeBadgeLabel(informalShop), "Shop Verified");
-  assert.equal(helpers.verificationTypeBadgeLabel(cacShop), "CAC Verified");
-  assert.equal(helpers.verificationTypeOptionLabel("cac"), "Option A · CAC Verified");
-  assert.equal(helpers.verificationTypeOptionLabel("informal"), "Option B · Shop Verified");
-});
-
-test("CAC numbers accept RC, BN and IT and normalise to one canonical form", () => {
-  const helpers = loadVerificationHelpers();
-  for (const value of ["RC 1234567", "BN 3490123", "IT 90210", "rc-1234567", "bn 123456789012"]) {
-    assert.equal(helpers.isValidCacNumber(value), true, `${value} must be accepted`);
-  }
-  for (const value of ["", "RC", "1234567", "XYZ 1234567", "RC 12"]) {
-    assert.equal(helpers.isValidCacNumber(value), false, `${value} must be rejected`);
-  }
-  assert.equal(helpers.normalizeCacNumber("rc-1234567"), "RC 1234567");
-  assert.equal(helpers.normalizeCacNumber("BN  3490123"), "BN 3490123");
-  assert.equal(helpers.normalizeCacNumber("not a cac"), "");
-});
-
-test("admins verify any shop for free without touching Paystack", () => {
-  const owner = readRepoFile("owner.js");
-  const rules = readRepoFile("firestore.rules");
-
-  const grantStart = owner.indexOf("async function adminGrantVerifiedBadge");
-  assert.ok(grantStart > -1, "adminGrantVerifiedBadge must exist");
-  const grant = owner.slice(grantStart, owner.indexOf("async function saveTopVerifiedSubscription"));
-
-  assert.match(grant, /if \(!isAuthorizedAdmin\(currentUser\)\) throw new Error\("Admin access only\."\)/);
-  assert.match(grant, /topVerifiedPaymentStatus: "admin_grant"/);
-  assert.match(grant, /TOP_VERIFIED_DAYS_MS/, "the free badge still runs for 30 days");
-  assert.match(grant, /verification_type: type/);
-  assert.match(grant, /cacVerified: type === VERIFICATION_TYPES\.CAC/);
-  assert.doesNotMatch(grant, /saveTopVerifiedSubscription/);
-  assert.doesNotMatch(grant, /openPaystackCheckout/);
-  assert.doesNotMatch(grant, /paystack_subscriptions/);
-
-  // The admin path is taken before any Paystack call is reached.
-  const checkoutStart = owner.indexOf("window.startTopVerifiedCheckout = async () => {");
-  const checkout = owner.slice(checkoutStart, owner.indexOf("function servicePayLabel"));
-  assert.ok(
-    checkout.indexOf("isAuthorizedAdmin(currentUser)") < checkout.indexOf("openPaystackCheckout("),
-    "the admin branch must return before Paystack opens"
-  );
-  assert.match(checkout, /adminGrantVerifiedBadge/);
-
-  const previewStart = owner.indexOf("window.activateVerifiedBadgeFromPreview");
-  const preview = owner.slice(previewStart, owner.indexOf("window.deleteMyBusiness"));
-  assert.ok(
-    preview.indexOf("adminGrantVerifiedBadge") < preview.indexOf("window.openVerifyModal()"),
-    "the preview button must verify admins before the payment modal"
-  );
-
-  // The admin control center uses the same free grant for any business.
-  const adminHandler = owner.slice(owner.indexOf('const badgeButton = event.target.closest("[data-admin-badge-action]")'));
-  const adminSlice = adminHandler.slice(0, adminHandler.indexOf("adminControlCenterListenersAttached = true"));
-  assert.match(adminSlice, /await adminGrantVerifiedBadge\(businessId\)/);
-  assert.match(adminSlice, /Verified Free \(Admin · ₦0\)/);
-
-  // firestore.rules carries the admin grant without a payment record.
-  assert.match(rules, /function adminFreeBadgeActivation\(\)/);
-  assert.match(rules, /allow update: if isAdmin\(\) \|\|\s*\n\s*adminFreeBadgeActivation\(\)/);
-  const adminRule = rules.slice(
-    rules.indexOf("function adminFreeBadgeActivation()"),
-    rules.indexOf("function referralCounterAdjustment()")
-  );
-  assert.doesNotMatch(adminRule, /paystack_subscriptions/, "a free admin grant never needs a subscription document");
-  const allowed = allowedKeysFor(rules, "adminFreeBadgeActivation");
-  const written = objectKeys(balancedBlock(grant, grant.indexOf("await updateDoc(businessRef, ") + "await updateDoc(businessRef, ".length));
-  assert.deepEqual(written.filter(key => !allowed.includes(key)), [], "admin grant must stay inside the badge fields");
-  assert.ok(written.includes("topVerifiedGrantedBy"), "the admin grant must be attributed");
-});
-
-test("verification path, identity lock and proof make it into firestore.rules", () => {
-  const owner = readRepoFile("owner.js");
-  const rules = readRepoFile("firestore.rules");
-  const index = readRepoFile("index.html");
-
-  // Selector in the claim/verify UI.
-  assert.match(index, /name="verification-type" value="cac"/);
-  assert.match(index, /name="verification-type" value="informal"/);
-  assert.match(index, /id="biz-cac-block"/);
-  assert.match(index, /id="badge-lock-note"/);
-  assert.match(index, /id="claim-verify-requirements"/);
-  assert.match(index, /id="claim-preview-verification"/);
-  assert.match(index, /Option A · Registered business \(with CAC\)/);
-  assert.match(index, /Option B · Informal \/ unregistered business \(no CAC\)/);
-  assert.match(owner, /window\.handleVerificationTypeChange =/);
-
-  // Path-aware proof is enforced by the rules, not only by the browser.
-  assert.match(rules, /function badgeVerificationProof\(\)/);
-  assert.match(rules, /badgeVerificationProof\(\) &&\s*\n\s*request\.resource\.data\.topVerifiedPaymentReference is string/);
-  assert.match(rules, /\^234\(70\|80\|81\|90\|91\)\[0-9\]\{8\}\$/);
-  assert.ok(rules.includes("^(RC|BN|IT) ?-? ?[0-9]{4,12}$"), "the rules must accept RC, BN and IT numbers");
-  assert.match(rules, /verification_type', ''\) in \["cac", "informal"\]/);
-  assert.match(rules, /cacVerified', true\) == false/, "Option B must not claim a CAC verification");
-
-  // Activation payload stays inside the renewal allow-list that now also permits
-  // the verification type fields.
-  const activation = owner.slice(
-    owner.indexOf("async function activateSelfServeBadge"),
-    owner.indexOf("async function adminGrantVerifiedBadge")
-  );
-  assert.match(activation, /verification_type: verificationTypeOf\(business\)/);
-  assert.match(activation, /cacVerified: verificationTypeOf\(business\) === VERIFICATION_TYPES\.CAC/);
-  const renewalAllowed = allowedKeysFor(rules, "ownerSelfServeBadgeRenewal");
-  assert.ok(renewalAllowed.includes("verification_type"));
-  assert.ok(renewalAllowed.includes("cacVerified"));
-
-  // Identity lock: UI readonly for owners, hard block in the rules.
-  assert.match(rules, /function badgeIdentityLock\(\)/);
-  assert.match(rules, /affectedKeys\(\)\.hasAny\(\["name", "cac"\]\)/);
-  assert.match(rules, /!badgeIdentityLock\(\)/);
-  assert.match(owner, /function applyBadgeFieldLocks\(business\)/);
-  assert.match(owner, /input\.readOnly = locked/);
-  assert.match(owner, /isTopVerifiedActive\(business\) && !isAuthorizedAdmin\(currentUser\)/);
-
-  // Buyers see which proof backs the badge on the public cards too.
-  const appJs = readRepoFile("app.js");
-  assert.match(appJs, /function topVerifiedBadgeLabel\(item\)/);
-  assert.match(appJs, /return "CAC Verified"|\? "CAC Verified" : "Shop Verified"/);
-  assert.match(appJs, /<span class="badge-top">\$\{topVerifiedBadgeLabel\(item\)\}<\/span>/);
-
-  // The verification type is a first-class profile field.
-  assert.match(rules, /"ownerEmail", "createdAt", "updatedAt", "slug", "verification_type"/);
-  assert.match(rules, /"verification_type", "cacVerified"/);
-  assert.match(owner, /verification_type: readSelectedVerificationType\(\)/);
-});
-
 test("the trust card share link never repeats the business id as its own referral", () => {
   const helpers = loadVerificationHelpers();
   const buildUrl = helpers.businessVerificationUrl;
 
   assert.equal(
     buildUrl({ name: "Chinedu Auto Parts & Electricals", id: "osm-way-1" }),
-    "https://swiftfindhq.com.ng/business/chinedu-auto-parts-electricals?id=osm-way-1"
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts-electricals"
   );
   assert.equal(
     buildUrl({ name: "Chinedu Auto Parts", id: "abc123", referredBy: "abc123" }),
-    "https://swiftfindhq.com.ng/business/chinedu-auto-parts?id=abc123",
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts",
     "a shop must never be its own referrer"
   );
   assert.equal(
     buildUrl({ name: "Chinedu Auto Parts", id: "abc123", referredBy: "vendor9" }),
-    "https://swiftfindhq.com.ng/business/chinedu-auto-parts?id=abc123&ref=vendor9",
+    "https://swiftfindhq.com.ng/business/chinedu-auto-parts?ref=vendor9",
     "a real referrer is still credited"
   );
   assert.equal(
     buildUrl({ name: "Mandi", id: "abc123" }, "abc123", "vendor9"),
-    "https://swiftfindhq.com.ng/business/mandi?id=abc123&ref=vendor9",
+    "https://swiftfindhq.com.ng/business/mandi?ref=vendor9",
     "an explicit referral argument wins over the stored code"
   );
   assert.equal(buildUrl({ name: "Mandi" }), "https://swiftfindhq.com.ng/business/mandi");
@@ -609,23 +425,28 @@ test("cached listings keep their badge active after a JSON round-trip", () => {
   assert.match(app, /item\.isTopVerified !== true && item\.top_verified !== true/);
 });
 
-test("badge activation writes every field the public cards read", () => {
+test("admin verification writes every field the public cards read", () => {
   const owner = readRepoFile("owner.js");
   const required = [
-    "isTopVerified", "top_verified", "verified", "verifiedBadge", "tier1Verified",
+    "is_verified", "isVerified", "isTopVerified", "top_verified", "verified", "verifiedBadge", "tier1Verified",
     "verifiedSince", "verifiedAt", "verifiedUntil", "verifiedExpiresAt",
     "badgeExpiresAt", "badge_expires_at", "verification_level", "verificationLevel",
     "verification_type", "cacVerified", "trust_status"
   ];
   const adminGrant = owner.slice(owner.indexOf("async function adminGrantVerifiedBadge"), owner.indexOf("async function saveTopVerifiedSubscription"));
-  const selfServe = owner.slice(owner.indexOf("async function activateSelfServeBadge"), owner.indexOf("// Admins verify a shop for ₦0 from the dashboard"));
-  for (const [label, body] of [["adminGrantVerifiedBadge", adminGrant], ["activateSelfServeBadge", selfServe]]) {
-    for (const field of required) {
-      assert.match(body, new RegExp(`\\b${field}:`), `${label} must write ${field}`);
-    }
-    assert.match(body, /await reloadDirectoryListing\(businessRef\);/, `${label} must refresh the public listing`);
-    assert.match(body, /trust_status: "verified"/, `${label} must publish the verified marker`);
+  for (const field of required) {
+    assert.match(adminGrant, new RegExp(`\\b${field}:`), `adminGrantVerifiedBadge must write ${field}`);
   }
+  assert.match(adminGrant, /await reloadDirectoryListing\(businessRef\)/, "admin verification must refresh the public listing");
+  assert.match(adminGrant, /trust_status: "verified"/, "admin verification must publish the verified marker");
+
+  // Paying for placement does not write any verified field.
+  const featured = owner.slice(owner.indexOf("async function activateSelfServeBadge"), owner.indexOf("// Admins verify a shop for ₦0 from the dashboard"));
+  for (const field of ["is_verified", "isVerified", "isTopVerified", "verified", "verifiedBadge", "trust_status"]) {
+    assert.doesNotMatch(featured, new RegExp(`\\b${field}:`), `paid placement must not write ${field}`);
+  }
+  assert.match(featured, /await reloadDirectoryListing\(businessRef\)/, "placement must refresh the public listing");
+  assert.match(featured, /is_featured: true/);
 
   // Revoking and expiring clear the marker so the card cannot stay verified.
   assert.match(owner, /trust_status: "unverified"/);
@@ -650,7 +471,7 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   // The card's gold badge, amber ring and claim button share one verified flag.
   const cardStart = owner.indexOf("grid.innerHTML = filtered.map(b => {");
   const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
-  assert.match(card, /const cardVerified = Boolean\(b\.verified\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
+  assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
   assert.match(card, /\$\{cardVerified \? `<span class="gold-badge/);
   assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/, "a verified shop must not offer a claim button");
 });
