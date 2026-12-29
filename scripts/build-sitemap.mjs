@@ -77,16 +77,14 @@ function absolutePhone(value) {
   return `+${digits}`;
 }
 
-function businessJsonLd(page) {
-  const business = page.business;
-  const canonical = `${SITE_ORIGIN}${page.path}`;
-  const data = {
-    "@context": "https://schema.org",
+function localBusinessNode(business, pagePath) {
+  const canonical = `${SITE_ORIGIN}/business/${business.seoSlug}`;
+  const node = {
     "@type": "LocalBusiness",
     "@id": canonical,
     name: business.name,
     url: canonical,
-    description: page.description,
+    description: String(business.description || `${business.name} in ${[business.city, business.country].filter(Boolean).join(", ")}`).slice(0, 500),
     address: {
       "@type": "PostalAddress",
       streetAddress: String(business.address || "").slice(0, 240),
@@ -96,12 +94,12 @@ function businessJsonLd(page) {
     }
   };
   const phone = absolutePhone(business.whatsapp || business.phone);
-  if (phone) data.telephone = phone;
-  if (/^https?:\/\//i.test(String(business.photo || ""))) data.image = business.photo;
-  if (business.category) data.knowsAbout = business.category;
-  if (business.hours) data.openingHours = String(business.hours).slice(0, 120);
+  if (phone) node.telephone = phone;
+  if (/^https?:\/\//i.test(String(business.photo || ""))) node.image = business.photo;
+  if (business.category) node.knowsAbout = business.category;
+  if (business.hours) node.openingHours = String(business.hours).slice(0, 120);
   if (Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0) {
-    data.aggregateRating = {
+    node.aggregateRating = {
       "@type": "AggregateRating",
       ratingValue: Number(Number(business.ratingAverage).toFixed(1)),
       reviewCount: Number(business.reviewCount),
@@ -109,26 +107,36 @@ function businessJsonLd(page) {
       worstRating: 1
     };
   }
-  return JSON.stringify(data).replace(/</g, "\\u003c");
+  if (pagePath) node.mainEntityOfPage = `${SITE_ORIGIN}${pagePath}`;
+  return node;
+}
+
+function businessJsonLd(page) {
+  return JSON.stringify(localBusinessNode(page.business, page.path)).replace(/</g, "\\u003c");
 }
 
 function landingJsonLd(page) {
   return JSON.stringify({
     "@context": "https://schema.org",
-    "@type": "CollectionPage",
-    name: page.title,
-    description: page.description,
-    url: `${SITE_ORIGIN}${page.path}`,
-    mainEntity: {
-      "@type": "ItemList",
-      numberOfItems: page.businesses.length,
-      itemListElement: page.businesses.map((business, index) => ({
-        "@type": "ListItem",
-        position: index + 1,
-        url: `${SITE_ORIGIN}/business/${business.seoSlug}`,
-        name: business.name
-      }))
-    }
+    "@graph": [
+      {
+        "@type": "CollectionPage",
+        name: page.title,
+        description: page.description,
+        url: `${SITE_ORIGIN}${page.path}`,
+        mainEntity: {
+          "@type": "ItemList",
+          numberOfItems: page.businesses.length,
+          itemListElement: page.businesses.map((business, index) => ({
+            "@type": "ListItem",
+            position: index + 1,
+            url: `${SITE_ORIGIN}/business/${business.seoSlug}`,
+            name: business.name
+          }))
+        }
+      },
+      ...page.businesses.map((business) => localBusinessNode(business, page.path))
+    ]
   }).replace(/</g, "\\u003c");
 }
 

@@ -44,6 +44,8 @@ test("static SEO builder emits title, meta, canonical, LocalBusiness and reviews
   assert.match(builder, /bestRating: 5/);
   assert.match(builder, /addressCountry/);
   assert.match(builder, /"@type": "ItemList"/);
+  assert.match(builder, /"@graph"/);
+  assert.match(builder, /\.\.\.page\.businesses\.map\(\(business\) => localBusinessNode\(business, page\.path\)\)/);
   assert.match(builder, /writeSeoPage/);
   assert.match(builder, /swiftfindShellBooted/);
   assert.match(builder, /document\.write\(html\)/);
