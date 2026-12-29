@@ -117,7 +117,7 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   assert.match(sync, /window\.saveSwiftFindCache\?\.\(firebaseBusinesses\)/);
   assert.match(sync, /window\.renderLiveDirectory\(\)/);
 
-  const cardStart = owner.indexOf("grid.innerHTML = filtered.map(b => {");
+  const cardStart = owner.indexOf("grid.innerHTML = visibleBusinesses.map(b => {");
   const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
   assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
   assert.match(card, /\$\{cardVerified \? `<span class="gold-badge/);

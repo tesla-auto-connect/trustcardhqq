@@ -1,10 +1,11 @@
-const CACHE_NAME = "swiftfind-shell-v10";
+const CACHE_NAME = "swiftfind-shell-v11";
 const CORE_ASSETS = [
   "/",
   "/index.html",
   "/manifest.json",
   "/favicon.png",
   "/vendor/qrcode.js",
+  "/data/listings.json",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-512-maskable.png",
@@ -33,6 +34,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith("/api/")) return;
   if (url.pathname === "/sitemap.xml" || url.pathname === "/robots.txt") return;
+  if (url.pathname === "/data/listings.json") {
+    event.respondWith(networkFirst(request));
+    return;
+  }
   event.respondWith(request.mode === "navigate" ? networkFirst(request) : staleWhileRevalidate(request));
 });
 

@@ -244,6 +244,76 @@ async function removeSeoPage(route) {
   }
 }
 
+function timestampMillis(value) {
+  if (value == null) return null;
+  const millis = typeof value.toMillis === "function"
+    ? value.toMillis()
+    : typeof value.toDate === "function"
+      ? value.toDate().getTime()
+      : value instanceof Date
+        ? value.getTime()
+        : Date.parse(value);
+  return Number.isFinite(millis) ? millis : null;
+}
+
+function publicListing(business) {
+  const digits = String(business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
+  const verified = business.isTopVerified === true || business.top_verified === true ||
+    business.verified === true || business.verifiedBadge === true || business.is_verified === true;
+  return {
+    id: business.id,
+    name: business.name,
+    slug: business.seoSlug || business.slug || directorySlug(business.name),
+    category: String(business.category || "").slice(0, 80),
+    city: String(business.city || business.hub || "").slice(0, 80),
+    hub: String(business.hub || business.city || "").slice(0, 80),
+    state: String(business.state || "").slice(0, 80),
+    country: String(business.country || "Nigeria").slice(0, 80),
+    address: String(business.address || "").slice(0, 240),
+    phone: digits,
+    whatsapp: digits,
+    description: String(business.description || "").slice(0, 500),
+    photo: /^https:\/\//i.test(String(business.photo || "")) ? business.photo : "",
+    hours: String(business.hours || "").slice(0, 120),
+    ratingAverage: Number(business.ratingAverage || 0) || 0,
+    reviewCount: Number(business.reviewCount || 0) || 0,
+    isTopVerified: verified,
+    top_verified: verified,
+    verified,
+    verifiedBadge: verified,
+    is_verified: verified,
+    tier1Verified: verified,
+    verifiedSince: timestampMillis(business.verifiedSince || business.verifiedAt),
+    verifiedUntil: timestampMillis(business.verifiedUntil || business.badgeExpiresAt),
+    trust_status: verified ? "verified" : String(business.trust_status || "unverified"),
+    verification_level: String(business.verification_level || business.verificationLevel || (verified ? "tier_1" : "standard")),
+    verification_type: String(business.verification_type || ""),
+    cacVerified: business.cacVerified === true,
+    claimed: business.claimed === true || business.is_claimed === true || Boolean(business.ownerUid),
+    is_claimed: business.is_claimed === true || business.claimed === true || Boolean(business.ownerUid),
+    ownerUid: String(business.ownerUid || "")
+  };
+}
+
+async function writeListingFeed(businesses) {
+  const listings = businesses
+    .filter((business) => business && business.name && business.published !== false &&
+      business.trust_status !== "suspended" && business.account_locked !== true)
+    .map(publicListing)
+    .filter((listing) => /^[1-9]\d{7,14}$/.test(listing.phone))
+    .sort((a, b) => Number(b.isTopVerified) - Number(a.isTopVerified) ||
+      a.country.localeCompare(b.country) || a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
+  const feedDir = path.join(repoRoot, "data");
+  await mkdir(feedDir, { recursive: true });
+  await writeFile(path.join(feedDir, "listings.json"), `${JSON.stringify({
+    generatedAt: new Date().toISOString(),
+    source: "firestore",
+    count: listings.length,
+    listings
+  })}\n`, "utf8");
+  return listings.length;
+}
+
 async function main() {
   const businesses = await loadBusinesses();
   const xml = buildSitemapXml(businesses);
@@ -267,6 +337,7 @@ async function main() {
   // Google. Emit lightweight, crawlable HTML for every sitemap route so each
   // business and landing page returns real 200 content before the SPA loads.
   const { businessPages, landingPages } = buildStaticSeoPages(businesses);
+  const feedCount = await writeListingFeed(businesses);
   const seoPages = [...businessPages, ...landingPages];
   const manifestPath = path.join(repoRoot, ".seo-pages.json");
   let previousRoutes = [];
@@ -283,7 +354,7 @@ async function main() {
     await writeSeoPage(page);
   }
   await writeFile(manifestPath, `${JSON.stringify([...currentRoutes].sort(), null, 2)}\n`, "utf8");
-  console.log(`Wrote sitemap.xml with ${urlCount} URLs from ${businesses.length} businesses, ${businessPages.length} business SEO pages, ${landingPages.length} landing SEO pages and refreshed robots.txt.`);
+  console.log(`Wrote sitemap.xml with ${urlCount} URLs from ${businesses.length} businesses, ${businessPages.length} business SEO pages, ${landingPages.length} landing SEO pages, ${feedCount} static feed listings and refreshed robots.txt.`);
 }
 
 main().catch((error) => {
