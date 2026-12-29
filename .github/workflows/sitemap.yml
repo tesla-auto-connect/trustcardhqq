@@ -34,9 +34,10 @@ jobs:
           GSC_SITEMAP_URL: https://swiftfindhq.com.ng/sitemap.xml
         run: node scripts/submit-search-console.mjs
 
-      - name: Rebuild sitemap and static SEO pages from public Firestore listings
+      - name: Rebuild sitemap and static SEO pages from public Supabase listings
         env:
-          FIREBASE_PROJECT_ID: swiftfind-cacc3
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: node scripts/build-sitemap.mjs
 
       - name: Commit refreshed SEO files

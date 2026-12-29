@@ -91,6 +91,21 @@ test("ingestion scripts and sitemap builder no longer use Firebase Admin", () =>
   assert.match(sitemap, /data", "listings\.json"/);
 });
 
+test("scheduled import and sitemap workflows use Supabase credentials", () => {
+  for (const file of [
+    ".github/workflows/auto-import.yml",
+    ".github/workflows/import-nigeria-businesses.yml",
+    ".github/workflows/seed-directory.yml"
+  ]) {
+    const workflow = readRepoFile(file);
+    assert.match(workflow, /SUPABASE_SERVICE_ROLE_KEY/);
+    assert.doesNotMatch(workflow, /FIREBASE_SERVICE_ACCOUNT/);
+  }
+  const sitemapWorkflow = readRepoFile(".github/workflows/sitemap.yml");
+  assert.match(sitemapWorkflow, /SUPABASE_ANON_KEY/);
+  assert.match(sitemapWorkflow, /build-sitemap\.mjs/);
+});
+
 test("legacy app.js still has no database client", () => {
   const app = readRepoFile("app.js");
   assert.doesNotMatch(app, /firebase-firestore|supabase-js|getDocs\(|onSnapshot\(/);

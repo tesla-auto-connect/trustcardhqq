@@ -36,8 +36,8 @@ jobs:
 
       - name: Import phone-verified businesses
         env:
-          GCLOUD_PROJECT: swiftfind-cacc3
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_PLACES_API_KEY: ${{ secrets.GOOGLE_PLACES_API_KEY }}
         run: |
           node scripts/import-nigeria-businesses.js \
