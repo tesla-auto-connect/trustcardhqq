@@ -47,6 +47,7 @@ test("static SEO builder emits title, meta, canonical, LocalBusiness and reviews
   assert.match(builder, /"@graph"/);
   assert.match(builder, /\.\.\.page\.businesses\.map\(\(business\) => localBusinessNode\(business, page\.path\)\)/);
   assert.match(builder, /writeSeoPage/);
+  assert.match(builder, /\$\{route\}\.html/);
   assert.match(builder, /swiftfindShellBooted/);
   assert.match(builder, /document\.write\(html\)/);
 });

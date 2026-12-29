@@ -231,9 +231,9 @@ function pageHtml(page) {
 async function writeSeoPage(page) {
   const route = page.path.replace(/^\/+|\/+$/g, "");
   if (!route || route.includes("..")) return;
-  const targetDir = path.join(repoRoot, route);
-  await mkdir(targetDir, { recursive: true });
-  await writeFile(path.join(targetDir, "index.html"), pageHtml(page), "utf8");
+  const targetFile = path.join(repoRoot, `${route}.html`);
+  await mkdir(path.dirname(targetFile), { recursive: true });
+  await writeFile(targetFile, pageHtml(page), "utf8");
 }
 
 async function removeSeoPage(route) {
@@ -241,6 +241,7 @@ async function removeSeoPage(route) {
   if (!clean || clean.includes("..")) return;
   const targetDir = path.join(repoRoot, clean);
   if (!targetDir.startsWith(`${repoRoot}${path.sep}`)) return;
+  await rm(`${targetDir}.html`, { force: true });
   await rm(path.join(targetDir, "index.html"), { force: true });
   let current = targetDir;
   while (current !== repoRoot && current.startsWith(`${repoRoot}${path.sep}`)) {

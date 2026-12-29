@@ -161,8 +161,10 @@ Firebase web SDK config already embedded in `owner.js`.
 - `scripts/build-sitemap.mjs` is the zero-cost sitemap and static-SEO writer:
   it reads the public `businesses` collection through the Firestore REST API
   with the web API key (no `firebase-admin`, no Cloud Function) and writes root
-  `sitemap.xml` + `robots.txt`, plus a lightweight crawlable `index.html` for
-  every business, country, city, category and city/category route. GitHub Pages
+  `sitemap.xml` + `robots.txt`, plus a lightweight crawlable `route.html` file
+  for every business, country, city, category and city/category route. The
+  extensionless `.html` layout lets GitHub Pages answer the clean sitemap URL
+  with 200 instead of redirecting a directory URL to a trailing slash. GitHub Pages
   normally answers deep links with `404.html`, so these static shells are what
   let Google index all 7,000+ listings with a real 200 and route-specific
   title, description, Open Graph tags and LocalBusiness JSON-LD (including
