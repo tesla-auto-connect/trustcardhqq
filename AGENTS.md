@@ -172,6 +172,14 @@ Firebase web SDK config already embedded in `owner.js`.
   SPA at the same clean URL, so visitors still get the interactive profile. `.github/workflows/sitemap.yml` reruns it daily at 03:00
   UTC (after the 01:00 UTC import) and commits all generated pages. Regenerate
   manually after bulk imports.
+- The same daily SEO workflow submits Search Console and IndexNow. `scripts/submit-search-console.mjs`
+  signs a service-account JWT directly (the IAM Credentials API is disabled)
+  and PUTs `https://swiftfindhq.com.ng/sitemap.xml`; it warns instead of failing
+  until `searchconsole.googleapis.com` is enabled and
+  `firebase-adminsdk-fbsvc@swiftfind-cacc3.iam.gserviceaccount.com` is added to
+  the Search Console property. `scripts/ping-indexnow.mjs` submits up to 10,000
+  sitemap URLs to `api.indexnow.org`; the key file is
+  `3645fd8a4ca457742d0acd1da1f4a3c4.txt` at the site root.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   and `activateSelfServeBadge()` both write the full set the cards read
   (`isTopVerified`/`top_verified`, `verified`, `verifiedBadge`, `tier1Verified`,
