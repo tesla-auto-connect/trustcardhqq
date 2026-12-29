@@ -26,6 +26,22 @@ jobs:
         with:
           node-version: 24
 
+      - name: Authenticate to Google Search Console
+        id: gsc-auth
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/webmasters
+
+      - name: Submit sitemap to Google Search Console
+        continue-on-error: true
+        env:
+          GSC_ACCESS_TOKEN: ${{ steps.gsc-auth.outputs.access_token }}
+          GSC_SITE_URL: https://swiftfindhq.com.ng/
+          GSC_SITEMAP_URL: https://swiftfindhq.com.ng/sitemap.xml
+        run: node scripts/submit-search-console.mjs
+
       - name: Rebuild sitemap and static SEO pages from public Firestore listings
         env:
           FIREBASE_PROJECT_ID: swiftfind-cacc3
@@ -42,3 +58,12 @@ jobs:
             git commit -m "chore(seo): refresh sitemap, robots.txt and crawlable pages"
             git push
           fi
+
+      - name: Ping IndexNow for Bing and Yandex
+        if: always()
+        continue-on-error: true
+        env:
+          INDEXNOW_KEY: 3645fd8a4ca457742d0acd1da1f4a3c4
+        run: |
+          sleep 60
+          node scripts/ping-indexnow.mjs
