@@ -29,12 +29,12 @@ function credentials() {
   return null;
 }
 
-async function serviceAccountToken(account) {
+async function serviceAccountToken(account, requestedScope = scope) {
   const now = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
   const payload = Buffer.from(JSON.stringify({
     iss: account.client_email,
-    scope,
+    scope: requestedScope,
     aud: "https://oauth2.googleapis.com/token",
     iat: now,
     exp: now + 3600
@@ -58,6 +58,21 @@ async function serviceAccountToken(account) {
   return JSON.parse(text).access_token;
 }
 
+async function enableSearchConsoleApi(account) {
+  const cloudToken = await serviceAccountToken(account, "https://www.googleapis.com/auth/cloud-platform");
+  const projectId = account.project_id || "swiftfind-cacc3";
+  const response = await fetch(
+    `https://serviceusage.googleapis.com/v1/projects/${projectId}/services/searchconsole.googleapis.com:enable`,
+    { method: "POST", headers: { Authorization: `Bearer ${cloudToken}`, Accept: "application/json" } }
+  );
+  if (!response.ok) {
+    const text = await response.text();
+    return `API enablement failed (HTTP ${response.status}): ${text.replace(/\s+/g, " ").slice(0, 400)}`;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 8000));
+  return "";
+}
+
 async function request(url, token, options = {}) {
   const response = await fetch(url, {
     ...options,
@@ -76,7 +91,14 @@ if (!process.env.GSC_ACCESS_TOKEN && !account?.client_email) {
 }
 const token = process.env.GSC_ACCESS_TOKEN || await serviceAccountToken(account);
 
-const sites = await request(`${apiBase}/sites`, token);
+let sites = await request(`${apiBase}/sites`, token);
+if (sites.response.status === 403 && /has not been used|is disabled/i.test(sites.text) && account?.client_email) {
+  const enableError = await enableSearchConsoleApi(account);
+  if (enableError) {
+    warn(`Google Search Console API is disabled and could not be enabled automatically: ${enableError} Enable searchconsole.googleapis.com in project ${account.project_id || "swiftfind-cacc3"}.`);
+  }
+  sites = await request(`${apiBase}/sites`, token);
+}
 if (sites.response.status === 401 || sites.response.status === 403) {
   warn(`Google Search Console authorization unavailable (HTTP ${sites.response.status}): ${sites.text.replace(/\s+/g, " ").slice(0, 600)} Enable the Search Console API and add ${account?.client_email || "the service account"} as a user on the property.`);
 }
