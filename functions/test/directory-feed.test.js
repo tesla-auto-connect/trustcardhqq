@@ -43,6 +43,7 @@ test("directory render and cached claims resolve without undefined identifiers",
   assert.match(owner, /if \(profileRouteActive && profileBusiness\) loadProfileProducts/);
   assert.match(owner, /async function resolveStaticBusinessId/);
   assert.match(owner, /String\(businessId \|\| ""\)\.startsWith\("static:"\)/);
+  assert.match(owner, /!staticDirectoryFeed\.length/);
 });
 
 test("legacy app.js has no Firestore directory query to optimise", () => {

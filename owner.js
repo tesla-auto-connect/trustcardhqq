@@ -1806,7 +1806,7 @@ initializeDirectoryRouting();
     directorySyncStarted = true;
     const firstPageQuery = query(collection(db, "businesses"), orderBy("isTopVerified", "desc"), limit(DIRECTORY_PAGE_SIZE));
     directorySyncInFlight = getDocs(firstPageQuery)
-      .then((snapshot) => {
+      .then(async (snapshot) => {
         const firstPage = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
         const firstPageSlugs = new Set(firstPage.map(businessSlugFor));
         additionalBusinesses = additionalBusinesses.filter(b => !firstPageSlugs.has(businessSlugFor(b)));
@@ -1821,6 +1821,11 @@ initializeDirectoryRouting();
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
 
         if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded) {
+          await loadStaticDirectoryFeed({ persist: false }).catch(() => []);
+        }
+        // The static feed already covers phone-verified listings, so the legacy
+        // page is only a rescue path when that feed is unavailable.
+        if (snapshot.docs.length < DIRECTORY_PAGE_SIZE && !legacyFallbackLoaded && !staticDirectoryFeed.length) {
           legacyFallbackLoaded = true;
           getDocs(query(collection(db, "businesses"), limit(DIRECTORY_PAGE_SIZE))).then((legacySnapshot) => {
             const legacyPage = legacySnapshot.docs.map(d => ({ id: d.id, ...d.data() }));

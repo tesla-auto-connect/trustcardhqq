@@ -113,7 +113,8 @@ Firebase web SDK config already embedded in `owner.js`.
   Firestore records by slug, and skips the first-page query entirely when the
   browser cache is younger than `DIRECTORY_CACHE_TTL_MS` (15 min). A Firestore
   429/resource-exhausted response keeps the static/cached cards instead of
-  clearing the grid. `cachedListingNeedsRefresh()` re-reads an entry from
+  clearing the grid. The first visit reads at most the 24-doc first page; the
+  legacy `limit(24)` rescue query only runs when the static feed is unavailable. `cachedListingNeedsRefresh()` re-reads an entry from
   Firestore when it has no `trust_status` (pre-badge import), no `updatedAt`, or
   claims a badge from a cache older than `DIRECTORY_CACHE_MAX_AGE_MS` (15 min).
   `revalidateCachedListings()` is bounded to `DIRECTORY_REVALIDATE_LIMIT` (6)
