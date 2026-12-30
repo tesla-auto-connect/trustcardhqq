@@ -214,6 +214,19 @@ Firebase web SDK config already embedded in `owner.js`.
   bank both land while a shop re-mapped as a node and a way does not;
   `main()` keeps a per-run `seenCoords` set so two shops at one map point never
   both insert.
+- The "Need something urgent?" router (`matchBuyerRequestVendors` +
+  `rankBuyerRequestVendors` in `owner.js`) reads the city page and a full-text
+  pass from Supabase, then ranks in tiers: Top Verified shops that answer the
+  buyer's keyword, every other Top Verified shop in the city, WhatsApp shops
+  that answer the keyword, and finally any WhatsApp shop in the city. The buyer
+  always sees up to five shops with a pre-filled `Chat on WhatsApp` link
+  (`Hi {Shop}, I found you on Swift Find HQ. I'm looking for: {need}`), rendered
+  into `#buyer-request-matches` before the throttle is consulted — the 10-minute
+  throttle only skips re-queueing vendor notifications, it never hides results.
+- `edgeCall()` in `supabase/db.js` wraps the token provider in
+  `Promise.resolve().then(...)` because `owner.js` hands back `""` when nobody is
+  signed in; calling `.catch` on that string used to fail every anonymous write
+  (buyer requests, reviews, reports, claims).
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   writes the full set the cards read (`isTopVerified`/`top_verified`, `verified`,
   `verifiedBadge`, `tier1Verified`, the `verifiedSince`/`verifiedUntil` trio,
@@ -310,6 +323,11 @@ Firebase web SDK config already embedded in `owner.js`.
   ledger, address/hours, the same contact CTA and the secondary links (Details,
   Reviews, read/write a review, Support, Report, "Claim this listing · Free").
   Secondary links must stay in the sheet — the list row keeps one action.
+- The hero header is a deep-navy block (`linear-gradient(135deg, #0F1E36,
+  #0B172A)`) with the emerald pin (`#109B5A`) and an outlined dark-slate
+  `My Dashboard` pill. Emerald `#109B5A` marks the active filter pill and every
+  WhatsApp action; `Call Business` stays royal blue `#2855A1`. There is no
+  `+ List Business` button in the top bar — listing lives in the Sell tab.
 - `#filter-location` is built by `populateLocationOptions()` from the loaded
   catalogue (countries, then cities) and always offers `All Locations`. It writes
   through the hidden `#filter-country` / `#filter-hub` selects so the existing

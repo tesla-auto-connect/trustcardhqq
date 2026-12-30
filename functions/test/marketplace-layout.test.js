@@ -44,17 +44,27 @@ test("the hero puts the question and one search row above the directory", () => 
   assert.ok(header.indexOf("What are you looking for?") < header.indexOf("sf-search-row"), "the question sits above the search row");
 });
 
-test("the header is a royal indigo gradient with the emerald pin and a My Dashboard pill", () => {
+test("the header is a deep navy block with the emerald pin and a My Dashboard pill", () => {
   const index = read("index.html");
   const owner = read("owner.js");
-  assert.match(index, /\.sf-app-header \{[\s\S]*?background: linear-gradient\(135deg, #1D4ED8, #1E3A8A\);[\s\S]*?border-bottom-left-radius: 20px;[\s\S]*?border-bottom-right-radius: 20px;/);
+  assert.match(index, /\.sf-app-header \{[\s\S]*?background: linear-gradient\(135deg, #0F1E36, #0B172A\);[\s\S]*?border-bottom-left-radius: 20px;[\s\S]*?border-bottom-right-radius: 20px;/, "navy hero keeps its rounded bottom corners");
+  const headerRule = index.slice(index.indexOf(".sf-app-header {"), index.indexOf("}", index.indexOf(".sf-app-header {")));
+  assert.doesNotMatch(headerRule, /#1D4ED8/, "the bright blue hero background is gone");
   assert.match(index, /<symbol id="brand-pin-check"[\s\S]*?fill="currentColor"[\s\S]*?stroke="#FFFFFF"/);
   assert.match(index, /sf-brand-mark[\s\S]*?<use href="#brand-pin-check"><\/use>/);
   assert.match(index, /text-\[15px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
-  assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*rounded-full border border-white\/60[^"]*">My Dashboard<\/button>`/);
+  assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*rounded-full border border-slate-500\/80[^"]*">My Dashboard<\/button>`/, "the dashboard pill is outlined in dark slate");
   assert.match(owner, /nav\.innerHTML = dashboardButton\("showView\('dashboard'\)"\);/);
   assert.match(owner, /nav\.innerHTML = dashboardButton\("openAuth\(false\)"\);/);
   assert.doesNotMatch(owner, /const listButton = /, "the top bar keeps one pill; listing lives in the Sell tab");
+});
+
+test("the active filter pill is emerald and the card CTAs keep emerald vs royal blue", () => {
+  const index = read("index.html");
+  assert.match(index, /\.sf-filter-pill\[aria-selected="true"\] \{\s*background: #109B5A;\s*border-color: #109B5A;\s*color: #fff;/);
+  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #109B5A; \}/);
+  assert.match(index, /\.sf-card-cta--call \{ background: #2855A1; \}/);
+  assert.match(index, /\.sf-brand-mark \{[\s\S]*?rgba\(16, 155, 90, 0\.18\)/, "the pin mark keeps an emerald tint on navy");
 });
 
 test("the Home and Saved tabs return to the national first page", () => {

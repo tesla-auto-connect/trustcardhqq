@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=7";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=8";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "30";
+const SW_ASSET_VERSION = "31";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -310,6 +310,16 @@ let activeBottomTab = "home";
 const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const BUYER_REQUEST_MAX_VENDORS = 5;
 const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
+// "I need an iPhone 13 screen" should score the shop that sells screens, so the
+// router ignores filler words and matches on what is left.
+const BUYER_REQUEST_STOPWORDS = new Set([
+  "the", "and", "for", "with", "need", "needs", "needed", "want", "wanted", "looking",
+  "urgent", "urgently", "today", "tomorrow", "now", "please", "kindly", "some", "any",
+  "buy", "get", "find", "near", "nearby", "around", "price", "prices", "cost", "how",
+  "much", "can", "you", "your", "our", "have", "has", "does", "who", "what", "where",
+  "when", "that", "this", "these", "those", "there", "here", "about", "from", "into",
+  "out", "off", "per", "via", "very", "just", "also", "still", "good", "best", "cheap"
+]);
 const REFERRALS_PER_REWARD = 15;
 const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
 // Trust card layout, in canvas pixels. The pending stamp is tilted, so it needs
@@ -1193,31 +1203,139 @@ function isLeadEligibleVendor(business, now = Date.now()) {
   return listingHasWhatsApp(business);
 }
 
-function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit: maxVendors = BUYER_REQUEST_MAX_VENDORS } = {}, now = Date.now()) {
-  const cityKey = normalizeLeadKey(city);
-  const categoryKey = normalizeLeadKey(category);
-  if (!cityKey) return [];
-  const max = Math.max(0, Math.min(BUYER_REQUEST_MAX_VENDORS, Number(maxVendors) || BUYER_REQUEST_MAX_VENDORS));
-  return (Array.isArray(businesses) ? businesses : [])
-    .filter(business => isLeadEligibleVendor(business, now))
-    .filter(business => cityNameMatches(businessCityLabel(business), city))
-    .filter(business => !categoryKey || matchesCategorySelection(business, category))
-    .map(business => ({
-      business,
-      score: Number(business.ratingAverage ?? business.rating ?? 0) * 100 +
-        Number(business.reviewCount ?? business.reviews ?? 0) +
-        Math.min(100, Number(business.buyer_inquiries ?? business.buyerInquiries ?? 0) || 0)
-    }))
-    .sort((a, b) => b.score - a.score || String(a.business.name || "").localeCompare(String(b.business.name || "")))
-    .slice(0, max)
-    .map(entry => entry.business);
-}
 
 function buildBuyerLeadMessage({ city, requestDetails, buyerPhone }) {
   const cleanCity = String(city || "").trim();
   const details = String(requestDetails || "").trim();
   const phone = String(buyerPhone || "").replace(/\D/g, "");
   return `New Verified Buyer Lead in ${cleanCity}: '${details}' — Message buyer directly on WhatsApp: https://wa.me/${phone}`;
+}
+
+function buyerRequestKeywordTerms(text) {
+  const seen = new Set();
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(term => term.length >= 3 && !BUYER_REQUEST_STOPWORDS.has(term))
+    .filter(term => (seen.has(term) ? false : seen.add(term)));
+}
+
+function buyerRequestKeywordScore(business, terms) {
+  if (!terms.length) return 0;
+  const tags = Array.isArray(business?.tags) ? business.tags.join(" ") : business?.tags;
+  const haystack = [business?.name, business?.category, business?.description, business?.address, tags]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  if (!haystack) return 0;
+  return terms.reduce((score, term) => score + (haystack.includes(term) ? 1 : 0), 0);
+}
+
+// Top Verified shops answer first, then the rest of the city that can actually
+// take a WhatsApp message. The buyer always ends up with shops they can tap.
+function rankBuyerRequestVendors({ keywordRows = [], cityRows = [], city, category = "", requestDetails = "", limit = BUYER_REQUEST_MAX_VENDORS, now = Date.now() } = {}) {
+  const terms = buyerRequestKeywordTerms(requestDetails);
+  const categoryKey = normalizeLeadKey(category);
+  const cityKey = normalizeLeadKey(city);
+  if (!cityKey) return [];
+  const max = Math.max(0, Math.min(BUYER_REQUEST_MAX_VENDORS, Number(limit) || BUYER_REQUEST_MAX_VENDORS));
+  const candidates = [];
+  const seen = new Set();
+  [...keywordRows, ...cityRows].forEach(business => {
+    const id = String(business?.id || "");
+    if (!id || seen.has(id) || business?.published === false) return;
+    if (!cityNameMatches(businessCityLabel(business), city)) return;
+    seen.add(id);
+    candidates.push(business);
+  });
+  const keywordHits = new Map(candidates.map(business => [business.id, buyerRequestKeywordScore(business, terms)]));
+  const categoryHit = business => !categoryKey || matchesCategorySelection(business, category);
+  const tiers = [
+    business => isLeadEligibleVendor(business, now) && keywordHits.get(business.id) > 0,
+    business => isLeadEligibleVendor(business, now),
+    business => listingHasWhatsApp(business) && keywordHits.get(business.id) > 0,
+    business => listingHasWhatsApp(business)
+  ];
+  const picked = [];
+  const used = new Set();
+  for (const matches of tiers) {
+    if (picked.length >= max) break;
+    candidates
+      .filter(business => !used.has(business.id) && matches(business))
+      .sort((a, b) =>
+        Number(categoryHit(b)) - Number(categoryHit(a)) ||
+        keywordHits.get(b.id) - keywordHits.get(a.id) ||
+        Number(b.ratingAverage ?? b.rating ?? 0) - Number(a.ratingAverage ?? a.rating ?? 0) ||
+        String(a.name || "").localeCompare(String(b.name || "")))
+      .forEach(business => {
+        if (picked.length >= max || used.has(business.id)) return;
+        used.add(business.id);
+        picked.push(business);
+      });
+  }
+  return picked;
+}
+
+async function matchBuyerRequestVendors({ city, category = "", requestDetails = "" } = {}) {
+  const need = String(requestDetails || "").trim();
+  const loadRows = async options => {
+    try {
+      const page = await fetchBusinessPage({ city, pageSize: 100, ...options });
+      return page.rows || [];
+    } catch (error) {
+      console.warn("Could not load WhatsApp shops for the buyer request:", error);
+      return [];
+    }
+  };
+  // The full-text pass can surface a matching shop that sits beyond the first
+  // page of the city, so it runs alongside the plain city page.
+  const [keywordRows, cityRows] = await Promise.all([
+    need ? loadRows({ search: need }) : Promise.resolve([]),
+    loadRows({})
+  ]);
+  return rankBuyerRequestVendors({ keywordRows, cityRows, city, category, requestDetails: need });
+}
+
+function buyerRequestWhatsAppUrl(business, requestDetails) {
+  const phone = listingWhatsAppNumber(business);
+  if (!phone) return "";
+  const name = String(business?.name || "there").trim();
+  const need = String(requestDetails || "").trim();
+  return `https://wa.me/${phone}?text=${encodeURIComponent(`Hi ${name}, I found you on Swift Find HQ. I'm looking for: ${need}`)}`;
+}
+
+function renderBuyerRequestMatches({ vendors = [], city = "", requestDetails = "" } = {}) {
+  const box = document.getElementById("buyer-request-matches");
+  if (!box) return;
+  if (!vendors.length) {
+    box.innerHTML = "";
+    box.classList.add("hidden");
+    return;
+  }
+  const verified = business => businessVerificationLevel(business) !== "standard";
+  box.innerHTML = `
+    <p class="px-0.5 pb-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-500">${vendors.length} WhatsApp shop${vendors.length === 1 ? "" : "s"} ready in ${escapeHtml(city)}</p>
+    <ul class="space-y-2">
+      ${vendors.map(business => {
+        const href = buyerRequestWhatsAppUrl(business, requestDetails);
+        if (!href) return "";
+        const badge = verified(business)
+          ? '<span class="rounded-full bg-[#109B5A] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white">Top Verified</span>'
+          : '<span class="rounded-full bg-slate-200 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-slate-600">WhatsApp</span>';
+        const meta = [business.category, business.city || city].filter(Boolean).join(" · ");
+        return `<li class="rounded-xl border border-slate-200 bg-white p-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <p class="min-w-0 text-[13px] font-extrabold leading-tight text-slate-900">${escapeHtml(business.name || "Shop")}</p>
+            ${badge}
+          </div>
+          ${meta ? `<p class="mt-0.5 text-[11px] font-semibold text-slate-500">${escapeHtml(meta)}</p>` : ""}
+          <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business.id || "")}" class="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#109B5A] text-[12px] font-extrabold text-white"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>
+        </li>`;
+      }).join("")}
+    </ul>`;
+  box.classList.remove("hidden");
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
 }
 
 function monthKey(date = new Date()) {
@@ -1809,6 +1927,11 @@ window.openBuyerRequestModal = () => {
   if (phone && !phone.value) phone.value = localStorage.getItem("swiftfind_buyer_phone") || "";
   const feedback = document.getElementById("buyer-request-feedback");
   if (feedback) feedback.classList.add("hidden");
+  const matches = document.getElementById("buyer-request-matches");
+  if (matches) {
+    matches.innerHTML = "";
+    matches.classList.add("hidden");
+  }
   modal.classList.remove("hidden");
   document.getElementById("buyer-request-need")?.focus();
 };
@@ -1845,7 +1968,7 @@ window.submitBuyerRequest = async (event) => {
     return;
   }
   if (!city) {
-    setFeedback("Select your city so we can match the right verified shops.", "error");
+    setFeedback("Select your city so we can match the right shops.", "error");
     citySelect?.focus();
     return;
   }
@@ -1862,6 +1985,26 @@ window.submitBuyerRequest = async (event) => {
     if (button) button.disabled = false;
     return;
   }
+
+  // Match before the throttle is consulted: a stale throttle entry used to
+  // replace the results with a "please wait" message, so a first-time buyer saw
+  // an empty router. The shops go on screen either way.
+  const category = buyerRequestCategory || "";
+  const categoryHint = category ? ` · ${categoryLabelFor(category)}` : "";
+  setFeedback(`Finding WhatsApp shops in ${city}...`, "warning");
+  let vendors = [];
+  try {
+    vendors = await matchBuyerRequestVendors({ city, category, requestDetails });
+  } catch (error) {
+    console.warn("Could not match buyer request vendors:", error);
+  }
+  renderBuyerRequestMatches({ vendors, city, requestDetails });
+  if (!vendors.length) {
+    setFeedback(`No WhatsApp shop in ${city}${categoryHint} is listed yet. Try a nearby city.`, "warning");
+    if (button) button.disabled = false;
+    return;
+  }
+
   const bucket = Math.floor(Date.now() / BUYER_REQUEST_DEDUPE_WINDOW_MS);
   const fingerprintKey = `${BUYER_REQUEST_THROTTLE_KEY}_${bucket}_${normalizedPhone}`;
   let throttled = false;
@@ -1873,19 +2016,15 @@ window.submitBuyerRequest = async (event) => {
   } catch (err) {
     console.warn("Could not read the buyer request throttle:", err);
   }
-  if (throttled) {
-    setFeedback("Please wait a few minutes before broadcasting another request.", "warning");
+  const shopWord = vendors.length === 1 ? "shop" : "shops";
+  if (throttled || duplicate) {
+    setFeedback(`You already broadcast in the last 10 minutes, so no new alert was queued. The ${vendors.length} ${shopWord} below are ready to chat now.`, "warning");
     if (button) button.disabled = false;
     return;
   }
-  if (duplicate) {
-    setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
-    if (button) button.disabled = false;
-    return;
-  }
-  setFeedback("Routing your request to verified shops...", "warning");
+
+  setFeedback("Sending your request to the matched shops...", "warning");
   try {
-    const category = buyerRequestCategory || "";
     const requestId = await hashedRecordId([
       "buyer_request",
       normalizedPhone,
@@ -1894,24 +2033,6 @@ window.submitBuyerRequest = async (event) => {
       requestDetails.toLowerCase(),
       bucket
     ].join(":"));
-    const vendorDocs = await Promise.all(["hub", "city"].map(field => getDocs(query(
-      collection(db, "businesses"),
-      where(field, "==", city),
-      limit(300)
-    )).catch(() => null)).concat(["top_verified", "isTopVerified"].map(field => getDocs(query(
-      collection(db, "businesses"),
-      where(field, "==", true),
-      limit(300)
-    )).catch(() => null))));
-    const businessMap = new Map();
-    vendorDocs.filter(Boolean).forEach(snapshot => {
-      snapshot.docs.forEach(item => businessMap.set(item.id, { id: item.id, ...item.data() }));
-    });
-    const vendors = selectTopVerifiedLeadVendors(Array.from(businessMap.values()), {
-      city,
-      category,
-      limit: BUYER_REQUEST_MAX_VENDORS
-    });
     const message = buildBuyerLeadMessage({ city, requestDetails, buyerPhone: normalizedPhone });
     const requestPayload = {
       requestDetails,
@@ -1919,7 +2040,7 @@ window.submitBuyerRequest = async (event) => {
       category,
       buyerWhatsapp: normalizedPhone,
       sourcePath: window.location.pathname.slice(0, 200),
-      status: vendors.length ? "routed" : "awaiting_vendors",
+      status: "routed",
       matchedVendors: vendors.length,
       vendorIds: vendors.map(vendor => vendor.id),
       alertsSent: 0,
@@ -1955,20 +2076,11 @@ window.submitBuyerRequest = async (event) => {
     } catch (err) {
       console.warn("Could not save the buyer request throttle:", err);
     }
-    const matched = vendors.length;
-    if (matched > 0) {
-      setFeedback(`Request sent to ${matched} active ★ Top Verified shop${matched === 1 ? "" : "s"} in ${city}. They will message you directly on WhatsApp.`, "success");
-      if (need) need.value = "";
-    } else {
-      setFeedback(`Request saved. No active ★ Top Verified shop matched ${city}${category ? ` · ${category}` : ""} yet. Our team will follow up.`, "warning");
-    }
-    window.setTimeout(window.closeBuyerRequestModal, 4200);
+    const verifiedCount = vendors.filter(vendor => isLeadEligibleVendor(vendor)).length;
+    setFeedback(`Sent to ${vendors.length} WhatsApp ${shopWord} in ${city}${verifiedCount ? ` (${verifiedCount} ★ Top Verified)` : ""}. Tap Chat on WhatsApp below.`, "success");
   } catch (error) {
-    if (error?.code === "permission-denied") {
-      setFeedback("This request was already sent. Please wait for a verified shop to reply on WhatsApp.", "warning");
-    } else {
-      setFeedback(error.message || "Could not send your request. Please try again.", "error");
-    }
+    console.warn("Could not queue the buyer request:", error);
+    setFeedback("We could not alert the shops automatically, but the WhatsApp links below still work.", "warning");
   } finally {
     if (button) button.disabled = false;
   }
@@ -2616,7 +2728,7 @@ function initializeFirebaseAuth() {
       if (!nav) return;
       // The top bar stays a brand on the left and one outlined pill on the
       // right; listing a shop lives in the Sell tab of the bottom navigation.
-      const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-white/60 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-white/10 sm:px-4 sm:py-2 sm:text-xs">My Dashboard</button>`;
+      const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-slate-500/80 px-3 py-1.5 text-[11px] font-extrabold text-slate-100 transition hover:border-slate-400 hover:bg-white/10 sm:px-4 sm:py-2 sm:text-xs">My Dashboard</button>`;
       if (user) {
         nav.innerHTML = dashboardButton("showView('dashboard')");
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");

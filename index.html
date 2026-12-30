@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=80">
+    <link rel="modulepreload" href="/owner.js?v=81">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -86,8 +86,8 @@
       transition: filter 0.16s ease;
     }
     .sf-card-cta:hover { filter: brightness(0.94); }
-    .sf-card-cta--whatsapp { background: #059669; }
-    .sf-card-cta--call { background: #1D4ED8; }
+    .sf-card-cta--whatsapp { background: #109B5A; }
+    .sf-card-cta--call { background: #2855A1; }
     /* The whole card body is the tap target that opens the shop detail sheet,
        so it needs the browser's button resets without losing text alignment. */
     .sf-card-open {
@@ -115,10 +115,10 @@
       scroll-margin-top: 9.5rem;
     }
     .sf-app-header {
-      background: linear-gradient(135deg, #1D4ED8, #1E3A8A);
+      background: linear-gradient(135deg, #0F1E36, #0B172A);
       border-bottom-left-radius: 20px;
       border-bottom-right-radius: 20px;
-      box-shadow: 0 16px 34px -24px rgba(30, 58, 138, 0.95);
+      box-shadow: 0 16px 34px -24px rgba(11, 23, 42, 0.95);
     }
     .sf-hero-title {
       font-size: 20px;
@@ -187,10 +187,10 @@
     }
     .sf-filter-pill:hover { border-color: #CBD5E1; }
     .sf-filter-pill[aria-selected="true"] {
-      background: #1D4ED8;
-      border-color: #1D4ED8;
+      background: #109B5A;
+      border-color: #109B5A;
       color: #fff;
-      box-shadow: 0 8px 18px -12px rgba(29, 78, 216, 0.9);
+      box-shadow: 0 8px 18px -12px rgba(16, 155, 90, 0.9);
     }
     .sf-faq-card {
       border-radius: 16px;
@@ -260,8 +260,8 @@
       align-items: center;
       justify-content: center;
       border-radius: 11px;
-      background: rgba(16, 185, 129, 0.14);
-      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.4);
+      background: rgba(16, 155, 90, 0.18);
+      box-shadow: inset 0 0 0 1px rgba(16, 155, 90, 0.5);
     }
     .sf-brand-mark svg { filter: drop-shadow(0 1px 1px rgba(2, 44, 34, 0.35)); }
     .sf-auth-card {
@@ -515,12 +515,12 @@
     <symbol id="icon-nav-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20.2c1.3-3.6 4-5.4 7.5-5.4s6.2 1.8 7.5 5.4"/></symbol>
   </svg>
 
-  <!-- ROYAL INDIGO HERO HEADER -->
+  <!-- DEEP NAVY HERO HEADER -->
   <header class="sf-app-header sticky top-0 z-40 text-white">
     <div class="mx-auto w-full max-w-6xl px-4 sm:px-6">
       <div class="flex flex-wrap items-center gap-2 py-3">
         <a href="/" onclick="event.preventDefault(); showView('home');" class="flex shrink-0 items-center gap-2 rounded-lg">
-          <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[26px] w-[26px] text-[#10B981]" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
+          <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[26px] w-[26px] text-[#109B5A]" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
           <span class="whitespace-nowrap text-[15px] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</span>
         </a>
         <nav id="nav-actions" class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Account and listing actions"></nav>
@@ -1126,7 +1126,7 @@
         <button type="button" onclick="closeBuyerRequestModal()" aria-label="Close" class="text-slate-400">✕</button>
       </div>
       <h2 id="buyer-request-title" class="text-lg font-extrabold text-slate-900">Need something urgent?</h2>
-      <p class="mt-1 text-xs text-slate-600">Send one request to up to 5 active ★ Top Verified shops in <span id="buyer-request-city-label" class="font-semibold text-slate-900">your city</span>. They will message you directly on WhatsApp.</p>
+      <p class="mt-1 text-xs text-slate-600">We match up to 5 ★ Top Verified shops in <span id="buyer-request-city-label" class="font-semibold text-slate-900">your city</span> first, then fill with other WhatsApp shops that fit your request. Message them directly — no middleman.</p>
       <form id="buyer-request-form" onsubmit="submitBuyerRequest(event)" class="mt-4 space-y-3">
         <div>
           <label for="buyer-request-need" class="mb-1 block text-xs font-bold text-slate-700">What you need</label>
@@ -1147,6 +1147,7 @@
         <button id="buyer-request-submit" type="submit" class="w-full rounded-xl bg-amber-400 py-3 text-sm font-extrabold text-slate-950 shadow transition hover:bg-amber-300 disabled:opacity-60">
           Send to Top Verified Shops
         </button>
+        <div id="buyer-request-matches" class="hidden max-h-[46vh] space-y-2 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-2.5" aria-live="polite"></div>
         <p class="text-center text-[10px] text-slate-500">By sending, your WhatsApp number is shared only with the matched verified shops. No middleman fees.</p>
       </form>
     </div>
@@ -1668,7 +1669,7 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=80"></script>
+<script type="module" src="/owner.js?v=81"></script>
   
   
 <!-- STICKY 5-TAB BOTTOM NAVIGATION -->

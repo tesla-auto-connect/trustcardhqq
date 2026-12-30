@@ -40,8 +40,8 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
   assert.match(index, /\.sf-listing-card:hover,[\s\S]*?transform: translateY\(-2px\);/);
   assert.match(index, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sf-listing-card:hover[\s\S]*?transform: none;/, "reduced motion keeps cards still");
   assert.match(index, /\.sf-card-cta \{[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/, "the action button is 44px tall with an 8px radius");
-  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #059669; \}/);
-  assert.match(index, /\.sf-card-cta--call \{ background: #1D4ED8; \}/);
+  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #109B5A; \}/);
+  assert.match(index, /\.sf-card-cta--call \{ background: #2855A1; \}/);
   assert.doesNotMatch(index, /sf-card-cta--map/, "there is no map button");
 
   const card = cardSource();

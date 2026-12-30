@@ -235,7 +235,9 @@ function applyOrderAndLimit(builder, table, constraints) {
 }
 
 async function edgeCall(payload) {
-  const token = await tokenProvider().catch(() => "");
+  // A signed-out browser hands back "" instead of a promise, so the provider is
+  // wrapped: calling .catch on that string used to break every anonymous write.
+  const token = await Promise.resolve().then(() => tokenProvider()).catch(() => "");
   const headers = {
     "Content-Type": "application/json",
     apikey: SUPABASE_ANON_KEY,
