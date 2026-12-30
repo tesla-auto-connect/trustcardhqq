@@ -54,6 +54,7 @@ supabase functions deploy db --project-ref smrympbavogsjzauzudq
 SUPABASE_SERVICE_ROLE_KEY=... node scripts/migrate-to-supabase.js
 # 4. Refresh the feed, sitemap and robots.txt from Supabase:
 node scripts/build-sitemap.mjs
+node scripts/build-legacy-redirects.mjs   # after a sitemap rebuild prunes routes
 ```
 
 `supabase functions deploy` is optional for public reads: the directory,
@@ -213,5 +214,20 @@ Firebase web SDK config already embedded in `owner.js`.
   (`TRUST_CARD_PENDING_LEDGER_START_Y` minus the font ascent); `functions/test`
   asserts that, because a steeper tilt silently collides with the Status and
   Verified since lines.
+- Routes dropped from `sitemap.xml` (no live listings) are not left as 404s on
+  GitHub Pages. `data/legacy-redirects.json` lists them, and
+  `scripts/build-legacy-redirects.mjs` writes a static stub with a canonical link
+  plus a meta refresh to the matching city page, a renamed listing, or `/`.
+  Stubs stay out of `sitemap.xml` and out of `.seo-pages.json`, so a later
+  sitemap rebuild neither lists them nor deletes them; a route that regains
+  listings wins over its stub.
+- Listing cards (`grid.innerHTML` in `owner.js`) share one markup contract:
+  initials avatar, name, verified pill from `verificationTypeBadgeLabel()`,
+  category pill, pinned city with a 2-line clamped address/summary, and a footer
+  with WhatsApp, `tel:` Call, View Details and the free Claim link. The card
+  classes are `.sf-listing-card` (equal height, hover lift) and `.sf-card-action`
+  (44px tap target) in `index.html`; icons come from the inline `#icon-*` SVG
+  sprite there, never an icon font. `functions/test/listing-cards.test.js` pins
+  the structure and still requires the `cardVerified` claim condition.
 - Referral milestones request free priority admin verification. They never grant
   the badge and never create a paid placement.

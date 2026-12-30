@@ -1,0 +1,97 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+
+const repoRoot = path.join(__dirname, "..", "..");
+const read = (file) => fs.readFileSync(path.join(repoRoot, file), "utf8");
+
+function cardSource() {
+  const owner = read("owner.js");
+  const start = owner.indexOf("grid.innerHTML = visibleBusinesses.map(b => {");
+  assert.ok(start > 0, "the directory card template moved; update this test");
+  return owner.slice(start, owner.indexOf('}).join("");', start));
+}
+
+test("the dashboard reports Supabase totals, not Firestore", () => {
+  const index = read("index.html");
+  assert.match(index, /Live Supabase totals/);
+  assert.doesNotMatch(index, /Live Firestore totals/);
+});
+
+test("listing cards share one height, lift on hover and keep 44px tap targets", () => {
+  const index = read("index.html");
+  assert.match(index, /id="directory-grid" class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"/);
+  assert.match(index, /\.sf-listing-card \{[\s\S]*?height: 100%;/);
+  assert.match(index, /\.sf-listing-card:hover,[\s\S]*?transform: translateY\(-2px\);/);
+  assert.match(index, /\.sf-card-action \{ min-height: 44px; \}/);
+  assert.match(index, /@media \(prefers-reduced-motion: reduce\)/);
+
+  const card = cardSource();
+  assert.match(card, /class="sf-listing-card flex flex-col/);
+  assert.match(card, /mt-auto space-y-2 border-t/);
+});
+
+test("the card header shows initials, name, verified badge and category pill", () => {
+  const card = cardSource();
+  assert.match(card, /businessAvatarTone\(b\.name\)/);
+  assert.match(card, /businessInitials\(b\.name\)/);
+  assert.match(card, /<h3 class="text-base font-extrabold[^"]*"><a href="\$\{profileHref\}"/);
+  assert.match(card, /gold-badge[\s\S]*?use href="#icon-verified"[\s\S]*?verificationTypeBadgeLabel\(b\)/);
+  assert.match(card, /uppercase tracking-wide text-slate-600">\$\{escapeHtml\(b\.category\)\}/);
+});
+
+test("the card body pins the location and clamps text to two lines", () => {
+  const card = cardSource();
+  assert.match(card, /use href="#icon-pin"/);
+  assert.match(card, /cityLabel \|\| "Location on request"/);
+  assert.match(card, /addressLabel\.toLowerCase\(\) !== cityLabel\.toLowerCase\(\)/);
+  assert.match(card, /listingMapsUrl\(b\)[\s\S]{0,160}line-clamp-2/);
+  assert.match(card, /line-clamp-2 text-xs leading-relaxed text-slate-600/);
+  assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
+  assert.match(card, /renderPublicLinks\(b\)/);
+});
+
+test("the card footer keeps Call, View Details and the free Claim link", () => {
+  const card = cardSource();
+  assert.match(card, /const telHref = listingTelUrl\(b\)/);
+  assert.match(card, /href="\$\{escapeHtml\(telHref \|\| "#"\)\}"/);
+  assert.match(card, /data-listing-channel="whatsapp"/);
+  assert.match(card, /data-listing-channel="call"/);
+  assert.match(card, /View Details/);
+  assert.match(card, /Claim this listing · Free/);
+  assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/);
+  assert.match(card, /data-claim-business="true"/);
+  assert.match(card, /data-support-business-id/);
+  assert.match(card, /data-report-business-id/);
+  assert.doesNotMatch(card, /class="fa-(solid|brands|regular)/, "cards must not depend on an icon font");
+});
+
+test("the cards still track WhatsApp and call engagement", () => {
+  const owner = read("owner.js");
+  const handler = owner.slice(
+    owner.indexOf("window.handleListingChannel = (businessId, channel) => {"),
+    owner.indexOf("window.openSupportModal = (businessId, name, address) => {")
+  );
+  assert.match(handler, /trackContactClick\(business\.id, "whatsapp_click"\)/);
+  assert.match(handler, /trackContactClick\(business\.id, "call_click"\)/);
+  assert.match(handler, /window\.location\.href = listingTelUrl\(business\)/);
+  assert.match(handler, /listingWhatsAppUrl\(business\)/);
+});
+
+test("initials and avatar tones come from the real helpers", () => {
+  const owner = read("owner.js");
+  const start = owner.indexOf("const AVATAR_TONES");
+  const end = owner.indexOf("\n}\n", owner.indexOf("function businessAvatarTone")) + 2;
+  assert.ok(start > 0 && end > start, "the avatar helpers moved; update this test");
+  const helpers = new Function(`${owner.slice(start, end)}\nreturn { businessInitials, businessAvatarTone, AVATAR_TONES };`)();
+
+  assert.equal(helpers.businessInitials("ShopRite Lagos"), "SL");
+  assert.equal(helpers.businessInitials("Kola"), "K");
+  assert.equal(helpers.businessInitials("   "), "?");
+  assert.equal(helpers.businessInitials("7 Stars Motors"), "7S");
+  assert.ok(helpers.AVATAR_TONES.includes(helpers.businessAvatarTone("ShopRite Lagos")));
+  assert.equal(helpers.businessAvatarTone("ShopRite Lagos"), helpers.businessAvatarTone("ShopRite Lagos"));
+  const tones = new Set(["ShopRite", "Spar", "Kola", "Ada", "Bola", "Chidi"].map(helpers.businessAvatarTone));
+  assert.ok(tones.size > 1, "avatar tones should vary between shops");
+});

@@ -297,6 +297,28 @@ function verificationTypeBadgeLabel(business) {
   return verificationTypeOf(business) === VERIFICATION_TYPES.CAC ? "CAC Verified" : "Shop Verified";
 }
 
+const AVATAR_TONES = [
+  "bg-blue-100 text-blue-800",
+  "bg-emerald-100 text-emerald-800",
+  "bg-amber-100 text-amber-900",
+  "bg-violet-100 text-violet-800",
+  "bg-rose-100 text-rose-800",
+  "bg-cyan-100 text-cyan-900"
+];
+
+function businessInitials(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  const letters = words.slice(0, 2).map(word => word[0]).join("");
+  return /[a-z0-9]/i.test(letters) ? letters.toUpperCase() : "?";
+}
+
+// Stable colour per shop so the grid never looks flat but a card keeps its tone.
+function businessAvatarTone(name) {
+  let hash = 0;
+  for (const character of String(name || "")) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  return AVATAR_TONES[hash % AVATAR_TONES.length];
+}
+
 function hasValidWhatsApp(business) {
   return isValidNigerianMobile(String(business?.whatsapp || "").replace(/\D/g, ""));
 }
@@ -3947,45 +3969,66 @@ window.renderLiveDirectory = () => {
     // One verified flag for the whole card: the stored `verified` field can lag
     // behind an admin grant, while the ledger state is what buyers trust.
     const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
+    const telHref = listingTelUrl(b);
+    const cityLabel = businessCityLabel(b);
+    const addressLabel = String(b.address || "").trim();
+    // Imported shops often carry only the city as "address"; do not print it twice.
+    const showAddress = Boolean(addressLabel) && addressLabel.toLowerCase() !== cityLabel.toLowerCase();
+    const summary = String(b.description || "").trim();
+    const shopVideo = /^https:\/\//i.test(String(b.shopVideoUrl || "")) ? String(b.shopVideoUrl) : "";
     return `
-    <div id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="bg-white rounded-2xl border ${cardVerified ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''} shadow-sm overflow-hidden flex flex-col justify-between">
-      ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="w-full h-44 object-cover border-b border-slate-100" />` : ''}
-      <div class="p-4">
-        <div class="flex flex-wrap justify-between items-start gap-2 mb-2">
-          <span class="text-[11px] font-semibold text-blue-800 bg-blue-50 px-2.5 py-0.5 rounded">${escapeHtml(b.category)}</span>
-          <span class="flex items-center gap-1 shrink-0">
-            ${!isBusinessClaimed(b) ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200" title="The owner has not claimed this listing yet">Unclaimed Listing</span>` : ''}
-            ${cardVerified ? `<span class="gold-badge text-[11px] font-extrabold px-2.5 py-0.5 rounded-full">★ Verified · ${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
-          </span>
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card flex flex-col overflow-hidden rounded-2xl border bg-white ${cardVerified ? 'border-amber-300' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''}">
+      ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="h-40 w-full shrink-0 object-cover" />` : ''}
+      <div class="flex flex-1 flex-col gap-3 p-5">
+        <div class="flex items-start gap-3">
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-extrabold ${businessAvatarTone(b.name)}" aria-hidden="true">${escapeHtml(businessInitials(b.name))}</span>
+          <div class="min-w-0 flex-1">
+            <div class="flex items-start justify-between gap-2">
+              <h3 class="text-base font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-blue-700">${escapeHtml(b.name)}</a></h3>
+              ${cardVerified ? `<span class="gold-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-extrabold leading-none" title="Free, admin-approved verification"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
+            </div>
+            <div class="mt-2 flex flex-wrap items-center gap-1.5">
+              <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">${escapeHtml(b.category)}</span>
+              ${!isBusinessClaimed(b) ? `<span class="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500" title="The owner has not claimed this listing yet">Unclaimed</span>` : ''}
+            </div>
+          </div>
         </div>
-        <h3 class="font-extrabold text-base text-slate-900"><a href="${profileHref}" class="hover:underline">${escapeHtml(b.name)}</a></h3>
-        ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-blue-800 hover:bg-blue-100">${!isBusinessClaimed(b) ? "Claim &amp; Verify" : "Own this shop? Claim &amp; Verify"}</button>`
-          : ""}
-        <p class="mt-1 text-xs">${rating}</p>
+        <p class="text-xs">${rating}</p>
+        <div class="flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
+          <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+          <p class="min-w-0 flex-1">
+            <span class="font-bold text-slate-800">${escapeHtml(cityLabel || "Location on request")}</span>
+            ${showAddress ? `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="line-clamp-2 underline decoration-dotted hover:text-blue-800">${escapeHtml(addressLabel)}</a>` : ""}
+          </p>
+        </div>
+        ${summary ? `<p class="line-clamp-2 text-xs leading-relaxed text-slate-600">${escapeHtml(summary)}</p>` : ""}
         ${renderTrustLedger(b, { compact: true })}
-        <p class="text-xs text-slate-600 mt-1.5 line-clamp-2">${escapeHtml(b.description)}</p>
-        ${/^https:\/\//i.test(String(b.shopVideoUrl || "")) ? `<a href="${escapeHtml(b.shopVideoUrl)}" target="_blank" rel="noopener noreferrer" class="mt-2 inline-block text-xs font-semibold text-blue-700 hover:underline">View live shop photo/video</a>` : ""}
+        ${b.hours ? `<p class="flex items-center gap-1.5 text-[11px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
+        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
         ${renderPublicLinks(b)}
-        <div class="mt-3 space-y-1 text-xs text-slate-500 border-t border-slate-100 pt-2.5">
-          <div><strong>${escapeHtml(b.hub)}:</strong> <a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="text-blue-700 underline decoration-dotted hover:text-blue-900">${escapeHtml(b.address)}</a></div>
-          <div>${escapeHtml(b.hours)}</div>
+        ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>` : ""}
+      </div>
+      <div class="mt-auto space-y-2 border-t border-slate-100 p-4 sm:p-5">
+        <div class="grid grid-cols-2 gap-2">
+          <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition hover:bg-emerald-700"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg> WhatsApp</button>
+          <a href="${escapeHtml(telHref || "#")}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg> Call</a>
+        </div>
+        <a href="${profileHref}" class="sf-card-action flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-sm font-bold text-white transition hover:bg-slate-800">View Details <svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-arrow-right"></use></svg></a>
+        ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-lg py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-50 hover:underline">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
+          : ""}
+        ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-3 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button>`
+          : ""}
+        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-blue-700">Read / write a review</a>
+          <div class="flex items-center gap-3">
+            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg> Support</button>
+            ${b.id ? `<button type="button" data-report-business-id="${escapeHtml(b.id)}" ${isProfileRoute ? 'data-report-default-reason="Suspicious listing"' : ""} class="font-semibold text-slate-500 hover:text-red-700">${isProfileRoute ? "&#128681; Report suspicious listing" : "Report"}</button>` : ""}
+          </div>
         </div>
       </div>
-      ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="px-4 pb-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>` : ""}
-      ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-        ? `<div class="px-4 pb-2"><button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-2.5 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button></div>`
-        : ""}
-      <div class="px-4 pb-4 grid grid-cols-3 gap-2">
-            <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="bg-emerald-600 hover:bg-emerald-700 text-white text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-brands fa-whatsapp"></i> WhatsApp</button>
-            <button type="button" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="bg-slate-100 hover:bg-slate-200 text-slate-800 text-center text-xs font-bold py-2.5 rounded-xl transition flex items-center justify-center gap-1"><i class="fa-solid fa-phone"></i> Call Direct</button>
-            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold py-2.5 rounded-xl text-center transition"><i class="fa-solid fa-headset"></i> Support</button>
-      </div>
-      <div class="px-4 pb-4 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <a href="${reviewHref}" class="font-semibold text-blue-700 hover:underline">Read / write a review</a>
-        ${b.id ? `<button type="button" data-report-business-id="${escapeHtml(b.id)}" ${isProfileRoute ? 'data-report-default-reason="Suspicious listing"' : ""} class="${isProfileRoute ? "rounded-lg border border-red-200 bg-red-50 px-3 py-2 font-bold text-red-700 hover:bg-red-100" : "font-semibold text-slate-500 hover:text-red-700"}">${isProfileRoute ? "&#128681; Report suspicious listing" : "Report listing"}</button>` : ""}
-      </div>
-    </div>
+    </article>
   `;
   }).join("");
   if (highlightedShopId) {
