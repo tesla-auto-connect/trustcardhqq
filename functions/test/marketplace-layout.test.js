@@ -57,6 +57,15 @@ test("the header is a royal indigo gradient with the emerald pin and a My Dashbo
   assert.doesNotMatch(owner, /const listButton = /, "the top bar keeps one pill; listing lives in the Sell tab");
 });
 
+test("the Home and Saved tabs return to the national first page", () => {
+  const owner = read("owner.js");
+  assert.match(owner, /function resetDirectoryToHomeRoute\(\) \{\n  window\.history\.replaceState\(null, "", "\/"\);/);
+  assert.match(owner, /initializeDirectoryRouting\(\);\n  window\.refreshDirectoryFromServer\?\.\(\{ reset: true \}\)/);
+  const home = owner.slice(owner.indexOf('if (tab === "home")'), owner.indexOf('if (tab === "sell")'));
+  assert.match(home, /resetDirectoryToHomeRoute\(\);/);
+  assert.equal((home.match(/resetDirectoryToHomeRoute\(\);/g) || []).length, 2, "Home and Saved both reset");
+});
+
 test("the location picker is dynamic and defaults to All Nigeria", () => {
   const owner = read("owner.js");
   assert.match(owner, /function populateLocationOptions\(force = false\)/);

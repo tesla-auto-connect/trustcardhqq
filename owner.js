@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "28";
+const SW_ASSET_VERSION = "29";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -628,6 +628,17 @@ window.toggleVerifiedShopsFilter = () => {
 // Bottom tabs: Home resets the filters, Saved reads the local bookmarks, Sell
 // opens the free listing flow, Messages opens the WhatsApp broadcast and
 // Profile opens the owner dashboard.
+// Home and Saved are national views: leaving a city page must drop the route
+// from the address bar and re-read the first page, not just re-filter the rows
+// the city page already loaded.
+function resetDirectoryToHomeRoute() {
+  window.history.replaceState(null, "", "/");
+  initializeDirectoryRouting();
+  window.refreshDirectoryFromServer?.({ reset: true })
+    .then(() => window.renderLiveDirectory?.())
+    .catch(error => console.warn("Could not reload the directory:", error));
+}
+
 window.handleBottomNav = (tab) => {
   markBottomTab(tab);
   if (tab === "home") {
@@ -640,10 +651,7 @@ window.handleBottomNav = (tab) => {
     if (categorySelect) categorySelect.value = "";
     window.showView?.("home");
     window.switchMarketplaceView?.("directory");
-    applyDirectoryRoute?.({ country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" });
-    const hubSelect = document.getElementById("filter-hub");
-    if (hubSelect) hubSelect.value = "";
-    window.renderLiveDirectory?.();
+    resetDirectoryToHomeRoute();
     renderCategoryStrip();
     window.syncMarketplaceChrome?.();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -659,7 +667,7 @@ window.handleBottomNav = (tab) => {
     if (categorySelect) categorySelect.value = "";
     window.showView?.("home");
     window.switchMarketplaceView?.("directory");
-    window.renderLiveDirectory?.();
+    resetDirectoryToHomeRoute();
     window.syncMarketplaceChrome?.();
     document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
     return;
