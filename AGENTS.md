@@ -32,10 +32,16 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
   must keep `const { createStore } = require("./lib/supabase-store.cjs")` —
   without it `main()` dies at the first store call, which is exactly how the
   nightly cron broke (the suite now runs `main()` against a stubbed fetch).
+  Tag families are `SHOP_TAGS`, `AMENITY_TAGS`, `TOURISM_TAGS` and
+  `CRAFT_TAGS`; every `CATEGORY_BY_TAG` value must be a category in
+  `owner.js` `CATEGORIES`, and the suite fails the build otherwise. `--areas
+  Nnewi,Awka` narrows a run to the named hubs, which is how a single city is
+  topped up without another 43-hub sweep.
 - `.github/workflows/auto-import.yml` — the production 2:00 AM WAT daily import
   (`0 1 * * *` UTC) using the strict importer and optional Google Places. Its
-  `workflow_dispatch` takes `max_per_area` and `dry_run`; dispatch with
-  `dry_run: true` to exercise all hubs through Overpass without writing. Every
+  `workflow_dispatch` takes `max_per_area`, `areas` and `dry_run`; dispatch
+  with `dry_run: true` to exercise all hubs through Overpass without writing,
+  or with `areas` set to a comma-separated hub list for a targeted run. Every
   area costs one Overpass round trip plus `--delay-ms`, so 43 hubs take roughly
   five minutes against the 90-minute job timeout.
 - `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
@@ -332,6 +338,18 @@ Firebase web SDK config already embedded in `owner.js`.
   auto-suspends the shop and flags its products.
 - Secrets live in `.env` / `.env.local` / `functions/.env` (gitignored). Only
   `.env.example` files are committed.
+- The Products Feed leads with an emerald `+ Post Product` button
+  (`#post-product-cta`, `startPostProductFlow()` in `owner.js`). Guests are sent
+  to sign-in, signed-in sellers without a claimed shop land on
+  `#inventory-lock` in the dashboard, and unlocked sellers land on
+  `#inventory-panel` with `#product-title` focused. Posting still goes through
+  `postProduct()`, so the KYC/claim gate in the Edge Function remains the real
+  check.
+- `scripts/build-legacy-redirects.mjs` retires a route from
+  `data/legacy-redirects.json` once `.seo-pages.json` shows it live again, so a
+  pruned slug that regains listings (or a city that gains landing pages) cannot
+  sit in both the sitemap and the stub manifest. The sitemap workflow runs it
+  right after `build-sitemap.mjs` for that reason.
 - The vendor share kit (`copyWhatsAppTrustPitch`, `downloadVerifiedStatusCard`,
   `downloadBusinessTrustCard`) builds the WhatsApp bio and the 1080×1920 Trust
   Card in-browser with canvas + `/vendor/qrcode.js`; `businessVerificationUrl`

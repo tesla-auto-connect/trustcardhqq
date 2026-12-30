@@ -40,6 +40,11 @@ jobs:
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: node scripts/build-sitemap.mjs
 
+      # A pruned route that regains listings must leave the stub manifest,
+      # otherwise sitemap.xml and data/legacy-redirects.json fight each other.
+      - name: Rebuild redirect stubs for routes that are still pruned
+        run: node scripts/build-legacy-redirects.mjs
+
       - name: Commit refreshed SEO files
         run: |
           git config user.name "openhands"

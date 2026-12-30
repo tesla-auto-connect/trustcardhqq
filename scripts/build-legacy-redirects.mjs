@@ -92,6 +92,7 @@ async function main() {
   const routes = manifest.routes || {};
   const liveRoutes = new Set(await readJson(SEO_MANIFEST_PATH, []));
   const parents = new Set();
+  const retained = {};
   let written = 0;
   let skipped = 0;
   let redirected = 0;
@@ -99,11 +100,13 @@ async function main() {
     const target = cleanRoute(rawTarget) ? `/${cleanRoute(rawTarget)}` : "/";
     const relative = cleanRoute(route);
     if (!relative) continue;
-    // A live page always wins: the route may have regained listings.
+    // A live page always wins: the route may have regained listings, so it is
+    // retired from the manifest instead of stubbed forever.
     if (liveRoutes.has(`/${relative}`)) {
       skipped += 1;
       continue;
     }
+    retained[route] = rawTarget;
     const safeTarget = target === "/" || liveRoutes.has(target) ? target : "/";
     if (safeTarget !== "/") redirected += 1;
     const targetFile = path.join(repoRoot, `${relative}.html`);
@@ -117,7 +120,14 @@ async function main() {
     const route = liveRoutes.has(`/${parent}`) ? `/${parent}` : "/";
     await writeFile(path.join(repoRoot, parent, "index.html"), spaBounceHtml(route), "utf8");
   }
-  console.log(`Wrote ${written} redirect stubs (${redirected} to a matching page, ${written - redirected} to the directory, ${skipped} skipped because the page is live again) and ${parents.size} directory entry points.`);
+  if (skipped) {
+    await writeFile(
+      MANIFEST_PATH,
+      `${JSON.stringify({ count: Object.keys(retained).length, routes: retained }, null, 2)}\n`,
+      "utf8"
+    );
+  }
+  console.log(`Wrote ${written} redirect stubs (${redirected} to a matching page, ${written - redirected} to the directory, ${skipped} retired because the page is live again) and ${parents.size} directory entry points.`);
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

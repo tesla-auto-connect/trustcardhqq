@@ -122,8 +122,9 @@ window.showToast = function (title, message = "", type = "success") {
   if (existing) existing.remove();
 
   const isError = type === "error";
-  const borderColor = isError ? "#dc2626" : "#059669";
-  const icon = isError ? "⚠️" : "✅";
+  const isInfo = type === "info";
+  const borderColor = isError ? "#dc2626" : isInfo ? "#0ea5e9" : "#059669";
+  const icon = isError ? "⚠️" : isInfo ? "ℹ️" : "✅";
 
   const toast = document.createElement("div");
   toast.id = "swift-toast";
@@ -149,7 +150,8 @@ const CATEGORIES = [
   "Graphic Design & Web Development", "Photography & Videography", "Makeup Artist & Gele",
   "Shoe Making & Leather Works", "Laundry & Dry Cleaning", "Car Wash & Detailing",
   "Vulcanizer & Tire Alignment", "Solar & Inverter Sales", "Security & CCTV Installation",
-  "Borehole Drilling & Water Treatment", "Tiles & Marble Installation"
+  "Borehole Drilling & Water Treatment", "Tiles & Marble Installation",
+  "Banks & Financial Services", "Hotels & Guest Houses", "Hospitals & Clinics", "Markets & Trading"
 ];
 
 // Short SEO aliases for `/[category]/[city]` routes. The stored category names
@@ -172,6 +174,10 @@ const CATEGORY_ROUTE_ALIASES = Object.freeze({
   "solar": "Solar & Inverter Sales",
   "logistics": "Logistics, Dispatch & Haulage",
   "printing": "Printing Press & Branding",
+  "banks": "Banks & Financial Services",
+  "hotels": "Hotels & Guest Houses",
+  "hospitals": "Hospitals & Clinics",
+  "markets": "Markets & Trading",
   "pharmacies": "Pharmacy & Patent Medicine",
   "supermarkets": "Supermarket & Provisions",
   "photographers": "Photography & Videography"
@@ -227,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "19";
+const SW_ASSET_VERSION = "20";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -383,12 +389,19 @@ const CATEGORY_EMBLEM_ICONS = {
   "Laundry & Dry Cleaning": "shirt",
   "Car Wash & Detailing": "car",
   "Vulcanizer & Tire Alignment": "tire",
-  "Security & CCTV Installation": "shield"
+  "Security & CCTV Installation": "shield",
+  "Banks & Financial Services": "cash",
+  "Hotels & Guest Houses": "home",
+  "Hospitals & Clinics": "cross",
+  "Markets & Trading": "basket"
 };
 
 // Imported listings carry looser category strings than the dashboard dropdown.
 const EMBLEM_ICON_RULES = [
-  [/pharmac|patent|chemist|clinic|health|medical/i, "cross"],
+  [/pharmac|patent|chemist|clinic|health|medical|hospital|dental/i, "cross"],
+  [/bank|financ|microfinance|insurance/i, "cash"],
+  [/hotel|lodge|guest ?house|suites|resort/i, "home"],
+  [/market|traders|plaza|shopping complex/i, "basket"],
   [/restaurant|food|buka|eatery|kitchen|cater/i, "utensils"],
   [/supermarket|provision|grocery|market|store/i, "basket"],
   [/mechanic|auto\s*repair|panel\s*beat/i, "wrench"],
@@ -453,6 +466,15 @@ const CATEGORY_STRIP = [
       "Printing Press & Branding", "Graphic Design & Web Development",
       "Photography & Videography", "Laundry & Dry Cleaning",
       "Logistics, Dispatch & Haulage", "POS & Mobile Money Agent"
+    ]
+  },
+  {
+    id: "essentials",
+    label: "Essentials",
+    icon: "cash",
+    categories: [
+      "Banks & Financial Services", "Hospitals & Clinics",
+      "Hotels & Guest Houses", "Markets & Trading"
     ]
   },
   { id: "agro", label: "Agro", icon: "leaf", categories: ["Agro-Allied & Poultry"] }
@@ -2436,6 +2458,37 @@ window.switchGuideTab = (tab) => {
 };
 
 window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
+
+function revealInventoryForm(attempt = 0) {
+  const panel = document.getElementById("inventory-panel");
+  const tools = document.getElementById("inventory-tools");
+  if (!panel) return;
+  if (tools?.classList.contains("hidden")) {
+    if (attempt < 8) window.setTimeout(() => revealInventoryForm(attempt + 1), 250);
+    return;
+  }
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.getElementById("product-title")?.focus({ preventScroll: true });
+}
+
+// The feed's "+ Post Product" CTA: sign in, then claim a shop, then land on the form.
+window.startPostProductFlow = () => {
+  if (!currentUser) {
+    showToast("Sign in to post a product", "Sign in or create a free account, claim your shop, then post up to 10 items.", "info");
+    window.openAuth(false);
+    return;
+  }
+  const unlocked = sellerKyc?.kyc_status === "verified" || ownerBusinessClaimed;
+  window.showView("dashboard");
+  if (!unlocked) {
+    showToast("Claim your shop to post", "Claiming is free: find your shop in the directory or list it, then post products from your dashboard.", "info");
+    window.setTimeout(() => {
+      document.getElementById("inventory-lock")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 400);
+    return;
+  }
+  revealInventoryForm();
+};
 
 window.toggleFooterExplore = () => {
   const panel = document.getElementById("footer-explore-panel");

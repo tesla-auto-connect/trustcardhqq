@@ -48,7 +48,7 @@ const AREAS = [
   { area: "Ibadan", state: "Oyo", bbox: [7.28, 3.8, 7.48, 4.0] },
   { area: "Kano", state: "Kano", bbox: [11.9, 8.4, 12.1, 8.65] },
   { area: "Onitsha", state: "Anambra", bbox: [6.08, 6.74, 6.18, 6.84] },
-  { area: "Nnewi", state: "Anambra", bbox: [5.97, 6.86, 6.05, 6.96] },
+  { area: "Nnewi", state: "Anambra", bbox: [5.93, 6.82, 6.07, 7.0] },
   { area: "Awka", state: "Anambra", bbox: [6.17, 7.03, 6.26, 7.12] },
   { area: "Aba", state: "Abia", bbox: [5.05, 7.29, 5.16, 7.41] },
   { area: "Umuahia", state: "Abia", bbox: [5.49, 7.44, 5.57, 7.54] },
@@ -101,10 +101,18 @@ const GOOGLE_PLACE_QUERIES = [
 const SHOP_TAGS = [
   "mobile_phone", "computer", "electronics", "supermarket", "convenience", "grocery",
   "general", "kiosk", "furniture", "interior_decoration", "chemist", "medical_supply",
-  "car_repair", "clothes", "tailor", "fabric", "shoes"
+  "car_repair", "clothes", "tailor", "fabric", "shoes",
+  "car_parts", "car_accessories", "tyres",
+  "hardware", "paint", "electrical", "lighting",
+  "beauty", "hairdresser", "laundry", "dry_cleaning",
+  "bakery", "butcher", "beverages", "produce"
 ];
-const AMENITY_TAGS = ["pharmacy", "car_repair", "restaurant", "fast_food", "cafe"];
-const CRAFT_TAGS = ["electronics_repair", "carpenter", "car_repair"];
+const AMENITY_TAGS = [
+  "pharmacy", "car_repair", "restaurant", "fast_food", "cafe",
+  "bank", "hospital", "clinic", "doctors", "dentist", "marketplace"
+];
+const TOURISM_TAGS = ["hotel", "guest_house", "hostel"];
+const CRAFT_TAGS = ["electronics_repair", "carpenter", "car_repair", "tailor"];
 
 const CATEGORY_BY_TAG = {
   "shop:mobile_phone": "Electronics & Gadgets",
@@ -131,8 +139,40 @@ const CATEGORY_BY_TAG = {
   "amenity:cafe": "Restaurants & Food",
   "craft:electronics_repair": "Phone & Laptop Repairs",
   "craft:carpenter": "Carpentry & Furniture Making",
-  "craft:car_repair": "Auto Mechanic & Rewire"
+  "craft:car_repair": "Auto Mechanic & Rewire",
+  "craft:tailor": "Fashion Designer & Tailor",
+  "shop:car_parts": "Auto Spare Parts & Accessories",
+  "shop:car_accessories": "Auto Spare Parts & Accessories",
+  "shop:tyres": "Vulcanizer & Tire Alignment",
+  "shop:hardware": "Building Materials & Plumbing",
+  "shop:paint": "Building Materials & Plumbing",
+  "shop:electrical": "Electricals & Solar Installation",
+  "shop:lighting": "Electricals & Solar Installation",
+  "shop:beauty": "Hair Salon & Barbing",
+  "shop:hairdresser": "Hair Salon & Barbing",
+  "shop:laundry": "Laundry & Dry Cleaning",
+  "shop:dry_cleaning": "Laundry & Dry Cleaning",
+  "shop:bakery": "Restaurants & Food",
+  "shop:butcher": "Restaurants & Food",
+  "shop:beverages": "Supermarket & Provisions",
+  "shop:produce": "Supermarket & Provisions",
+  "amenity:bank": "Banks & Financial Services",
+  "amenity:hospital": "Hospitals & Clinics",
+  "amenity:clinic": "Hospitals & Clinics",
+  "amenity:doctors": "Hospitals & Clinics",
+  "amenity:dentist": "Hospitals & Clinics",
+  "amenity:marketplace": "Markets & Trading",
+  "tourism:hotel": "Hotels & Guest Houses",
+  "tourism:guest_house": "Hotels & Guest Houses",
+  "tourism:hostel": "Hotels & Guest Houses"
 };
+
+function splitAreaList(value) {
+  return String(value || "")
+    .split(",")
+    .map(name => name.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 function parseArgs(argv) {
   const options = {
@@ -141,6 +181,7 @@ function parseArgs(argv) {
     maxRetries: Number(process.env.OSM_MAX_RETRIES || 4),
     timeoutMs: Number(process.env.OSM_TIMEOUT_MS || 180000),
     dryRun: false,
+    areas: [],
     endpoint: process.env.OVERPASS_ENDPOINT || ""
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -154,6 +195,8 @@ function parseArgs(argv) {
     else if (arg.startsWith("--max-retries=")) options.maxRetries = Number(arg.split("=")[1]);
     else if (arg === "--endpoint") options.endpoint = next();
     else if (arg.startsWith("--endpoint=")) options.endpoint = arg.slice(11);
+    else if (arg === "--areas") options.areas = splitAreaList(next());
+    else if (arg.startsWith("--areas=")) options.areas = splitAreaList(arg.slice(8));
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--help" || arg === "-h") {
       console.log(`Usage: node scripts/import-nigeria-businesses.js [options]
@@ -161,6 +204,7 @@ function parseArgs(argv) {
   --max-per-area <n>  Maximum new/enriched listings per area (default: 80)
   --delay-ms <n>      Delay between Overpass requests (default: 4000)
   --max-retries <n>   Overpass retry attempts (default: 4)
+  --areas <a,b,...>   Only run the named hubs, e.g. --areas=Nnewi,Awka
   --endpoint <url>    Force one Overpass endpoint
   --dry-run           Query and report without writing Supabase`);
       process.exit(0);
@@ -170,6 +214,7 @@ function parseArgs(argv) {
   if (!Number.isFinite(options.delayMs) || options.delayMs < 0) options.delayMs = 4000;
   if (!Number.isFinite(options.maxRetries) || options.maxRetries < 0) options.maxRetries = 4;
   if (!Number.isFinite(options.timeoutMs) || options.timeoutMs <= 0) options.timeoutMs = 180000;
+  options.areas = options.areas.filter(name => AREAS.some(area => area.area.toLowerCase() === name));
   return options;
 }
 
@@ -217,7 +262,7 @@ function pickTag(tags, ...keys) {
 
 function categoryForTags(tags) {
   for (const [key, value] of Object.entries(tags)) {
-    if (key !== "shop" && key !== "craft" && key !== "amenity") continue;
+    if (!["shop", "craft", "amenity", "tourism"].includes(key)) continue;
     const category = CATEGORY_BY_TAG[`${key}:${value}`];
     if (category) return category;
   }
@@ -240,11 +285,13 @@ function buildQuery(area) {
   const shopRegex = SHOP_TAGS.join("|");
   const amenityRegex = AMENITY_TAGS.join("|");
   const craftRegex = CRAFT_TAGS.join("|");
+  const tourismRegex = TOURISM_TAGS.join("|");
   const lines = [];
   for (const phoneTag of PHONE_TAGS) {
     lines.push(`  nwr["shop"~"^(${shopRegex})$"]["${phoneTag}"]${bbox};`);
     lines.push(`  nwr["amenity"~"^(${amenityRegex})$"]["${phoneTag}"]${bbox};`);
     lines.push(`  nwr["craft"~"^(${craftRegex})$"]["${phoneTag}"]${bbox};`);
+    lines.push(`  nwr["tourism"~"^(${tourismRegex})$"]["${phoneTag}"]${bbox};`);
   }
   return `[out:json][timeout:170];
 (
@@ -618,7 +665,13 @@ async function persistCandidate(candidate, area, options, index, store) {
 
 async function main() {
   const options = parseArgs(process.argv.slice(2));
-  console.log(`SwiftFind OSM importer — ${AREAS.length} priority areas, max ${options.maxPerArea} per area${options.dryRun ? " (dry run)" : ""}`);
+  const targets = options.areas.length
+    ? AREAS.filter(area => options.areas.includes(area.area.toLowerCase()))
+    : AREAS;
+  if (!targets.length) {
+    throw new Error(`No hub matched --areas. Known hubs: ${AREAS.map(area => area.area).join(", ")}`);
+  }
+  console.log(`SwiftFind OSM importer — ${targets.length} priority areas, max ${options.maxPerArea} per area${options.dryRun ? " (dry run)" : ""}`);
 
   let store = null;
   let index = buildIndex({ forEach() {} });
@@ -648,8 +701,8 @@ async function main() {
   let totalSkipped = 0;
   let totalDuplicates = 0;
 
-  for (let i = 0; i < AREAS.length; i += 1) {
-    const area = AREAS[i];
+  for (let i = 0; i < targets.length; i += 1) {
+    const area = targets[i];
     const query = buildQuery(area);
     let elements = [];
     try {
@@ -657,7 +710,7 @@ async function main() {
     } catch (error) {
       console.error(`x ${area.area}: Overpass failed after retries (${error.message})`);
       summary.push({ area: area.area, state: area.state, fetched: 0, candidates: 0, created: 0, enriched: 0, skipped: 0, failed: true });
-      if (i < AREAS.length - 1) await sleep(options.delayMs);
+      if (i < targets.length - 1) await sleep(options.delayMs);
       continue;
     }
 
@@ -812,12 +865,17 @@ if (require.main === module) {
 module.exports = {
   main,
   parseArgs,
+  buildQuery,
+  CATEGORY_BY_TAG,
+  SHOP_TAGS,
+  AMENITY_TAGS,
+  TOURISM_TAGS,
+  CRAFT_TAGS,
   sanitizeNigerianPhone,
   isValidNigerianMobile,
   normalizeKey,
   buildCandidate,
   buildGoogleCandidate,
-  buildQuery,
   AREAS,
   GOOGLE_PLACE_QUERIES
 };

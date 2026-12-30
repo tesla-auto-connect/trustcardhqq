@@ -22,7 +22,8 @@ const DIRECTORY_CATEGORIES = [
   "Graphic Design & Web Development", "Photography & Videography", "Makeup Artist & Gele",
   "Shoe Making & Leather Works", "Laundry & Dry Cleaning", "Car Wash & Detailing",
   "Vulcanizer & Tire Alignment", "Solar & Inverter Sales", "Security & CCTV Installation",
-  "Borehole Drilling & Water Treatment", "Tiles & Marble Installation"
+  "Borehole Drilling & Water Treatment", "Tiles & Marble Installation",
+  "Banks & Financial Services", "Hotels & Guest Houses", "Hospitals & Clinics", "Markets & Trading"
 ];
 
 function directorySlug(value) {
@@ -50,7 +51,11 @@ const CATEGORY_SEO_ALIASES = {
   "Printing Press & Branding": "printing",
   "Pharmacy & Patent Medicine": "pharmacies",
   "Supermarket & Provisions": "supermarkets",
-  "Photography & Videography": "photographers"
+  "Photography & Videography": "photographers",
+  "Banks & Financial Services": "banks",
+  "Hotels & Guest Houses": "hotels",
+  "Hospitals & Clinics": "hospitals",
+  "Markets & Trading": "markets"
 };
 
 function toIsoDate(value) {

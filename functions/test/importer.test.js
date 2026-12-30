@@ -207,3 +207,61 @@ test("every hub box holds its city and stays inside Nigeria", () => {
   assert.equal(names.size, AREAS.length, "hub names must be unique");
   assert.ok(AREAS.length >= 40, `expected at least 40 hubs, saw ${AREAS.length}`);
 });
+
+test("every OSM tag the importer maps lands in a category the directory can filter", () => {
+  const { CATEGORY_BY_TAG, SHOP_TAGS, AMENITY_TAGS, TOURISM_TAGS } = require("../../scripts/import-nigeria-businesses");
+  const owner = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
+  const listStart = owner.indexOf("const CATEGORIES = [");
+  const listEnd = owner.indexOf("];", listStart) + 2;
+  const categories = new Function(`${owner.slice(listStart, listEnd)}; return CATEGORIES;`)();
+  const known = new Set(categories);
+  for (const [tag, category] of Object.entries(CATEGORY_BY_TAG)) {
+    assert.ok(known.has(category), `${tag} maps to "${category}", which the directory cannot filter`);
+  }
+  for (const tag of [...SHOP_TAGS.map(tag => `shop:${tag}`), ...AMENITY_TAGS.map(tag => `amenity:${tag}`), ...TOURISM_TAGS.map(tag => `tourism:${tag}`)]) {
+    assert.ok(CATEGORY_BY_TAG[tag], `${tag} is queried but never mapped to a category`);
+  }
+  for (const category of ["Banks & Financial Services", "Hotels & Guest Houses", "Hospitals & Clinics", "Markets & Trading"]) {
+    assert.ok(known.has(category), `${category} is missing from the directory taxonomy`);
+  }
+});
+
+test("the SEO taxonomy keeps up with the directory taxonomy", () => {
+  const { DIRECTORY_CATEGORIES } = require("../../functions/sitemap.js");
+  const owner = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
+  const listStart = owner.indexOf("const CATEGORIES = [");
+  const categories = new Function(`${owner.slice(listStart, owner.indexOf("];", listStart) + 2)}; return CATEGORIES;`)();
+  for (const category of categories) {
+    assert.ok(DIRECTORY_CATEGORIES.includes(category), `${category} would get no sitemap landing page`);
+  }
+});
+
+test("the Nnewi box grew to reach the markets, hospital and industrial belt", () => {
+  const nnewi = AREAS.find(area => area.area === "Nnewi");
+  assert.ok(nnewi, "Nnewi hub is missing");
+  const [south, west, north, east] = nnewi.bbox;
+  // Nkwo Nnewi market, Uruagu, Umudim, Nnewichi, Ichi and the Innoson belt.
+  for (const [label, lat, lon] of [
+    ["Nkwo Nnewi market", 6.017, 6.917],
+    ["Uruagu", 5.995, 6.895],
+    ["Umudim", 6.03, 6.88],
+    ["Nnewichi", 6.055, 6.93],
+    ["Ichi", 6.05, 6.855],
+    ["Oraifite", 5.975, 6.85]
+  ]) {
+    assert.ok(lat > south && lat < north && lon > west && lon < east, `${label} is outside the Nnewi box`);
+  }
+  assert.ok(north - south <= 0.2 && east - west <= 0.2, "the Nnewi box must stay a city box, not a state box");
+  const query = require("../../scripts/import-nigeria-businesses").buildQuery(nnewi);
+  for (const tag of ["bank", "hospital", "clinic", "marketplace", "car_parts", "tourism"]) {
+    assert.match(query, new RegExp(tag), `${tag} is missing from the Overpass query`);
+  }
+});
+
+test("--areas narrows the run to the named hubs", () => {
+  const { parseArgs } = require("../../scripts/import-nigeria-businesses");
+  assert.deepEqual(parseArgs(["--areas=Nnewi,Awka"]).areas, ["nnewi", "awka"]);
+  assert.deepEqual(parseArgs(["--areas", "nnewi"]).areas, ["nnewi"]);
+  assert.deepEqual(parseArgs(["--areas=Atlantis"]).areas, [], "unknown hubs are dropped");
+  assert.deepEqual(parseArgs([]).areas, [], "no flag means every hub");
+});
