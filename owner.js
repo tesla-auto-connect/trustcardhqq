@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=5";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=6";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "22";
+const SW_ASSET_VERSION = "23";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1777,7 +1777,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const titleSuffix = stateLabel && cityLabel && stateLabel !== cityLabel ? `, ${stateLabel}` : "";
   const cityHeading = `${cityLabel}, ${countryLabel || "Nigeria"}`;
   let title = "Businesses & Services Across Africa | Swift Find";
-  let heading = "Businesses & Services Across Africa";
+  let heading = "Businesses & Services";
   if (businessSlug || reviewSlug) {
     const slug = businessSlug || reviewSlug;
     const business = slug.replace(/-/g, " ");
@@ -2392,14 +2392,15 @@ function initializeFirebaseAuth() {
         stopAdminControlCenter();
       }
       if (!nav) return;
-      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 lg:inline-flex">Guide</button>';
-      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#059669] px-2 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition hover:bg-emerald-600 sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
+      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-300 transition hover:bg-white/10 lg:inline-flex">Guide</button>';
+      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#109B5A] px-2.5 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition hover:bg-[#0C8149] sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
+      const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-white/40 px-2.5 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>`;
       if (user) {
-        nav.innerHTML = `${guideButton}<button type="button" onclick="showView(\'dashboard\')" class="shrink-0 whitespace-nowrap rounded-full border border-white/25 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>${listButton}`;
+        nav.innerHTML = `${guideButton}${dashboardButton("showView('dashboard')")}${listButton}`;
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
       } else {
-        nav.innerHTML = `${guideButton}<button type="button" onclick="openAuth(false)" class="shrink-0 whitespace-nowrap rounded-full border border-white/25 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>${listButton}`;
+        nav.innerHTML = `${guideButton}${dashboardButton("openAuth(false)")}${listButton}`;
       }
     });
   }).catch((err) => {
@@ -2425,12 +2426,6 @@ window.showView = (v) => {
   const feedTab = document.getElementById("nav-tab-feed");
   if (directoryTab && feedTab) {
     const onFeed = v === "feed";
-    directoryTab.className = onFeed
-      ? "rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/20"
-      : "rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#0A1128] shadow-sm transition";
-    feedTab.className = onFeed
-      ? "rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#0A1128] shadow-sm transition"
-      : "rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/20";
     directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
     feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
   }
@@ -4639,18 +4634,21 @@ window.renderLiveDirectory = () => {
           ? { label: "Unverified", dot: "#f59e0b" }
           : { label: "Unclaimed", dot: "#f59e0b" };
     const canClaim = b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid);
+    // The trust ledger below already states the status for unverified and
+    // suspended shops, so the top row only marks a live badge.
     const verifiedPill = cardVerified
-      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3 w-3 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span>`
-      : `<span class="sf-status-pill shrink-0" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><span class="sf-status-dot" style="background:${status.dot}"></span>${escapeHtml(status.label)}</span>`;
-    const ratingChip = ratingAverage > 0
-      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700"><span aria-hidden="true">★</span>${ratingAverage.toFixed(1)}<span class="font-semibold text-amber-600/80">(${reviewCount})</span></span>`
-      : `<span class="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-400">No reviews yet</span>`;
+      ? `<div class="mt-2 flex flex-wrap items-center gap-1.5"><span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span></div>`
+      : "";
+    // Buyers only see a rating once a real review exists.
+    const ratingRow = reviewCount > 0
+      ? `<p class="mt-1.5 flex items-center gap-1 text-[11px] text-[#334155]"><svg class="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
+      : "";
     // WhatsApp when the shop has a WhatsApp-capable number, otherwise a call.
     const contactAction = whatsappHref
-      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#128C55] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#0F7A49] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
+      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#109B5A] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#0C8149] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
       : telHref
-        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B54A3] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#24468A] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
-        : `<a href="${profileHref}" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#0A1128] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#14213d]">View Business Details</a>`;
+        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#2855A1] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#21458A] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
+        : `<a href="${profileHref}" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#0B172A] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#17263D]">View Business Details</a>`;
     const profileExtras = isProfileRoute ? `
         <div class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
           <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
@@ -4667,25 +4665,23 @@ window.renderLiveDirectory = () => {
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-2 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
           : ""}` : `${renderTrustLedger(b, { compact: true })}`;
     return `
-    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4 ${cardVerified ? "border-emerald-200" : "border-slate-200"} ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
       ${storefrontPhoto
-        ? `<a href="${profileHref}" class="-mx-4 -mt-4 mb-3 block aspect-[16/10] w-[calc(100%+2rem)] overflow-hidden bg-slate-100" aria-label="Open ${escapeHtml(b.name)}"><img src="${escapeHtml(storefrontPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" /></a>`
+        ? `<a href="${profileHref}" class="-mx-4 -mt-4 mb-3 block aspect-[16/10] w-[calc(100%+2rem)] overflow-hidden bg-slate-100 sm:-mx-5 sm:-mt-5 sm:w-[calc(100%+2.5rem)]" aria-label="Open ${escapeHtml(b.name)}"><img src="${escapeHtml(storefrontPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" /></a>`
         : ""}
       <div class="flex items-start gap-2.5">
         ${renderBusinessEmblem(b, { size: "sm" })}
         <div class="min-w-0 flex-1">
-          <h3 class="line-clamp-2 text-sm font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">${escapeHtml(b.name)}</a></h3>
-          <p class="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-500">
-            <svg class="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+          <h3 class="line-clamp-2 text-[18px] font-bold leading-snug text-[#0F172A]"><a href="${profileHref}" class="hover:text-[#109B5A] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">${escapeHtml(b.name)}</a></h3>
+          <p class="mt-1 flex items-center gap-1 text-[12px] font-semibold text-[#64748B]">
+            <svg class="h-3 w-3 shrink-0 text-[#94A3B8]" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
             <span class="truncate">${escapeHtml(b.category)} • ${escapeHtml(cityLabel)}</span>
           </p>
         </div>
       </div>
-      <div class="mt-2 flex flex-wrap items-center gap-1.5">
-        ${verifiedPill}
-        ${ratingChip}
-      </div>
-      ${summary ? `<p class="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">${escapeHtml(summary)}</p>` : ""}
+      ${verifiedPill}
+      ${summary ? `<p class="mt-2 line-clamp-2 text-[13px] leading-relaxed text-[#334155]">${escapeHtml(summary)}</p>` : ""}
+      ${ratingRow}
       ${profileExtras}
       <div class="mt-auto space-y-2 pt-3">
         ${contactAction}
@@ -5127,7 +5123,10 @@ const OUTREACH_TABS = [
   { id: "contacted", label: "Contacted", statuses: ["contacted", "followed_up"] },
   { id: "claimed", label: "Claimed", statuses: ["claimed"] }
 ];
-const OUTREACH_QUERY_LIMIT = 300;
+// One page is rendered at a time; the rest arrive from Supabase as the admin
+// keeps loading, so no alphabetical or row-count cutoff can hide Nigeria.
+const OUTREACH_PAGE_SIZE = 25;
+const OUTREACH_FETCH_SIZE = 100;
 
 const OUTREACH_OPENERS = [
   (b) => `Good day ${b.name}. I'm from SwiftFind HQ, the free Africa-wide directory buyers use to find shops like yours in ${b.market}.\n\nYour ${b.category.toLowerCase()} listing is already live. Claim it free to add your own WhatsApp, Instagram and shop details so buyers reach you directly. Verification is free and reviewed by an admin.\n\nNo card is needed to claim.`,
@@ -5168,7 +5167,14 @@ const OUTREACH_INTENTS = [
 ];
 
 let adminOutreachRows = [];
-let adminOutreachFilters = { country: "", state: "", city: "", category: "" };
+// Nigeria is the default so the queue no longer drowns in the alphabetical
+// Algeria/Angola/Benin block; "All countries" is one tap away.
+let adminOutreachFilters = { country: "Nigeria", state: "", city: "", category: "" };
+let adminOutreachTotal = 0;
+let adminOutreachVisible = OUTREACH_PAGE_SIZE;
+let adminOutreachFetchLimit = OUTREACH_FETCH_SIZE;
+let adminOutreachSearch = "";
+let adminOutreachPaging = false;
 
 function outreachContext(business) {
   const city = businessCityLabel(business) || "your city";
@@ -5236,13 +5242,68 @@ window.setAdminOutreachTab = function (tab) {
 
 window.setAdminOutreachFilter = function (field, value) {
   if (!["country", "state", "city", "category"].includes(field)) return;
+  const previousCountry = adminOutreachFilters.country;
   adminOutreachFilters[field] = value || "";
   if (field === "country") {
     adminOutreachFilters.state = "";
     adminOutreachFilters.city = "";
   }
   if (field === "state") adminOutreachFilters.city = "";
+  // Country and the fetch window are server-side, so a change restarts the load.
+  if (field === "country" && adminOutreachFilters.country !== previousCountry) {
+    window.renderAdminFollowUpPanel();
+    window.refreshAdminOutreachQueue();
+    return;
+  }
+  adminOutreachVisible = OUTREACH_PAGE_SIZE;
   window.renderAdminFollowUpPanel();
+};
+
+window.setAdminOutreachSearch = function (value) {
+  adminOutreachSearch = String(value || "");
+  adminOutreachVisible = OUTREACH_PAGE_SIZE;
+  window.renderAdminFollowUpPanel();
+};
+
+function outreachQueueQuery(status) {
+  const constraints = [where("outreachStatus", "==", status)];
+  if (adminOutreachFilters.country) constraints.push(where("country", "==", adminOutreachFilters.country));
+  constraints.push(orderBy("createdAt", "desc"), limit(adminOutreachFetchLimit));
+  return query(collection(db, "businesses"), ...constraints);
+}
+
+// Replaces the loaded window (never appends), so a bigger limit cannot double
+// count a row when two listings share a created_at timestamp.
+async function loadAdminOutreachQueue() {
+  const statuses = outreachTabStatus();
+  const snapshots = await Promise.all(statuses.map(status => getDocs(outreachQueueQuery(status))));
+  const byId = new Map();
+  snapshots.forEach(snapshot => snapshot.docs.forEach(item => {
+    const data = item.data();
+    byId.set(item.id, { id: item.id, ...data, outreachStage: normalizeOutreachStatus(data.outreachStatus) });
+  }));
+  adminOutreachRows = Array.from(byId.values()).sort((a, b) =>
+    timestampMillis(b.createdAt) - timestampMillis(a.createdAt)
+  );
+  adminOutreachBusinesses = adminOutreachRows;
+}
+
+window.loadMoreAdminOutreach = async function () {
+  adminOutreachVisible += OUTREACH_PAGE_SIZE;
+  window.renderAdminFollowUpPanel();
+  if (adminOutreachPaging) return;
+  if (adminOutreachVisible > adminOutreachRows.length && adminOutreachRows.length < adminOutreachTotal) {
+    adminOutreachPaging = true;
+    adminOutreachFetchLimit += OUTREACH_FETCH_SIZE;
+    try {
+      await loadAdminOutreachQueue();
+    } catch (err) {
+      showToast("Could Not Load More Outreach", err.message, "error");
+    } finally {
+      adminOutreachPaging = false;
+      window.renderAdminFollowUpPanel();
+    }
+  }
 };
 
 function normalizeOutreachStatus(value) {
@@ -5255,23 +5316,15 @@ window.refreshAdminOutreachQueue = async function () {
   if (!isAuthorizedAdmin(currentUser) || adminOutreachLoading) return;
   adminOutreachLoading = true;
   adminOutreachLoaded = false;
+  adminOutreachFetchLimit = OUTREACH_FETCH_SIZE;
+  adminOutreachVisible = OUTREACH_PAGE_SIZE;
   window.renderAdminFollowUpPanel();
   try {
-    const statuses = outreachTabStatus();
-    const snapshots = await Promise.all(statuses.map(status => getDocs(query(
-      collection(db, "businesses"),
-      where("outreachStatus", "==", status),
-      limit(OUTREACH_QUERY_LIMIT)
-    ))));
-    const rows = new Map();
-    snapshots.forEach(snapshot => snapshot.docs.forEach(item => {
-      const data = item.data();
-      rows.set(item.id, { id: item.id, ...data, outreachStage: normalizeOutreachStatus(data.outreachStatus) });
-    }));
-    adminOutreachRows = Array.from(rows.values()).sort((a, b) =>
-      timestampMillis(b.createdAt) - timestampMillis(a.createdAt)
-    );
-    adminOutreachBusinesses = adminOutreachRows;
+    const [total] = await Promise.all([
+      countBusinesses({ statuses: outreachTabStatus(), country: adminOutreachFilters.country }),
+      loadAdminOutreachQueue()
+    ]);
+    adminOutreachTotal = total;
   } catch (err) {
     showToast("Could Not Load Outreach Queue", err.message, "error");
     adminOutreachRows = [];
@@ -5283,7 +5336,7 @@ window.refreshAdminOutreachQueue = async function () {
 };
 
 function outreachPhone(business) {
-  return formatWhatsApp(business.whatsapp || business.phone);
+  return listingWhatsAppNumber(business);
 }
 
 function openWhatsAppWithMessage(phone, message) {
@@ -5453,6 +5506,7 @@ window.renderAdminFollowUpPanel = function () {
       if (outreachAction === "copy-invite") window.copyClaimInvite(businessId);
       if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId, outreachIntent);
       if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
+      if (outreachAction === "load-more") window.loadMoreAdminOutreach();
       if (outreachAction === "three-day-whatsapp") {
         const business = adminOutreachRows.find(item => item.id === businessId);
         if (business) window.sendThreeDayWhatsApp(business.id, business.name, business.whatsapp || business.phone);
@@ -5466,31 +5520,49 @@ window.renderAdminFollowUpPanel = function () {
   }
 
   const options = outreachFilterOptions();
+  const searchNeedle = adminOutreachSearch.trim().toLowerCase();
   const filteredRows = adminOutreachRows.filter((business) => {
     if (adminOutreachFilters.country && businessCountryLabel(business) !== adminOutreachFilters.country) return false;
     if (adminOutreachFilters.state && businessStateLabel(business) !== adminOutreachFilters.state) return false;
     if (adminOutreachFilters.city && businessCityLabel(business) !== adminOutreachFilters.city) return false;
     if (adminOutreachFilters.category && business.category !== adminOutreachFilters.category) return false;
-    return true;
+    if (!searchNeedle) return true;
+    const haystack = [
+      business.name, business.category, businessCityLabel(business),
+      businessStateLabel(business), businessCountryLabel(business),
+      outreachPhone(business) || listingPhone(business)
+    ].filter(Boolean).join(" ").toLowerCase();
+    return haystack.includes(searchNeedle);
   });
+  const visibleRows = filteredRows.slice(0, adminOutreachVisible);
+  const hasMoreRows = filteredRows.length > visibleRows.length
+    || adminOutreachRows.length < adminOutreachTotal;
+  const countNoun = adminOutreachTab === "uncontacted" ? "unclaimed" : adminOutreachTab === "contacted" ? "contacted" : "claimed";
+  const countryOptions = ["Nigeria", ...options.countries.filter(country => country !== "Nigeria")];
 
   const tabButtons = OUTREACH_TABS.map(tab => `
     <button type="button" onclick="setAdminOutreachTab('${tab.id}')" class="${adminOutreachTab === tab.id ? "bg-slate-900 text-white" : "bg-slate-100 text-slate-700"} text-xs font-bold px-3 py-2 rounded-lg">${tab.label}</button>
   `).join("");
 
-  const rows = filteredRows.length
-    ? filteredRows.map((business) => {
+  const rows = visibleRows.length
+    ? visibleRows.map((business) => {
         const phone = outreachPhone(business);
-        const meta = [businessCityLabel(business), businessCountryLabel(business), business.category, phone ? `+${phone}` : "no phone"]
+        const dialPhone = phone || listingPhone(business);
+        const meta = [businessCityLabel(business), businessCountryLabel(business), business.category, dialPhone ? `+${dialPhone}` : "no phone"]
           .filter(Boolean)
           .map(escapeHtml)
           .join(" • ");
         const stamp = outreachTimestampLabel(business.followedUpAt || business.contactedAt || business.claimInviteSentAt);
         const profileHref = businessProfilePath(business);
+        // Landline-only shops never get a wa.me invite; the admin dials them.
         const claimButton = adminOutreachTab === "claimed"
           ? ""
-          : `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" ${phone ? "" : "disabled"} class="bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>
-             <button type="button" data-outreach-action="copy-invite" data-business-id="${escapeHtml(business.id)}" class="border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold px-3 py-2 rounded-lg">Copy WhatsApp Invite</button>`;
+          : phone
+            ? `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" class="bg-[#109B5A] hover:bg-[#0C8149] text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>
+             <button type="button" data-outreach-action="copy-invite" data-business-id="${escapeHtml(business.id)}" class="border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold px-3 py-2 rounded-lg">Copy WhatsApp Invite</button>`
+            : dialPhone
+              ? `<a href="tel:+${escapeHtml(dialPhone)}" class="inline-flex items-center justify-center gap-1.5 bg-[#2855A1] hover:bg-[#21458A] text-white text-xs font-bold px-3 py-2 rounded-lg"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call to Claim</a>`
+              : `<span class="text-[11px] font-bold text-slate-400">No phone on file</span>`;
         const actions = adminOutreachTab === "contacted"
           ? `<div class="flex flex-wrap gap-1.5 justify-end">
                ${claimButton}
@@ -5519,14 +5591,18 @@ window.renderAdminFollowUpPanel = function () {
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 class="text-sm font-extrabold text-slate-900">WhatsApp Outreach Queue</h3>
-            <p class="text-xs text-slate-500 mt-1">Filter by country, city, category and status. Send a free wa.me claim invite with the shop's name, city and direct claim link.</p>
+            <p class="text-xs text-slate-500 mt-1">Filter by country, city, category and search. Nigeria is pinned first. Send a free wa.me claim invite with the shop's name, city and direct claim link.</p>
           </div>
           <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
         </div>
-        <div class="grid grid-cols-2 gap-2 mt-3">
+        <label for="outreach-search" class="mt-3 flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2">
+          <svg class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg>
+          <input id="outreach-search" type="search" autocomplete="off" value="${escapeHtml(adminOutreachSearch)}" oninput="setAdminOutreachSearch(this.value)" placeholder="Search a business name, city or phone" class="w-full min-w-0 border-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none" aria-label="Search the claim invite queue" />
+        </label>
+        <div class="grid grid-cols-2 gap-2 mt-2">
           <select onchange="setAdminOutreachFilter('country', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
             <option value="">All countries</option>
-            ${options.countries.map(country => `<option value="${escapeHtml(country)}" ${adminOutreachFilters.country === country ? "selected" : ""}>${escapeHtml(country)}</option>`).join("")}
+            ${countryOptions.map(country => `<option value="${escapeHtml(country)}" ${adminOutreachFilters.country === country ? "selected" : ""}>${escapeHtml(country)}</option>`).join("")}
           </select>
           <select onchange="setAdminOutreachFilter('state', this.value)" class="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs bg-white">
             <option value="">All states</option>
@@ -5543,7 +5619,12 @@ window.renderAdminFollowUpPanel = function () {
         </div>
         <div class="flex flex-wrap gap-2 my-4">${tabButtons}</div>
         <div class="space-y-2">${rows}</div>
-        <p class="mt-3 text-[10px] text-slate-400">Showing ${filteredRows.length} of ${adminOutreachRows.length} loaded for this status (up to ${OUTREACH_QUERY_LIMIT} per status).</p>
+        ${adminOutreachLoaded ? `<div class="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p class="text-[11px] font-bold text-slate-500">Showing ${visibleRows.length} of ${adminOutreachTotal} ${countNoun} shops${adminOutreachFilters.country ? ` in ${escapeHtml(adminOutreachFilters.country)}` : " across all countries"}</p>
+          ${hasMoreRows
+            ? `<button type="button" data-outreach-action="load-more" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Load More</button>`
+            : ""}
+        </div>` : ""}
       </section>
       <section class="bg-amber-50 border border-amber-300 rounded-2xl p-5 shadow-sm">
         <h3 class="text-sm font-extrabold text-amber-950 mb-1">Admin 3-Day Upgrade Follow-Ups (${due.length})</h3>
@@ -6445,18 +6526,8 @@ window.switchMarketplaceView = (view) => {
   document.getElementById("view-dashboard")?.classList.add("hidden");
   const directoryTab = document.getElementById("nav-tab-directory");
   const feedTab = document.getElementById("nav-tab-feed");
-  if (directoryTab) {
-    directoryTab.className = showFeed
-      ? "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition"
-      : "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition";
-    directoryTab.setAttribute("aria-selected", showFeed ? "false" : "true");
-  }
-  if (feedTab) {
-    feedTab.className = showFeed
-      ? "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition"
-      : "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition";
-    feedTab.setAttribute("aria-selected", showFeed ? "true" : "false");
-  }
+  if (directoryTab) directoryTab.setAttribute("aria-selected", showFeed ? "false" : "true");
+  if (feedTab) feedTab.setAttribute("aria-selected", showFeed ? "true" : "false");
   if (showFeed) {
     attachProductFeedHandlers();
     loadProductsFeed();

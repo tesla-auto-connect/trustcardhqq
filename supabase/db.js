@@ -456,6 +456,18 @@ async function countBusinessRows(build) {
   return Number.isFinite(count) ? count : 0;
 }
 
+// Exact total for a status/country slice, so the admin queue can print
+// "Showing 25 of N" without downloading every row.
+export function countBusinesses({ statuses = [], country = "" } = {}) {
+  return countBusinessRows(builder => {
+    let next = builder;
+    const statusList = (Array.isArray(statuses) ? statuses : [statuses]).filter(Boolean);
+    if (statusList.length) next = next.in("outreach_status", statusList);
+    if (country) next = next.eq("country", country);
+    return next;
+  });
+}
+
 function businessOrderQuery(build) {
   return build(supabase.from("businesses").select("id,data"))
     .order("is_top_verified", { ascending: false, nullsFirst: false })

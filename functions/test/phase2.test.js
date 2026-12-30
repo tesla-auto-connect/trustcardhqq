@@ -140,16 +140,44 @@ test("one-click approval claims the listing and turns on the verified badge", ()
 
 test("the WhatsApp outreach queue filters by country, city, category and status", () => {
   const owner = readRepoFile("owner.js");
-  const tabs = owner.slice(owner.indexOf("const OUTREACH_TABS"), owner.indexOf("const OUTREACH_QUERY_LIMIT"));
+  const tabs = owner.slice(owner.indexOf("const OUTREACH_TABS"), owner.indexOf("const OUTREACH_PAGE_SIZE"));
   for (const status of ["uncontacted", "contacted", "claimed"]) {
     assert.ok(tabs.includes(`id: "${status}"`), `outreach tabs must include ${status}`);
   }
-  assert.match(owner, /let adminOutreachFilters = \{ country: "", state: "", city: "", category: "" \};/);
+  assert.match(owner, /let adminOutreachFilters = \{ country: "Nigeria", state: "", city: "", category: "" \};/);
   assert.match(owner, /setAdminOutreachFilter\('country'/);
   assert.match(owner, /setAdminOutreachFilter\('city'/);
   assert.match(owner, /setAdminOutreachFilter\('category'/);
   assert.match(owner, /where\("outreachStatus", "==", status\)/);
   assert.match(owner, /function normalizeOutreachStatus/);
+});
+
+test("the claim invite queue is searchable, Nigeria-first and paged instead of capped", () => {
+  const owner = readRepoFile("owner.js");
+  // Country is a server-side filter so Algeria/Angola/Benin cannot crowd Nigeria out.
+  assert.match(owner, /if \(adminOutreachFilters\.country\) constraints\.push\(where\("country", "==", adminOutreachFilters\.country\)\)/);
+  assert.match(owner, /const countryOptions = \["Nigeria", \.\.\.options\.countries\.filter\(country => country !== "Nigeria"\)\];/);
+  assert.match(owner, /onchange="setAdminOutreachFilter\('country', this\.value\)"[\s\S]{0,400}countryOptions\.map/);
+  // The search box drives the same queue.
+  assert.match(owner, /id="outreach-search"[\s\S]*?oninput="setAdminOutreachSearch\(this\.value\)"/);
+  assert.match(owner, /window\.setAdminOutreachSearch = function \(value\)/);
+  // No silent alphabetical / row cutoff: a growing fetch window plus a live counter.
+  assert.doesNotMatch(owner, /OUTREACH_QUERY_LIMIT/);
+  assert.match(owner, /const OUTREACH_PAGE_SIZE = 25;/);
+  assert.match(owner, /limit\(adminOutreachFetchLimit\)/);
+  assert.match(owner, /adminOutreachFetchLimit \+= OUTREACH_FETCH_SIZE;/);
+  assert.match(owner, /countBusinesses\(\{ statuses: outreachTabStatus\(\), country: adminOutreachFilters\.country \}\)/);
+  assert.match(owner, /Showing \$\{visibleRows\.length\} of \$\{adminOutreachTotal\} \$\{countNoun\} shops/);
+  assert.match(owner, /data-outreach-action="load-more"/);
+  assert.match(owner, /window\.loadMoreAdminOutreach = async function/);
+});
+
+test("landline-only shops get Call to Claim instead of a WhatsApp invite", () => {
+  const owner = readRepoFile("owner.js");
+  assert.match(owner, /function outreachPhone\(business\) \{\s*return listingWhatsAppNumber\(business\);/);
+  const claim = owner.slice(owner.indexOf("const claimButton = adminOutreachTab === \"claimed\""), owner.indexOf("const actions = adminOutreachTab"));
+  assert.match(claim, /phone\s*\?[\s\S]*?Send Claim Invite[\s\S]*?: dialPhone[\s\S]*?href="tel:\+\$\{escapeHtml\(dialPhone\)\}"[\s\S]*?Call to Claim/);
+  assert.doesNotMatch(claim, /wa\.me/, "the queue never builds a WhatsApp link for a landline");
 });
 
 test("Send Claim Invite opens wa.me and moves the listing to contacted", () => {

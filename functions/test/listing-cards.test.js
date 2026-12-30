@@ -28,26 +28,28 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
   assert.match(index, /@media \(prefers-reduced-motion: reduce\)/);
 
   const card = cardSource();
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4/);
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-4 sm:p-5/);
   assert.match(card, /mt-auto space-y-2 pt-3/, "the action button sits at the bottom of every card");
 });
 
 test("the card header shows the emblem, the name and a category · city subtitle", () => {
   const card = cardSource();
   assert.match(card, /renderBusinessEmblem\(b, \{ size: "sm" \}\)/);
-  assert.match(card, /<h3 class="line-clamp-2 text-sm font-extrabold[^"]*"><a href="\$\{profileHref\}"/);
+  assert.match(card, /<h3 class="line-clamp-2 text-\[18px\] font-bold[^"]*text-\[#0F172A\]"><a href="\$\{profileHref\}"/);
   assert.match(card, /\$\{escapeHtml\(b\.category\)\} • \$\{escapeHtml\(cityLabel\)\}/);
   assert.match(card, /const cityLabel = businessCityLabel\(b\) \|\| businessCountryLabel\(b\) \|\| "Nigeria";/);
 });
 
-test("a verified business gets the green pill and its rating; the rest get a status pill", () => {
+test("a verified business gets the mint pill and its rating; unverified shops lean on the trust ledger", () => {
   const card = cardSource();
-  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?rounded-full bg-emerald-600[\s\S]*?>Verified<\/span>`/);
-  assert.match(card, /<span class="sf-status-pill shrink-0"[\s\S]*?status\.label/);
-  assert.match(card, /const ratingChip = ratingAverage > 0[\s\S]*?★[\s\S]*?No reviews yet<\/span>`/);
+  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?text-\[#15803D\][\s\S]*?>Verified<\/span>/);
+  assert.doesNotMatch(card, /sf-status-pill/, "one status statement per card: the trust ledger, not a second chip");
+  assert.match(card, /const ratingRow = reviewCount > 0[\s\S]*?#F59E0B[\s\S]*?review\$\{reviewCount === 1 \? "" : "s"\}/);
+  assert.match(card, /: "";\n    \/\/ WhatsApp/, "an unreviewed shop renders no rating row at all");
+  assert.doesNotMatch(card, /No reviews yet/, "the empty rating placeholder is gone");
   assert.match(card, /\$\{verifiedPill\}/);
-  assert.match(card, /\$\{ratingChip\}/);
-  assert.match(card, /line-clamp-2 text-xs leading-relaxed text-slate-600[^>]*>\$\{escapeHtml\(summary\)\}/, "short service description");
+  assert.match(card, /\$\{ratingRow\}/);
+  assert.match(card, /line-clamp-2 text-\[13px\] leading-relaxed text-\[#334155\][^>]*>\$\{escapeHtml\(summary\)\}/, "short service description");
   assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
 });
 
@@ -68,7 +70,7 @@ test("the card swaps WhatsApp for a call button when the shop has no WhatsApp nu
   const card = cardSource();
   assert.match(card, /const whatsappHref = listingWhatsAppUrl\(b\);/);
   assert.match(card, /const telHref = listingTelUrl\(b\);/);
-  assert.match(card, /const contactAction = whatsappHref[\s\S]*?bg-\[#128C55\][\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?bg-\[#2B54A3\][\s\S]*?Call Business<\/a>`/);
+  assert.match(card, /const contactAction = whatsappHref[\s\S]*?rounded-lg bg-\[#109B5A\][\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?rounded-lg bg-\[#2855A1\][\s\S]*?Call Business<\/a>`/);
   assert.match(card, /href="\$\{escapeHtml\(whatsappHref\)\}"[\s\S]*?data-listing-channel="whatsapp"/);
   assert.match(card, /href="\$\{escapeHtml\(telHref\)\}"[\s\S]*?data-listing-channel="call"/);
   assert.match(card, /\$\{isProfileRoute \? "Review this shop" : "Details"\}/);

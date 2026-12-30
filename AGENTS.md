@@ -299,15 +299,30 @@ Firebase web SDK config already embedded in `owner.js`.
   returns only `total_requests` and the `matchedVendors` sum, granted to `anon`.
   Re-apply `schema.sql` (or that function) when provisioning a new project;
   `fetchBuyerTotals()` degrades to the loaded slice if the RPC is missing.
-- Directory cards are marketplace cards: `aspect-[16/10]` banner (owner photo or
-  `businessLogoSrc`, else the category gradient with `.sf-banner-pattern` and the
-  white `sf-emblem-badge`), a frosted status pill, name, category pill, city and
-  a one-line trust row (status + badge countdown). Full ledger, address, hours,
-  shop links, verification breakdown and products stay on the profile card, which
-  spans the grid (`col-span-2 md:col-span-3 xl:col-span-4`). The grid is 2-up on
-  phones, 3-up at `md`, 4-up at `xl`. Card actions are `.sf-card-pill`s: WhatsApp
-  and Call keep `data-listing-channel`/`data-engagement-type` (icon-only below
-  `sm` so three pills fit a 173px card), Details opens the profile.
+- Directory cards are clean white panels (`rounded-xl border border-[#E2E8F0] bg-white
+  p-4 sm:p-5`): optional `aspect-[16/10]` storefront photo, `renderBusinessEmblem`
+  + 18px bold `#0F172A` name, `category • city` subtitle, a mint
+  `#DCFCE7`/`#15803D` "Verified" pill only while a badge is live, the 2-line
+  summary, and a gold `#F59E0B` rating row that only exists once a review does —
+  never a "No reviews yet" placeholder. Unverified and suspended shops carry no
+  second status chip: `renderTrustLedger(b, { compact: true })` is the single
+  status statement, and the full ledger, address, hours, shop links, verification
+  breakdown and products stay on the profile card, which spans the grid
+  (`col-span-2 md:col-span-3 xl:col-span-4`). The grid is 2-up on phones, 3-up at
+  `md`, 4-up at `xl`. The one action is a full-width 8px-radius button: green
+  `#109B5A` "Chat on WhatsApp" with `data-listing-channel="whatsapp"`, blue
+  `#2855A1` "Call Business" for landline-only shops, both keeping
+  `data-engagement-type` for tracking.
+- The admin claim-invite queue is scoped, searchable and counted, not a
+  first-N slice: `adminOutreachFilters.country` defaults to `"Nigeria"` and is sent
+  server-side (`where("country", "==", …)`), `countBusinesses({ statuses, country })`
+  in `supabase/db.js` supplies the exact total for
+  `Showing 25 of N unclaimed shops`, `OUTREACH_PAGE_SIZE` (25) rows render per page
+  and `loadMoreAdminOutreach()` grows `adminOutreachFetchLimit` by
+  `OUTREACH_FETCH_SIZE` and re-reads the window (never appends, so equal
+  `created_at` timestamps cannot duplicate). `outreachPhone()` returns
+  `listingWhatsAppNumber()`, so a landline-only shop gets a `tel:` "Call to Claim"
+  instead of a wa.me invite.
 - `businesses.search_vector` is built with `to_tsvector('simple', ...)`, so
   PostgREST has to parse the query with the same config:
   `textSearch("search_vector", q, { type: "wfts", config: "simple" })`. Passing a

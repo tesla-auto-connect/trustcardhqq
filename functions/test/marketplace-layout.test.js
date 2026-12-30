@@ -45,12 +45,13 @@ test("the header puts search first, with an All Locations picker", () => {
 test("the header keeps the navy brand and the emerald list button", () => {
   const index = read("index.html");
   const owner = read("owner.js");
-  assert.match(index, /\.sf-app-header \{[\s\S]*?background: #0A1128;/);
+  assert.match(index, /\.sf-app-header \{[\s\S]*?background: #0B172A;/);
   assert.match(index, /<symbol id="brand-pin-check"[\s\S]*?fill="currentColor"[\s\S]*?stroke="#FBBF24"/);
   assert.match(index, /sf-brand-mark[\s\S]*?<use href="#brand-pin-check"><\/use>/);
   assert.match(index, /text-\[14px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
-  assert.match(owner, /const listButton = '<button type="button" onclick="startAddBusinessFlow\(\)"[^']*rounded-full bg-\[#059669\]/);
-  assert.match(owner, />My Dashboard<\/button>\$\{listButton\}/);
+  assert.match(owner, /const listButton = '<button type="button" onclick="startAddBusinessFlow\(\)"[^']*rounded-full bg-\[#109B5A\]/);
+  assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*border border-white\/40[^"]*">My Dashboard<\/button>`/);
+  assert.match(owner, /nav\.innerHTML = `\$\{guideButton\}\$\{dashboardButton\("showView\('dashboard'\)"\)\}\$\{listButton\}`/);
 });
 
 test("the location picker is dynamic and defaults to every location", () => {
@@ -129,7 +130,7 @@ test("cards use a 2-up mobile grid and a clean white container", () => {
   const index = read("index.html");
   const card = cardSource();
   assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4/, "white rounded container");
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-4 sm:p-5/, "white rounded container");
   // A published storefront photo becomes the cover; without one the card stays
   // white and leans on the emblem, so there is no gradient placeholder banner.
   assert.match(card, /const bannerPhoto = String\(b\.photo \|\| ""\)\.trim\(\) \|\| businessLogoSrc\(b\);/);
@@ -157,8 +158,8 @@ test("card actions are one full-width button that keeps its tracking hooks", () 
   const card = cardSource();
   assert.match(card, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
   assert.match(card, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
-  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-\[#128C55\][\s\S]*?Chat on WhatsApp/);
-  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-\[#2B54A3\][\s\S]*?Call Business/);
+  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-\[#109B5A\][\s\S]*?Chat on WhatsApp/);
+  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-\[#2855A1\][\s\S]*?Call Business/);
   assert.match(card, /data-claim-business="true"/);
   assert.match(card, /data-support-business-id/);
   assert.match(card, /data-report-business-id/);
