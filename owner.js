@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "29";
+const SW_ASSET_VERSION = "30";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1762,7 +1762,7 @@ function updateBuyerRequestBanner() {
       ? `Broadcast to Top Verified ${categoryLabel} shops in ${city}`
       : city
         ? `Broadcast to Top Verified shops in ${city}`
-        : `Broadcast to Top Verified ${categoryLabel} shops`;
+        : `Broadcast to Top Verified shops in the ${categoryLabel} category`;
   }
   if (copy) {
     copy.textContent = city && category
