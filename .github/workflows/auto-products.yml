@@ -1,0 +1,60 @@
+name: Optional vendor product feed sync
+
+# Zero-cost, opt-in: the job exits immediately unless the repository defines
+# VENDOR_FEED_URL and VENDOR_FEED_BUSINESS_ID. Nothing is scraped, nothing is
+# paid for, and the feed is read over plain HTTP.
+on:
+  schedule:
+    # Daily at 03:00 UTC (04:00 WAT), after the directory import.
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Parse the feed and print the titles without writing"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: auto-products
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Check for a configured feed
+        id: feed
+        env:
+          VENDOR_FEED_URL: ${{ secrets.VENDOR_FEED_URL }}
+          VENDOR_FEED_BUSINESS_ID: ${{ secrets.VENDOR_FEED_BUSINESS_ID }}
+        run: |
+          if [ -n "$VENDOR_FEED_URL" ] && [ -n "$VENDOR_FEED_BUSINESS_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "No vendor feed configured; skipping the product sync."
+          fi
+
+      - name: Sync the vendor feed
+        if: steps.feed.outputs.configured == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          VENDOR_FEED_URL: ${{ secrets.VENDOR_FEED_URL }}
+          VENDOR_FEED_BUSINESS_ID: ${{ secrets.VENDOR_FEED_BUSINESS_ID }}
+        run: |
+          node scripts/import-vendor-feed.mjs \
+            ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}

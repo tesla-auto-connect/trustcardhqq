@@ -538,3 +538,18 @@ Firebase web SDK config already embedded in `owner.js`.
   the structure and still requires the `cardVerified` claim condition.
 - Referral milestones request free priority admin verification. They never grant
   the badge and never create a paid placement.
+- The Sell form leads with a free "Paste product link" importer. The parser lives
+  in `scripts/product-import.mjs` (no fetch, no DOM) so `functions/test` exercises
+  the same code the browser runs. It reads `og:`/`twitter:`/JSON-LD meta through
+  the direct URL and then the keyless AllOrigins mirrors, resolves a relative
+  image against the page, and scrubs links, emails and phone numbers out of the
+  imported copy because `scanProductListing()` rejects a listing that carries
+  them. The imported photo is a remote URL kept in `importedProductImage` and
+  saved in `image_urls`; it is cleared on reset or when the seller picks a file.
+  There is no paid scraper and no API key, and a site that blocks the preview
+  gets a message, not a crash.
+- `.github/workflows/auto-products.yml` syncs one optional public RSS/JSON vendor
+  feed (`VENDOR_FEED_URL`, `VENDOR_FEED_BUSINESS_ID`) through
+  `scripts/import-vendor-feed.mjs`, which upserts `public.products` over the
+  REST API with the service role. It exits early when either secret is unset, so
+  the daily schedule stays green on a fork and costs nothing.

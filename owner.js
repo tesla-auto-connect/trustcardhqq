@@ -3,6 +3,7 @@ import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAn
 import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=9";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
+import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -233,7 +234,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "32";
+const SW_ASSET_VERSION = "33";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -6001,6 +6002,7 @@ let feedLoaded = false;
 let myInventory = [];
 let editingProductId = "";
 let editingProductImage = "";
+let importedProductImage = "";
 const MAX_OWNER_PRODUCTS = 10;
 const productSearchIndex = new Map();
 let sellerKyc = null;
@@ -6458,10 +6460,91 @@ window.submitBusinessClaim = async () => {
 
 // --- Module 5: seller inventory -------------------------------------------
 
+const PRODUCT_IMPORT_TIMEOUT_MS = 12000;
+
+function productImportFeedback(message, tone = "error") {
+  setInlineFeedback("product-import-feedback", message, tone);
+}
+
+async function fetchProductPageHtml(url) {
+  for (const candidate of productImportFetchUrls(url)) {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), PRODUCT_IMPORT_TIMEOUT_MS);
+    try {
+      const response = await fetch(candidate, { signal: controller.signal, credentials: "omit", mode: "cors" });
+      if (!response.ok) continue;
+      const html = productImportPayloadText(candidate, await response.text());
+      if (html.trim()) return html;
+    } catch (error) {
+      // A blocked origin, a dead mirror or a timeout just moves to the next URL.
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+  return "";
+}
+
+window.importProductFromLink = async () => {
+  const input = document.getElementById("product-import-url");
+  const button = document.getElementById("product-import-btn");
+  const url = normalizeProductLink(input?.value);
+  if (!url) {
+    productImportFeedback("Paste a full product link that starts with https://");
+    return;
+  }
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Importing…";
+  }
+  productImportFeedback("Reading the page preview…", "success");
+  try {
+    const html = await fetchProductPageHtml(url);
+    if (!html) {
+      productImportFeedback("That site blocked the preview. Paste the title, photo and price by hand — the rest of the form still works.");
+      return;
+    }
+    const meta = parseProductMetadata(html, url);
+    const filled = [];
+    const setField = (id, value) => {
+      if (!value) return;
+      const field = document.getElementById(id);
+      if (!field) return;
+      field.value = String(value);
+      filled.push(id);
+    };
+    setField("product-title", meta.title);
+    setField("product-desc", meta.description);
+    setField("product-price", meta.price >= 1000 ? meta.price : "");
+    if (meta.image) {
+      importedProductImage = meta.image;
+      const preview = document.getElementById("product-photo-preview");
+      if (preview) {
+        preview.src = meta.image;
+        preview.classList.remove("hidden");
+      }
+      filled.push("photo");
+    }
+    if (!filled.length) {
+      productImportFeedback("No product details were found on that page. Fill the form by hand and post as usual.");
+      return;
+    }
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    productImportFeedback(`Imported ${filled.length} field${filled.length === 1 ? "" : "s"} from ${host}. Check the photo and price before posting.`, "success");
+  } catch (error) {
+    productImportFeedback(error.message || "Could not read that link. Fill the form by hand and post as usual.");
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = "Import";
+    }
+  }
+};
+
 window.previewProductPhoto = async (event) => {
   const file = event.target.files?.[0];
   const preview = document.getElementById("product-photo-preview");
   if (!file || !preview) return;
+  importedProductImage = "";
   preview.src = await compressImageFile(file, 320, 0.7);
   preview.classList.remove("hidden");
 };
@@ -6609,11 +6692,13 @@ window.deleteProductListing = async (productId) => {
 function resetProductForm() {
   editingProductId = "";
   editingProductImage = "";
-  ["product-title", "product-price", "product-category", "product-desc", "product-photo"].forEach((id) => {
+  importedProductImage = "";
+  ["product-title", "product-price", "product-category", "product-desc", "product-photo", "product-import-url"].forEach((id) => {
     const element = document.getElementById(id);
     if (element) element.value = "";
   });
   document.getElementById("product-photo-preview")?.classList.add("hidden");
+  document.getElementById("product-import-feedback")?.classList.add("hidden");
   const button = document.getElementById("product-submit-btn");
   if (button) button.textContent = "Post Item to Marketplace";
 }
@@ -6650,8 +6735,9 @@ window.postProduct = async (event) => {
   const condition = String(document.getElementById("product-condition")?.value || "").trim();
   const price = Math.round(Number(document.getElementById("product-price")?.value || 0));
   const file = document.getElementById("product-photo")?.files?.[0];
-  if (!file && !editingProductId) {
-    setInlineFeedback("product-feedback", "Add a product photo.");
+  const importedImage = file ? "" : importedProductImage;
+  if (!file && !importedImage && !editingProductId) {
+    setInlineFeedback("product-feedback", "Add a product photo, or paste a product link to import its photo.");
     return;
   }
   if (sellerKyc?.kyc_status !== "verified" && !ownerBusinessClaimed) {
@@ -6707,8 +6793,8 @@ window.postProduct = async (event) => {
       currency: "NGN",
       category,
       condition,
-      image_urls: file ? [compressed] : existing.image_urls,
-      image_url: file ? compressed : (existing.image_url || existing.image_urls?.[0] || ""),
+      image_urls: file ? [compressed] : (importedImage ? [importedImage] : existing.image_urls),
+      image_url: file ? compressed : (importedImage || existing.image_url || existing.image_urls?.[0] || ""),
       image_hashes: file ? [hash] : existing.image_hashes,
       status: "active",
       moderation_reasons: [],
