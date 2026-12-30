@@ -1,0 +1,43 @@
+name: Prune phone-less map listings
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Delete the listings the current import rules reject (false = report only)"
+        type: boolean
+        required: false
+        default: false
+      areas:
+        description: "Only these hubs, comma separated (blank = every hub)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune-map-only
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Prune stale phone-less listings
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node scripts/prune-map-only-listings.js \
+            --areas "${{ github.event.inputs.areas }}" \
+            ${{ github.event.inputs.apply == 'true' && '--apply' || '' }}

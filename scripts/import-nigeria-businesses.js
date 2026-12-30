@@ -64,19 +64,28 @@ const NON_COMMERCIAL_VALUES = new Set([
   // and the phone-less pass would otherwise tag them from the key fallback.
   "atm", "school", "university", "college", "kindergarten", "library",
   "townhall", "courthouse", "bus_station", "bus_stop", "taxi", "ferry_terminal",
-  "mortuary", "crematorium", "water_tower", "wastewater_plant", "power_substation"
+  "mortuary", "crematorium", "water_tower", "wastewater_plant", "power_substation",
+  // A museum or a viewpoint is a place to visit, not a shop to claim.
+  "museum", "attraction", "artwork", "viewpoint", "gallery", "information",
+  "zoo", "theme_park", "picnic_site", "camp_site", "caravan_site"
 ]);
 // Wildcard matches fall back to a category by key so `office=lawyer` or
 // `healthcare=physiotherapist` still produces a useful card. Every value here
 // must exist in the client's CATEGORIES list or the chip filters break.
+// `amenity` and `tourism` deliberately have no wildcard: `amenity=veterinary`
+// is not a restaurant and `tourism=museum` is not a hotel, so an unmapped value
+// is dropped instead of being filed under the wrong chip.
 const DEFAULT_CATEGORY_BY_KEY = {
   shop: "Supermarket & Provisions",
-  amenity: "Restaurants & Food",
   craft: "Markets & Trading",
   office: "Banks & Financial Services",
-  healthcare: "Hospitals & Clinics",
-  tourism: "Hotels & Guest Houses"
+  healthcare: "Hospitals & Clinics"
 };
+// A hospital campus maps its wards, theatres and entrances as separate
+// `amenity=hospital` polygons. Without a number none of them is a claimable
+// shop, so the phone-optional pass skips the category entirely while the
+// phone-bearing pass still imports real clinics.
+const PHONE_OPTIONAL_BLOCKED_CATEGORIES = new Set(["Hospitals & Clinics"]);
 
 // Priority order matters: earlier areas win when an OSM element falls inside
 // overlapping bounding boxes.
@@ -221,6 +230,12 @@ const CATEGORY_BY_TAG = {
   "amenity:restaurant": "Restaurants & Food",
   "amenity:fast_food": "Restaurants & Food",
   "amenity:cafe": "Restaurants & Food",
+  "amenity:bar": "Restaurants & Food",
+  "amenity:pub": "Restaurants & Food",
+  "amenity:nightclub": "Restaurants & Food",
+  "amenity:food_court": "Restaurants & Food",
+  "amenity:ice_cream": "Restaurants & Food",
+  "amenity:biergarten": "Restaurants & Food",
   "craft:electronics_repair": "Phone & Laptop Repairs",
   "craft:carpenter": "Carpentry & Furniture Making",
   "craft:car_repair": "Auto Mechanic & Rewire",
@@ -299,7 +314,10 @@ const CATEGORY_BY_TAG = {
   "craft:tailor": "Fashion Designer & Tailor",
   "tourism:hotel": "Hotels & Guest Houses",
   "tourism:guest_house": "Hotels & Guest Houses",
-  "tourism:hostel": "Hotels & Guest Houses"
+  "tourism:hostel": "Hotels & Guest Houses",
+  "tourism:motel": "Hotels & Guest Houses",
+  "tourism:apartment": "Hotels & Guest Houses",
+  "tourism:chalet": "Hotels & Guest Houses"
 };
 
 function splitAreaList(value) {
@@ -509,6 +527,7 @@ function buildCandidate(element, area, options = {}) {
   const rawPhone = pickTag(tags, ...PHONE_TAGS);
   const phone = sanitizeNigerianNumber(rawPhone);
   if (!phone && !allowsMissingPhone(area, options)) return null;
+  if (!phone && PHONE_OPTIONAL_BLOCKED_CATEGORIES.has(category)) return null;
 
   const { lat, lon } = coordinatesFor(element);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
@@ -1087,6 +1106,7 @@ module.exports = {
   DEFAULT_CATEGORY_BY_KEY,
   NON_COMMERCIAL_VALUES,
   PHONE_TAGS,
+  PHONE_OPTIONAL_BLOCKED_CATEGORIES,
   sanitizeNigerianPhone,
   sanitizeNigerianNumber,
   isValidNigerianMobile,

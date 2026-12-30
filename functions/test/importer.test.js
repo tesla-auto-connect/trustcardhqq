@@ -65,6 +65,25 @@ test("a broad market hub queries its POIs with and without a phone, a narrow hub
   assert.doesNotMatch(lekki, /nwr\["shop"\]\(/, "a narrow hub must stay phone-only");
 });
 
+test("a phone-less import skips hospital parts and unmapped amenities", () => {
+  const area = AREAS.find(item => item.area === "Nnewi");
+  const ward = {
+    type: "way", id: 9001, lat: 6.01, lon: 6.92,
+    tags: { amenity: "hospital", healthcare: "hospital", name: "Operating Theatre" }
+  };
+  const clinic = { type: "node", id: 9002, lat: 6.01, lon: 6.92, tags: { amenity: "clinic", name: "Divine Health Clinic" } };
+  const museum = { type: "way", id: 9003, lat: 6.01, lon: 6.92, tags: { tourism: "museum", name: "Igbo-Ukwu Museum" } };
+  const vet = { type: "node", id: 9004, lat: 6.01, lon: 6.92, tags: { amenity: "veterinary", name: "Nnewi Vet Clinic" } };
+  assert.equal(buildCandidate(ward, area), null, "a hospital ward is not a claimable shop");
+  assert.equal(buildCandidate(clinic, area), null, "a phone-less clinic is not listed");
+  assert.equal(buildCandidate(museum, area), null, "a museum is not a hotel");
+  assert.equal(buildCandidate(vet, area), null, "an unmapped amenity must not fall back to restaurants");
+  const apartment = buildCandidate({ type: "node", id: 9005, lat: 6.01, lon: 6.92, tags: { tourism: "apartment", name: "Onyinye's Village Home" } }, area);
+  assert.equal(apartment?.category, "Hotels & Guest Houses");
+  const fuel = buildCandidate({ type: "node", id: 9006, lat: 6.01, lon: 6.92, tags: { amenity: "fuel", name: "Nepal" } }, area);
+  assert.equal(fuel?.category, "Auto Spare Parts & Accessories");
+});
+
 test("a landline-only shop is imported with the flag set, not filtered out", () => {
   const area = AREAS.find(item => item.area === "Onitsha");
   const candidate = buildCandidate({

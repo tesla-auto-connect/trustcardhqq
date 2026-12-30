@@ -185,9 +185,17 @@ Firebase web SDK config already embedded in `owner.js`.
   and owners can claim, they never enter the WhatsApp outreach queue (the queue
   prints "No phone on file"), and their only card action is the map link. Values
   that are not claimable businesses stay out of the directory entirely:
-  `NON_COMMERCIAL_VALUES` drops amenities such as `atm`, `school`, `townhall`
-  and `bus_stop`, and a `""` entry in `CATEGORY_BY_TAG` (government, NGO,
-  association offices) marks a value the key fallback must not remap.
+  `NON_COMMERCIAL_VALUES` drops amenities such as `atm`, `school`, `townhall`,
+  `bus_stop` and `tourism=museum`, and a `""` entry in `CATEGORY_BY_TAG`
+  (government, NGO, association offices) marks a value the key fallback must not
+  remap; `DEFAULT_CATEGORY_BY_KEY` has no `amenity`/`tourism` wildcard, so
+  `amenity=veterinary` is dropped instead of becoming a restaurant.
+  `PHONE_OPTIONAL_BLOCKED_CATEGORIES` keeps "Hospitals & Clinics" out of the
+  phone-optional pass, because a teaching hospital maps every ward, theatre and
+  entrance as its own `amenity=hospital` polygon. The importer only inserts, so
+  `scripts/prune-map-only-listings.js` (workflow `prune-map-only.yml`,
+  `--apply` to delete) re-fetches each phone-less row's own OSM element from the
+  OSM API and drops the rows `buildCandidate()` now rejects.
 - The importer discovers Anambra's market cities by tag, not by a value
   allowlist. `Onitsha` (bbox `[6.06, 6.72, 6.20, 6.86]`) and `Nnewi`
   (`[5.92, 6.82, 6.08, 7.01]`) are `broad: true`, so `buildQuery()` asks for
