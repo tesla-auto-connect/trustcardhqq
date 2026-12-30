@@ -13,6 +13,34 @@ as $$
   select coalesce(auth.jwt() ->> 'email', '') = 'swiftfindhq@gmail.com';
 $$;
 
+-- WhatsApp is a capability, not a requirement: a shop with a landline keeps its
+-- row and the cards fall back to a call action. This mirrors
+-- numberSupportsWhatsApp() in owner.js so the generated column and the browser
+-- never disagree.
+create or replace function public.number_supports_whatsapp(raw text)
+returns boolean
+language sql
+immutable
+as $$
+  with digits as (
+    select regexp_replace(coalesce(raw, ''), '\D', '', 'g') as value
+  ), normalised as (
+    select case
+      when value like '00%' then substr(value, 3)
+      when value ~ '^0[0-9]{8,10}$' then '234' || substr(value, 2)
+      when value ~ '^2340[0-9]{10}$' then '234' || substr(value, 5)
+      else value
+    end as value
+    from digits
+  )
+  select case
+    when value !~ '^[0-9]{8,15}$' then false
+    when value like '234%' then value ~ '^234(70|80|81|90|91)[0-9]{8}$'
+    else true
+  end
+  from normalised;
+$$;
+
 create or replace function public.touch_updated_at()
 returns trigger
 language plpgsql
@@ -46,8 +74,8 @@ create table if not exists public.businesses (
   has_whatsapp boolean generated always as (
     coalesce(
       lower(data->>'hasWhatsApp') = 'true',
-      coalesce(data->>'whatsapp', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
-        or coalesce(data->>'phone', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
+      public.number_supports_whatsapp(data->>'whatsapp')
+        or public.number_supports_whatsapp(data->>'phone')
     )
   ) stored,
   address text generated always as (coalesce(data->>'address', '')) stored,
@@ -75,6 +103,20 @@ create table if not exists public.businesses (
   ) stored
 );
 
+
+-- Columns added after the first migration. `create table if not exists` skips
+-- an existing table, so these statements are what upgrades the live project.
+-- They run before the indexes because an index on a missing column aborts the
+-- whole paste.
+alter table public.businesses
+  add column if not exists has_whatsapp boolean generated always as (
+    coalesce(
+      lower(data->>'hasWhatsApp') = 'true',
+      public.number_supports_whatsapp(data->>'whatsapp')
+        or public.number_supports_whatsapp(data->>'phone')
+    )
+  ) stored;
+
 create index if not exists businesses_slug_idx on public.businesses (slug);
 create index if not exists businesses_category_idx on public.businesses (category);
 create index if not exists businesses_city_idx on public.businesses (city);
@@ -87,18 +129,6 @@ create index if not exists businesses_has_whatsapp_idx on public.businesses (has
 create index if not exists businesses_created_at_idx on public.businesses (created_at desc);
 create index if not exists businesses_search_idx on public.businesses using gin (search_vector);
 create index if not exists businesses_name_trgm_idx on public.businesses using gin (name gin_trgm_ops);
-
--- Columns added after the first migration. `create table if not exists` skips
--- an existing table, so these statements are what upgrades the live project.
-alter table public.businesses
-  add column if not exists has_whatsapp boolean generated always as (
-    coalesce(
-      lower(data->>'hasWhatsApp') = 'true',
-      coalesce(data->>'whatsapp', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
-        or coalesce(data->>'phone', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
-    )
-  ) stored;
-create index if not exists businesses_has_whatsapp_idx on public.businesses (has_whatsapp);
 
 drop trigger if exists businesses_touch_updated_at on public.businesses;
 create trigger businesses_touch_updated_at before update on public.businesses
