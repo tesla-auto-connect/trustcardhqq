@@ -402,7 +402,120 @@ export function onSnapshot(refOrQuery, callback, onError) {
   };
 }
 
+const HOME_MIX_COUNTRY = "Nigeria";
+const HOME_MIX_COUNTRY_PER_BLOCK = 5;
+const COUNT_ONLY = { count: "exact", head: true };
+
+// The unscoped homepage feed interleaves five Nigerian shops with one shop from
+// the rest of Africa, so the first screen is never one country alphabetically.
+// The walk is deterministic, which keeps Load More stable at every offset.
+export function homeMixBlocks(countryCount, otherCount, perBlock = HOME_MIX_COUNTRY_PER_BLOCK) {
+  const blocks = [];
+  let country = 0;
+  let other = 0;
+  while (country < countryCount || other < otherCount) {
+    const size = Math.min(perBlock, countryCount - country);
+    if (size > 0) {
+      blocks.push({ key: "country", start: country, size });
+      country += size;
+    }
+    if (other < otherCount) {
+      blocks.push({ key: "other", start: other, size: 1 });
+      other += 1;
+    }
+  }
+  return blocks;
+}
+
+export function homeMixPage(blocks, offset, pageSize) {
+  const ranges = [];
+  let cursor = 0;
+  let remaining = Math.max(0, Number(pageSize) || 0);
+  for (const block of blocks) {
+    if (remaining <= 0) break;
+    const end = cursor + block.size;
+    if (end <= offset) {
+      cursor = end;
+      continue;
+    }
+    const skip = Math.max(0, offset - cursor);
+    const size = Math.min(block.size - skip, remaining);
+    ranges.push({ key: block.key, start: block.start + skip, size });
+    remaining -= size;
+    cursor = end;
+  }
+  return ranges;
+}
+
+async function countBusinessRows(build) {
+  let builder = supabase.from("businesses").select("id", COUNT_ONLY);
+  if (build) builder = build(builder);
+  const { count, error } = await builder;
+  if (error) throw error;
+  return Number.isFinite(count) ? count : 0;
+}
+
+function businessOrderQuery(build) {
+  return build(supabase.from("businesses").select("id,data"))
+    .order("is_top_verified", { ascending: false, nullsFirst: false })
+    .order("claimed", { ascending: false, nullsFirst: false })
+    .order("name", { ascending: true });
+}
+
+async function fetchMixedBusinessPage({ offset = 0, pageSize = 24 } = {}) {
+  const from = Math.max(0, Number(offset) || 0);
+  const size = Math.max(1, Math.min(100, Number(pageSize) || 24));
+  const [countryCount, otherCount] = await Promise.all([
+    countBusinessRows(builder => builder.eq("country", HOME_MIX_COUNTRY)),
+    countBusinessRows(builder => builder.neq("country", HOME_MIX_COUNTRY))
+  ]);
+  const ranges = homeMixPage(homeMixBlocks(countryCount, otherCount), from, size);
+  const pages = await Promise.all(ranges.map(range => businessOrderQuery(builder => (range.key === "country"
+    ? builder.eq("country", HOME_MIX_COUNTRY)
+    : builder.neq("country", HOME_MIX_COUNTRY)
+  )).range(range.start, range.start + range.size - 1)));
+  const rows = [];
+  for (const page of pages) {
+    for (const row of page.data || []) rows.push({ id: row.id, ...(row.data || {}) });
+  }
+  return { rows, total: countryCount + otherCount };
+}
+
+// Exact database-wide counters for the admin overview: head counts scan an
+// index and never depend on how much of the table the browser has loaded.
+export async function fetchBuyerTotals() {
+  const { data, error } = await supabase.rpc("platform_buyer_totals");
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    requests: Number(row?.total_requests || 0),
+    leads: Number(row?.total_leads || 0)
+  };
+}
+
+export async function fetchPlatformTotals() {
+  const [total, claimed, verified, pendingOutreach, buyers] = await Promise.all([
+    countBusinessRows(),
+    countBusinessRows(builder => builder.or('owner_uid.neq."",claimed.is.true')),
+    countBusinessRows(builder => builder.or("is_top_verified.is.true,verified.is.true")),
+    countBusinessRows(builder => builder.eq("outreach_status", "uncontacted")),
+    fetchBuyerTotals().catch(() => null)
+  ]);
+  return {
+    total,
+    claimed,
+    verified,
+    pendingOutreach,
+    buyerRequests: buyers?.requests ?? null,
+    buyerLeads: buyers?.leads ?? null
+  };
+}
+
 export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", categories = [], offset = 0, pageSize = 24 } = {}) {
+  const categoryList = (Array.isArray(categories) ? categories : []).map(String).filter(Boolean);
+  if (!String(search).trim() && !country && !city && !state && !category && !categoryList.length) {
+    return fetchMixedBusinessPage({ offset, pageSize });
+  }
   let builder = supabase
     .from("businesses")
     .select("id,data", { count: "exact" });
@@ -410,7 +523,6 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
   if (state) builder = builder.eq("state", state);
   if (city) builder = builder.eq("city", city);
   if (category) builder = builder.eq("category", category);
-  const categoryList = (Array.isArray(categories) ? categories : []).map(String).filter(Boolean);
   if (categoryList.length) builder = builder.in("category", categoryList);
   if (search) {
     const safe = String(search).replace(/[%,()]/g, " ").trim();

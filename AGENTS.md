@@ -248,6 +248,30 @@ Firebase web SDK config already embedded in `owner.js`.
   hub, then calls `handleDirectoryFilterChange()`, so a flag tap is the same
   route as the location picker (`/country/<slug>`), and
   `syncFooterCountryFlags()` marks the active badge with `aria-pressed`.
+- The unscoped homepage feed is a pan-African mix, not an alphabetical one.
+  `fetchBusinessPage()` with no search, country, state, city or category delegates
+  to `fetchMixedBusinessPage()`, which counts Nigeria and `country != Nigeria`,
+  then walks `homeMixBlocks()` — five Nigerian shops, one shop from the rest of
+  Africa, repeating, Nigeria ordered `is_top_verified` then `claimed` then `name`.
+  With 259 Nigerian rows the first ~311 cards are 259 Nigerian plus ~52
+  pan-African, then the remaining countries continue. `homeMixPage()` maps any
+  offset into the two PostgREST ranges, so `Load More` stays contiguous and
+  duplicate-free. Any country/city/state/category/search filter skips the mix and
+  keeps the exact `.eq()` path, so `/country/ghana` still returns all 192 Ghana
+  rows.
+- The Directory & Conversion Overview card reads exact database totals, never the
+  loaded page. `fetchPlatformTotals()` in `supabase/db.js` issues
+  `select("id", { count: "exact", head: true })` head counts (total, claimed via
+  `owner_uid.neq.""` OR `claimed`, verified via either verified flag, and
+  `outreach_status = 'uncontacted'`), so Total Listings shows all 1,443 rows while
+  the admin list itself only loads 300. `loadAdminPlatformTotals()` caches them for
+  `ADMIN_TOTALS_TTL_MS` (60s) and `renderAdminOverview()` falls back to the loaded
+  slice only until the first response lands.
+- Buyer lead totals cannot be head counts: `buyer_requests` has no public read
+  policy, so `public.platform_buyer_totals()` (security definer in `schema.sql`)
+  returns only `total_requests` and the `matchedVendors` sum, granted to `anon`.
+  Re-apply `schema.sql` (or that function) when provisioning a new project;
+  `fetchBuyerTotals()` degrades to the loaded slice if the RPC is missing.
 - Directory cards are marketplace cards: `aspect-[16/10]` banner (owner photo or
   `businessLogoSrc`, else the category gradient with `.sf-banner-pattern` and the
   white `sf-emblem-badge`), a frosted status pill, name, category pill, city and

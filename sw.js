@@ -12,7 +12,7 @@ const CORE_ASSETS = [
   "/data/listings.json",
   "/supabase/config.js",
   "/supabase/client.js",
-  "/supabase/db.js?v=3",
+  "/supabase/db.js?v=4",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-512-maskable.png",

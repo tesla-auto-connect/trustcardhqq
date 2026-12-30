@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=3";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=4";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -227,7 +227,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "18";
+const SW_ASSET_VERSION = "19";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -260,6 +260,9 @@ let adminVendorNotificationsUnsubscribe = null;
 let adminListingReports = [];
 let adminVendorNotifications = [];
 let adminPlatformOverview = {};
+let adminPlatformTotals = null;
+let adminPlatformTotalsFetchedAt = 0;
+let adminPlatformTotalsInFlight = false;
 let adminBuyerRequestStats = { total: 0, leads: 0 };
 let adminControlCenterListenersAttached = false;
 let adminExpiryCountdownTimer = null;
@@ -3989,24 +3992,47 @@ function renderAdminNotificationQueue() {
     : `<p class="py-2 text-xs text-slate-500">No queued vendor reminders.</p>`;
 }
 
+const ADMIN_TOTALS_TTL_MS = 60 * 1000;
+
+// The overview counts live in Postgres, not in the loaded page. Head counts are
+// exact for all 1,443+ listings and are refreshed at most once a minute while the
+// admin centre is open; the loaded slice only covers the newest rows.
+async function loadAdminPlatformTotals({ force = false } = {}) {
+  if (adminPlatformTotalsInFlight) return;
+  if (!force && adminPlatformTotals && Date.now() - adminPlatformTotalsFetchedAt < ADMIN_TOTALS_TTL_MS) return;
+  adminPlatformTotalsInFlight = true;
+  try {
+    adminPlatformTotals = await fetchPlatformTotals();
+    adminPlatformTotalsFetchedAt = Date.now();
+    renderAdminOverview();
+  } catch (error) {
+    console.warn("Could not load database totals:", error);
+  } finally {
+    adminPlatformTotalsInFlight = false;
+  }
+}
+
 function renderAdminOverview() {
   const setText = (id, value) => {
     const element = document.getElementById(id);
     if (element) element.textContent = String(value);
   };
-  const totalListings = adminBusinesses.length;
-  const claimedShops = adminBusinesses.filter(business => Boolean(
+  const totals = adminPlatformTotals;
+  const totalListings = totals ? totals.total : adminBusinesses.length;
+  const claimedShops = totals ? totals.claimed : adminBusinesses.filter(business => Boolean(
     business.ownerUid || business.contactVerified === true || business.claimed === true || business.claimStatus === "claimed"
   )).length;
-  const activeVerified = adminBusinesses.filter(business => isVerifiedBusiness(business)).length;
-  const pendingOutreach = adminBusinesses.filter(business => !business.contactedAt).length;
+  const activeVerified = totals ? totals.verified : adminBusinesses.filter(business => isVerifiedBusiness(business)).length;
+  const pendingOutreach = totals ? totals.pendingOutreach : adminBusinesses.filter(business => !business.contactedAt).length;
   const buyerRequests = Math.max(
     Number(adminPlatformOverview.total_buyer_requests || 0),
-    adminBuyerRequestStats.total
+    adminBuyerRequestStats.total,
+    Number(totals?.buyerRequests || 0)
   );
   const buyerLeads = Math.max(
     Number(adminPlatformOverview.total_buyer_leads_routed || 0),
-    adminBuyerRequestStats.leads
+    adminBuyerRequestStats.leads,
+    Number(totals?.buyerLeads || 0)
   );
   setText("admin-stat-total-listings", totalListings.toLocaleString("en-NG"));
   setText("admin-stat-claimed-shops", claimedShops.toLocaleString("en-NG"));
@@ -4014,6 +4040,7 @@ function renderAdminOverview() {
   setText("admin-stat-pending-outreach", pendingOutreach.toLocaleString("en-NG"));
   setText("admin-stat-buyer-leads", buyerLeads.toLocaleString("en-NG"));
   setText("admin-stat-buyer-requests", buyerRequests.toLocaleString("en-NG"));
+  if (!totals) loadAdminPlatformTotals();
 }
 
 function renderAdminControlCenter() {
@@ -4067,6 +4094,7 @@ function startAdminControlCenter() {
   if (!isAuthorizedAdmin(currentUser)) return;
   const panel = document.getElementById("admin-control-center");
   panel?.classList.remove("hidden");
+  loadAdminPlatformTotals();
   if (panel && !adminControlCenterListenersAttached) {
     panel.addEventListener("input", event => {
       if (event.target.id === "admin-business-search") renderAdminControlCenter();

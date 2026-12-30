@@ -303,6 +303,32 @@ create table if not exists public.buyer_request_rate_limits (
 );
 
 -- ---------------------------------------------------------------------------
+-- Aggregate buyer-lead counters for the admin overview. buyer_requests stays
+-- admin-only under RLS, so the browser can only ask for the totals: a count and
+-- a lead sum, never a row.
+-- ---------------------------------------------------------------------------
+create or replace function public.platform_buyer_totals()
+returns table (total_requests bigint, total_leads bigint)
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select count(*)::bigint,
+         coalesce(sum(
+           case
+             when coalesce(data->>'matchedVendors', '') ~ '^[0-9]+$'
+               then (data->>'matchedVendors')::int
+             else 0
+           end
+         ), 0)::bigint
+  from public.buyer_requests;
+$$;
+
+revoke all on function public.platform_buyer_totals() from public;
+grant execute on function public.platform_buyer_totals() to anon, authenticated, service_role;
+
+-- ---------------------------------------------------------------------------
 -- Atomic write helper used by the `db` Edge Function.
 -- Only the service role may call it; anon clients can never reach it.
 -- ---------------------------------------------------------------------------
