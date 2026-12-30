@@ -126,21 +126,23 @@ test("a shelf filter reaches Supabase as an IN list and survives the URL", () =>
   assert.match(owner, /\(!cat \|\| matchesCategorySelection\(b, cat\)\)/);
 });
 
-test("cards use a 2-up mobile grid and a clean white container", () => {
+test("cards use a single-column mobile list inside a clean white container", () => {
   const index = read("index.html");
   const card = cardSource();
-  assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-4 sm:p-5/, "white rounded container");
-  // A published storefront photo becomes the cover; without one the card stays
-  // white and leans on the emblem, so there is no gradient placeholder banner.
-  assert.match(card, /const bannerPhoto = String\(b\.photo \|\| ""\)\.trim\(\) \|\| businessLogoSrc\(b\);/);
-  assert.match(card, /const storefrontPhoto = \//);
-  assert.match(card, /test\(bannerPhoto\) \? bannerPhoto : "";/, "only a real https photo becomes the cover");
-  assert.match(card, /aspect-\[16\/10\]/, "storefront cover keeps its 16:10 ratio");
-  assert.match(card, /class="h-full w-full object-cover transition duration-300 group-hover:scale-\[1\.04\]"/);
+  assert.match(index, /id="directory-grid" class="shops-grid"\s*>/, "the list grid is the shops-grid");
+  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 16px;/, "one column, 16px gap");
+  assert.match(index, /@media \(min-width: 768px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/, "white rounded container");
+  // The storefront photo and the trust ledger moved into the detail sheet, so
+  // the list row stays a clean text card with a single action button.
   assert.doesNotMatch(card, /sf-banner-pattern/, "no gradient placeholder banner");
-  assert.match(card, /#10b981/, "verified pill dot is emerald");
-  assert.match(card, /#f59e0b/, "unclaimed pill dot is amber");
+  assert.doesNotMatch(card, /aspect-\[16\/10\]/, "no cover photo on the list row");
+  const sheet = read("owner.js").slice(
+    read("owner.js").indexOf("window.openShopDetailModal = async (businessId) => {"),
+    read("owner.js").indexOf("window.closeShopDetailModal = () => {")
+  );
+  assert.match(sheet, /const storefrontPhoto = \//, "only a real https photo becomes the sheet cover");
+  assert.match(sheet, /class="h-40 w-full rounded-xl border border-slate-100 object-cover"/);
 });
 
 test("the badge emblem is a white square with tone-matched icon and initials", () => {
@@ -154,15 +156,22 @@ test("the badge emblem is a white square with tone-matched icon and initials", (
 
 test("card actions are one full-width button that keeps its tracking hooks", () => {
   const index = read("index.html");
-  assert.match(index, /\.sf-card-action \{ min-height: 44px; \}/);
+  assert.match(index, /\.sf-card-cta \{[\s\S]*?width: 100%;[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/);
   const card = cardSource();
   assert.match(card, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
   assert.match(card, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
-  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-\[#109B5A\][\s\S]*?Chat on WhatsApp/);
-  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-\[#2855A1\][\s\S]*?Call Business/);
-  assert.match(card, /data-claim-business="true"/);
-  assert.match(card, /data-support-business-id/);
-  assert.match(card, /data-report-business-id/);
+  assert.match(card, /sf-card-cta sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp/);
+  assert.match(card, /sf-card-cta sf-card-cta--call[\s\S]*?Call Now/);
+  assert.match(card, /sf-card-cta sf-card-cta--map[\s\S]*?View on Map \/ Claim Shop/);
+  // Claim, support and report are one tap away inside the sheet.
+  const owner = read("owner.js");
+  const sheet = owner.slice(
+    owner.indexOf("window.openShopDetailModal = async (businessId) => {"),
+    owner.indexOf("window.closeShopDetailModal = () => {")
+  );
+  assert.match(sheet, /data-claim-business="true"/);
+  assert.match(sheet, /data-support-business-id/);
+  assert.match(sheet, /data-report-business-id/);
 });
 
 test("the dashboard still lets owners publish a logo and a storefront photo", () => {
@@ -170,5 +179,5 @@ test("the dashboard still lets owners publish a logo and a storefront photo", ()
   const owner = read("owner.js");
   assert.match(index, /id="biz-logo" type="file" accept="image\/png,image\/jpeg,image\/webp" onchange="handleLogoUpload\(event\)"/);
   assert.match(index, /id="biz-photo"/);
-  assert.match(owner, /bannerPhoto = String\(b\.photo \|\| ""\)\.trim\(\) \|\| businessLogoSrc\(b\)/);
+  assert.match(owner, /const storefrontPhoto = \/\^https:/, "the sheet renders the published storefront photo");
 });

@@ -13,79 +13,124 @@ function cardSource() {
   return owner.slice(start, owner.indexOf('}).join("");', start));
 }
 
+function detailSheetSource() {
+  const owner = read("owner.js");
+  const start = owner.indexOf("window.openShopDetailModal = async (businessId) => {");
+  assert.ok(start > 0, "the shop detail sheet moved; update this test");
+  return owner.slice(start, owner.indexOf("window.closeShopDetailModal = () => {"));
+}
+
 test("the dashboard reports Supabase totals, not Firestore", () => {
   const index = read("index.html");
   assert.match(index, /Live Supabase totals/);
   assert.doesNotMatch(index, /Live Firestore totals/);
 });
 
+test("the directory list is one full-width card per phone screen", () => {
+  const index = read("index.html");
+  assert.match(index, /id="directory-grid" class="shops-grid"/, "the grid uses the shops-grid class");
+  assert.doesNotMatch(index, /id="directory-grid" class="grid grid-cols-2/, "no 2-up mobile grid");
+  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 16px;/, "single column, 16px gap");
+  assert.match(index, /@media \(min-width: 768px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/, "3-up from 768px");
+  assert.match(index, /@media \(min-width: 1280px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); \}/, "4-up from 1280px");
+});
+
 test("listing cards share one height, lift on hover and keep 44px tap targets", () => {
   const index = read("index.html");
-  assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
   assert.match(index, /\.sf-listing-card \{[\s\S]*?height: 100%;/);
   assert.match(index, /\.sf-listing-card:hover,[\s\S]*?transform: translateY\(-2px\);/);
-  assert.match(index, /\.sf-card-action \{ min-height: 44px; \}/);
-  assert.match(index, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(index, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sf-listing-card:hover[\s\S]*?transform: none;/, "reduced motion keeps cards still");
+  assert.match(index, /\.sf-card-cta \{[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/, "the action button is 44px tall with an 8px radius");
+  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #109B5A; \}/);
+  assert.match(index, /\.sf-card-cta--call \{ background: #2855A1; \}/);
+  assert.match(index, /\.sf-card-cta--map \{ background: #475569; \}/);
 
   const card = cardSource();
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-4 sm:p-5/);
-  assert.match(card, /mt-auto space-y-2 pt-3/, "the action button sits at the bottom of every card");
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/);
+  assert.match(card, /mt-auto pt-3/, "the action button sits at the bottom of every card");
 });
 
-test("the card header shows the emblem, the name and a category · city subtitle", () => {
+test("the card is a clean text row: name, category · city, description, rating", () => {
   const card = cardSource();
-  assert.match(card, /renderBusinessEmblem\(b, \{ size: "sm" \}\)/);
-  assert.match(card, /<h3 class="line-clamp-2 text-\[18px\] font-bold[^"]*text-\[#0F172A\]"><a href="\$\{profileHref\}"/);
-  assert.match(card, /\$\{escapeHtml\(b\.category\)\} • \$\{escapeHtml\(cityLabel\)\}/);
+  assert.doesNotMatch(card, /renderBusinessEmblem/, "no initials emblem box on the card");
+  assert.doesNotMatch(card, /aspect-\[16\/10\]/, "no cover photo pushing the text down");
+  assert.match(card, /<h3 class="min-w-0 text-\[18px\] font-bold leading-snug text-\[#0F172A\]">\$\{escapeHtml\(b\.name\)\}<\/h3>/);
+  assert.match(card, /<p class="mt-1 text-\[14px\] font-semibold text-\[#64748B\]">\$\{escapeHtml\(b\.category\)\} • \$\{escapeHtml\(cityLabel\)\}<\/p>/);
   assert.match(card, /const cityLabel = businessCityLabel\(b\) \|\| businessCountryLabel\(b\) \|\| "Nigeria";/);
+  assert.match(card, /line-clamp-2 text-\[14px\] leading-relaxed text-\[#334155\][^>]*>\$\{escapeHtml\(summary\)\}/, "two-line service description");
+  assert.match(card, /const ratingRow = reviewCount > 0[\s\S]*?text-\[14px\][\s\S]*?#F59E0B[\s\S]*?review\$\{reviewCount === 1 \? "" : "s"\}/);
+  assert.doesNotMatch(card, /No reviews yet/, "the empty rating placeholder is gone");
+  assert.match(card, /\$\{ratingRow\}/);
 });
 
-test("a verified business gets the mint pill and its rating; unverified shops lean on the trust ledger", () => {
+test("only a verified shop gets the mint pill; unverified shops carry no badge", () => {
   const card = cardSource();
   assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?text-\[#15803D\][\s\S]*?>Verified<\/span>/);
-  assert.doesNotMatch(card, /sf-status-pill/, "one status statement per card: the trust ledger, not a second chip");
-  assert.match(card, /const ratingRow = reviewCount > 0[\s\S]*?#F59E0B[\s\S]*?review\$\{reviewCount === 1 \? "" : "s"\}/);
-  assert.match(card, /: "";\n    \/\/ WhatsApp/, "an unreviewed shop renders no rating row at all");
-  assert.doesNotMatch(card, /No reviews yet/, "the empty rating placeholder is gone");
-  assert.match(card, /\$\{verifiedPill\}/);
-  assert.match(card, /\$\{ratingRow\}/);
-  assert.match(card, /line-clamp-2 text-\[13px\] leading-relaxed text-\[#334155\][^>]*>\$\{escapeHtml\(summary\)\}/, "short service description");
-  assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
+  assert.match(card, /: "";\s*\n\s*\/\/ Buyers only see a rating/, "no pill markup when the shop is unverified");
+  assert.doesNotMatch(card, /Unverified/, "the card never prints an Unverified badge");
+  assert.doesNotMatch(card, /Unclaimed/, "the card never prints an Unclaimed badge");
+  assert.doesNotMatch(card, /sf-status-pill/);
+  // The pill is the only element in the header row's right-hand slot.
+  assert.match(card, /<div class="flex items-start justify-between gap-2">[\s\S]*?\$\{verifiedPill\}[\s\S]*?<\/div>/);
 });
 
-test("the card body keeps the profile address, links and free Claim link", () => {
-  const card = cardSource();
-  assert.match(card, /use href="#icon-pin"/);
-  assert.match(card, /addressLabel\.toLowerCase\(\) !== cityLabel\.toLowerCase\(\)/);
-  assert.match(card, /listingMapsUrl\(b\)[\s\S]{0,160}line-clamp-2/);
-  assert.match(card, /isProfileRoute \? `[\s\S]*?renderPublicLinks\(b\)/, "shop links belong to the profile view");
-  assert.match(card, /Claim this listing · Free/);
-  assert.match(card, /data-claim-business="true"/);
-  assert.match(card, /data-support-business-id/);
-  assert.match(card, /data-report-business-id/);
-  assert.doesNotMatch(card, /class="fa-(solid|brands|regular)/, "cards must not depend on an icon font");
-});
-
-test("the card swaps WhatsApp for a call button when the shop has no WhatsApp number", () => {
+test("the contact button is WhatsApp, then Call, and never breaks on a phone-less shop", () => {
   const card = cardSource();
   assert.match(card, /const whatsappHref = listingWhatsAppUrl\(b\);/);
   assert.match(card, /const telHref = listingTelUrl\(b\);/);
-  assert.match(card, /const contactAction = whatsappHref[\s\S]*?rounded-lg bg-\[#109B5A\][\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?rounded-lg bg-\[#2855A1\][\s\S]*?Call Business<\/a>`/);
+  assert.match(card, /const contactAction = whatsappHref[\s\S]*?sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?sf-card-cta--call[\s\S]*?Call Now<\/a>`[\s\S]*?: `[\s\S]*?sf-card-cta--map[\s\S]*?View on Map \/ Claim Shop<\/a>`/);
   assert.match(card, /href="\$\{escapeHtml\(whatsappHref\)\}"[\s\S]*?data-listing-channel="whatsapp"/);
   assert.match(card, /href="\$\{escapeHtml\(telHref\)\}"[\s\S]*?data-listing-channel="call"/);
-  assert.match(card, /\$\{isProfileRoute \? "Review this shop" : "Details"\}/);
+  assert.match(card, /href="\$\{escapeHtml\(listingMapsUrl\(b\)\)\}"/, "a phone-less OSM listing opens the map");
+  assert.doesNotMatch(card, /wa\.me/, "the card never builds its own WhatsApp URL");
+});
+
+test("tapping the card body opens the shop detail sheet", () => {
+  const card = cardSource();
+  const owner = read("owner.js");
+  assert.match(card, /class="sf-card-open" data-shop-detail="\$\{escapeHtml\(b\.id\)\}"/);
+  assert.match(owner, /window\.openShopDetailModal = async \(businessId\) => \{/);
+  assert.match(owner, /window\.closeShopDetailModal = \(\) => \{/);
+  assert.match(owner, /const detailButton = event\.target\.closest\("\[data-shop-detail\]"\)/);
+  assert.match(read("index.html"), /id="shop-detail-modal"[\s\S]*?id="shop-detail-body"/);
+});
+
+test("the secondary links live in the detail sheet, not on the card", () => {
+  const card = cardSource();
+  const sheet = detailSheetSource();
+  assert.doesNotMatch(card, /Review this shop|Read \/ write a review/, "the card keeps one action only");
+  assert.match(sheet, />Details<\/a>/);
+  assert.match(sheet, />Reviews<\/a>/);
+  assert.match(sheet, /Read \/ write a review/);
+  assert.match(sheet, /data-claim-business="true"/);
+  assert.match(sheet, /Claim this listing · Free/);
+  assert.match(sheet, /data-support-business-id/);
+  assert.match(sheet, /data-report-business-id/);
+  assert.match(sheet, /listingMapsUrl\(business\)/);
+  assert.doesNotMatch(card, /class="fa-(solid|brands|regular)/, "cards must not depend on an icon font");
+});
+
+test("the detail sheet resolves a shop the first page never loaded", () => {
+  const owner = read("owner.js");
+  const sheet = detailSheetSource();
+  assert.match(sheet, /const business = await resolveListingBusiness\(businessId\);/);
+  assert.match(owner, /async function resolveListingBusiness\(idOrSlug\) \{/);
+  assert.match(owner, /where\("slug", "==", cleanSlug\)/, "the slug lookup still asks Supabase");
+  assert.match(sheet, /if \(cleanStaleListingUrl\(\)\) window\.renderLiveDirectory\?\.\(\);/);
 });
 
 test("the cards still track WhatsApp and call engagement", () => {
   const owner = read("owner.js");
   const handler = owner.slice(
-    owner.indexOf("window.handleListingChannel = (businessId, channel) => {"),
+    owner.indexOf("window.handleListingChannel = async (businessId, channel) => {"),
     owner.indexOf("window.openSupportModal = (businessId, name, address) => {")
   );
+  assert.match(handler, /const business = await resolveListingBusiness\(businessId\);/);
   assert.match(handler, /trackContactClick\(business\.id, "whatsapp_click"\)/);
   assert.match(handler, /trackContactClick\(business\.id, "call_click"\)/);
   assert.match(handler, /window\.location\.href = listingTelUrl\(business\)/);
   assert.match(handler, /listingWhatsAppUrl\(business\)/);
+  assert.doesNotMatch(handler, /Shop Not Loaded/, "a stale link never flashes an error toast");
 });
 
 test("initials and emblem tones come from the real helpers", () => {

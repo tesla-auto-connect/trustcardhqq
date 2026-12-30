@@ -167,7 +167,12 @@ test("the claim invite queue is searchable, Nigeria-first and paged instead of c
   assert.match(owner, /limit\(adminOutreachFetchLimit\)/);
   assert.match(owner, /adminOutreachFetchLimit \+= OUTREACH_FETCH_SIZE;/);
   assert.match(owner, /countBusinesses\(\{ statuses: outreachTabStatus\(\), country: adminOutreachFilters\.country \}\)/);
-  assert.match(owner, /Showing \$\{visibleRows\.length\} of \$\{adminOutreachTotal\} \$\{countNoun\} shops/);
+  assert.match(owner, /Showing \$\{visibleRows\.length\} of \$\{queueNarrowed \? filteredRows\.length : adminOutreachTotal\}/);
+  // The top Search Bar and Location Dropdown drive the same queue.
+  assert.match(owner, /function mirrorLocationIntoOutreachQueue\(kind, label\)/);
+  assert.match(owner, /window\.setAdminOutreachFilter\("country", label\)/);
+  assert.match(owner, /window\.setAdminOutreachFilter\("city", label\)/);
+  assert.match(owner, /window\.setAdminOutreachSearch\(needle\)/);
   assert.match(owner, /data-outreach-action="load-more"/);
   assert.match(owner, /window\.loadMoreAdminOutreach = async function/);
 });

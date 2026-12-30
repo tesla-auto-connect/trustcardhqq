@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=72">
+    <link rel="modulepreload" href="/owner.js?v=73">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -64,8 +64,59 @@
       box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.05);
     }
     .sf-card-action { min-height: 44px; }
+    /* Directory list: one full-width card per row on a phone (two squeezed
+       columns cut the shop name and the action button in half), then 3-up and
+       4-up on larger screens. */
+    .shops-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: stretch;
+    }
+    @media (min-width: 768px) {
+      .shops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+    @media (min-width: 1280px) {
+      .shops-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+    .sf-card-cta {
+      display: flex;
+      width: 100%;
+      height: 44px;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      border-radius: 8px;
+      font-size: 0.875rem;
+      font-weight: 800;
+      color: #fff;
+      transition: filter 0.16s ease;
+    }
+    .sf-card-cta:hover { filter: brightness(0.94); }
+    .sf-card-cta--whatsapp { background: #109B5A; }
+    .sf-card-cta--call { background: #2855A1; }
+    .sf-card-cta--map { background: #475569; }
+    /* The whole card body is the tap target that opens the shop detail sheet,
+       so it needs the browser's button resets without losing text alignment. */
+    .sf-card-open {
+      display: block;
+      width: 100%;
+      text-align: left;
+      background: none;
+      border: 0;
+      padding: 0;
+      cursor: pointer;
+      color: inherit;
+      font: inherit;
+    }
+    .sf-card-open:focus-visible {
+      outline: 2px solid #109B5A;
+      outline-offset: 4px;
+      border-radius: 8px;
+    }
     /* Marketplace shell: navy header, search-first, floating category cards. */
     /* The sticky marketplace header is tall; anchored jumps must clear it. */
+    #view-home h1,
     #view-home h2,
     #view-home section,
     #directory-grid {
@@ -434,30 +485,7 @@
   </header>
 
   <!-- VIEW 1: HOMEPAGE -->
-  <main id="view-home" class="mx-auto w-full max-w-6xl px-4 py-5 space-y-5 sm:px-6">
-
-    <!-- FLOATING CATEGORY STRIP -->
-    <section aria-label="Browse by category">
-      <div id="category-strip" class="sf-category-strip" role="tablist" aria-label="Business categories"></div>
-    </section>
-
-    <!-- COMPACT TRUST HERO -->
-    <section id="buyer-hero" class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5" aria-labelledby="hero-headline">
-      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Free verified directory</p>
-      <h1 id="hero-headline" class="mt-1 text-lg font-extrabold leading-tight text-[#0A1128] sm:text-2xl">Find Trusted Local Businesses Across Africa</h1>
-      <p id="hero-subheadline" class="mt-1 line-clamp-2 max-w-2xl text-[11px] leading-relaxed text-slate-600 sm:line-clamp-none sm:text-sm">
-        Browse free business listings, check each shop's Trust Card, and contact the owner on WhatsApp or by phone. Claiming a listing and the Verified badge are both free and reviewed by an admin.
-      </p>
-      <ul class="mt-2.5 grid grid-cols-2 gap-1.5 text-[10px] font-bold text-slate-600 sm:flex sm:flex-wrap">
-        <li class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-800">Verified-since date on every shop</li>
-        <li class="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-1">Direct WhatsApp contact, no middleman</li>
-        <li class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-amber-900">Suspended vendors are clearly flagged</li>
-      </ul>
-      <div class="mt-3 flex flex-wrap gap-2">
-        <button id="hero-primary-cta" type="button" onclick="startBuyerSafetySearch()" class="rounded-full bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700">Find a Verified Vendor</button>
-        <button type="button" onclick="startAddBusinessFlow()" class="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-extrabold text-slate-800 transition hover:bg-slate-50">Claim Your Business Free</button>
-      </div>
-    </section>
+  <main id="view-home" class="mx-auto w-full max-w-6xl bg-[#F4F6F8] px-4 py-5 space-y-5 sm:px-6">
 
     <!-- BROADCAST BUYER REQUEST BANNER -->
     <section id="buyer-request-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg" aria-labelledby="buyer-request-banner-title">
@@ -476,9 +504,15 @@
     <!-- Live Directory Section -->
     <div>
       <div class="mb-3 flex items-center justify-between gap-2">
-        <h2 id="directory-heading" class="text-left text-[19px] font-extrabold leading-snug text-[#0B172A] sm:text-2xl">Businesses &amp; Services</h2>
+        <h1 id="directory-heading" class="text-left text-[20px] font-extrabold leading-snug text-[#0B172A] sm:text-2xl">Businesses &amp; Services</h1>
       </div>
-      <div id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"></div>
+
+      <!-- FLOATING CATEGORY STRIP -->
+      <section aria-label="Browse by category" class="mb-4">
+        <div id="category-strip" class="sf-category-strip" role="tablist" aria-label="Business categories"></div>
+      </section>
+
+      <div id="directory-grid" class="shops-grid"></div>
       <button id="load-more-btn" type="button" onclick="loadMoreListings()" class="hidden mx-auto mt-5 bg-white border border-slate-300 text-slate-700 font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm hover:bg-slate-50">
         Load More
       </button>
@@ -1541,8 +1575,22 @@
   </div>
 </div>
 
+<!-- SHOP DETAIL SHEET: the card body opens this; secondary links live here. -->
+<div id="shop-detail-modal" class="hidden fixed inset-0 z-50 flex items-end justify-center bg-slate-900/60 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true" aria-labelledby="shop-detail-title">
+  <div class="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl sm:rounded-2xl">
+    <div class="flex items-start justify-between gap-3">
+      <div class="min-w-0">
+        <h2 id="shop-detail-title" class="text-lg font-extrabold leading-snug text-[#0F172A]">Shop details</h2>
+        <p id="shop-detail-subtitle" class="mt-1 text-sm font-semibold text-[#64748B]"></p>
+      </div>
+      <button type="button" onclick="closeShopDetailModal()" class="shrink-0 text-lg leading-none text-slate-400 hover:text-slate-700" aria-label="Close shop details">✕</button>
+    </div>
+    <div id="shop-detail-body" class="mt-3 space-y-3"></div>
+  </div>
+</div>
+
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=72"></script>
+<script type="module" src="/owner.js?v=73"></script>
   
   
 </body>

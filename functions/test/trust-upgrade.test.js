@@ -48,12 +48,21 @@ function extractDeclaration(source, name) {
   throw new Error(`could not extract ${name} from owner.js`);
 }
 
-test("hero copy sells a free verified directory", () => {
+test("the promo box between the tabs and the directory heading is gone", () => {
   const index = readRepoFile("index.html");
-  assert.match(index, /Find Trusted Local Businesses Across Africa/);
-  assert.match(index, /Claim Your Business Free/);
-  assert.match(index, /Claiming a listing and the Verified badge are both free/);
+  assert.doesNotMatch(index, /id="buyer-hero"/, "no hero promo box on the homepage");
+  assert.doesNotMatch(index, /Find Trusted Local Businesses Across Africa/);
+  assert.doesNotMatch(index, /Browse free business listings/);
+  assert.doesNotMatch(index, /Verified-since date on every shop/);
+  assert.doesNotMatch(index, /Find a Verified Vendor/);
   assert.doesNotMatch(index, /Verify Any Vendor Before You Transfer Money/);
+  // The heading now follows the tabs directly, on the light grey page.
+  const heading = index.indexOf('id="directory-heading"');
+  const strip = index.indexOf('id="category-strip"');
+  const grid = index.indexOf('id="directory-grid"');
+  assert.ok(heading > 0 && strip > heading && grid > strip, "heading, then categories, then the list");
+  assert.match(index, /id="view-home" class="mx-auto w-full max-w-6xl bg-\[#F4F6F8\]/);
+  assert.match(index, /Businesses &amp; Services/);
 });
 
 test("all payment, escrow and featured placement UI is gone", () => {
@@ -121,8 +130,8 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
   assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
   assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?>Verified<\/span>/);
-  assert.match(card, /const canClaim = b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\);/);
-  assert.match(card, /\$\{!cardVerified && canClaim/);
+  assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
+  assert.match(card, /mt-auto pt-3/, "the action button keeps its place at the card foot");
 });
 
 test("app.js agrees with the dashboard about verified shops", () => {

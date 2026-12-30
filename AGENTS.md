@@ -134,9 +134,12 @@ Firebase web SDK config already embedded in `owner.js`.
 - Claims are free: `claimType: "free_verification"`, name, role, WhatsApp,
   optional CAC document URL and message go to `claim_requests`. The browser is
   never the only gate; `validClaimRequestCreate()` checks the shape.
-- Every card and profile shows the public trust ledger: status
-  (Active Verified / Unverified · Proceed with Caution / Suspended · Do Not Pay),
-  verified-since date and badge countdown.
+- The trust ledger (status — Active Verified / Unverified · Proceed with
+  Caution / Suspended · Do Not Pay — verified-since date and badge countdown) is
+  shown on the shop profile page and in the detail sheet, never on a directory
+  list row. A list card carries a mint `Verified` pill **only** when the shop has
+  a live badge, and no badge at all otherwise; `Unverified` / `Unclaimed` never
+  appear on a card.
 - Ownership is free first. "Claim & Verify" (`startBusinessClaim`) → sign in →
   business form → `saveFreeClaimAndPreview()` runs `saveOwnerBusinessProfile()`
   with no checkout, then paints the finished 1080×1920 Trust Card preview
@@ -174,7 +177,19 @@ Firebase web SDK config already embedded in `owner.js`.
   `businesses.has_whatsapp` is a generated column that falls back to the
   number pattern, so old rows work too. Never gate the directory on a mobile
   number and never send a landline to `wa.me`. The crowdsourced
-  "Add Phone / WhatsApp" modal has been removed.
+  "Add Phone / WhatsApp" modal has been removed. The importer still refuses to
+  write a row without a valid Nigerian number, so the slate map CTA is the
+  fallback for a stored number that no longer validates, never the normal path.
+- The importer discovers Anambra's market cities by tag, not by a value
+  allowlist. `Onitsha` (bbox `[6.06, 6.72, 6.20, 6.86]`) and `Nnewi`
+  (`[5.92, 6.82, 6.08, 7.01]`) are `broad: true`, so `buildQuery()` asks for
+  `nwr["<key>"]["phone"|"contact:phone"|"mobile"|"contact:mobile"|"whatsapp"|
+  "contact:whatsapp"]` on every key in `COMMERCIAL_TAG_KEYS`; narrow hubs keep the
+  shared value allowlists so one bbox cannot flood the list. `neighbourhoodForCoords()`
+  resolves the narrowest matching district first, and an explicit `addr:suburb` /
+  `addr:neighbourhood` tag wins over the bbox. `buildIndex()` dedupes by
+  `name|city` and by rounded coordinate (`coordinateKey`), and `main()` keeps a
+  per-run `seenCoords` set so two shops at one map point never both insert.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   writes the full set the cards read (`isTopVerified`/`top_verified`, `verified`,
   `verifiedBadge`, `tier1Verified`, the `verifiedSince`/`verifiedUntil` trio,
@@ -215,6 +230,23 @@ Firebase web SDK config already embedded in `owner.js`.
   `owner.js` change, and keep the `modulepreload` link in step. The `firebase.json`
   `Cache-Control: no-cache` rules for `.js`/`.html` only affect the Firebase host
   (`swiftfind-cacc3.web.app`); Pages ignores that config.
+- `sw.js` is network-first for the shell: any navigation and every
+  `NETWORK_FIRST_EXTENSIONS` request (`.js`, `.mjs`, `.css`, `.html`, `.json`,
+  `.webmanifest`) goes to the network first and only falls back to the cache
+  (navigation → `/index.html`). Images and fonts stay stale-while-revalidate.
+  The worker calls `self.skipWaiting()` and `self.clients.claim()`, deletes every
+  cache whose name is not `CACHE_NAME`, and `owner.js` reloads once on
+  `controllerchange` only when the page was already under a controller. A deploy
+  therefore never needs a manual cache clear; if an old worker is still serving a
+  stale page, the page itself must be reachable to fetch the new worker.
+- Deep links resolve before they are declared dead. `resolveListingBusiness(idOrSlug)`
+  checks `findDirectoryBusiness()`, then `getDoc(businesses/<id>)`, then one
+  `where("slug", "==", slug)` query, and caches the hit in `feedBusinessCache`.
+  `startDirectorySync` and `handleListingChannel` both use it, so a shared
+  `/business/<slug>` link or a `?biz=<id>` link works for a shop outside the first
+  page. A genuinely missing shop calls `cleanStaleListingUrl()`, which strips the
+  listing keys with `history.replaceState` and re-renders the directory — it never
+  raises an error toast.
 - Pages' CDN answers a plain `/sw.js` or `/supabase/db.js` from its own cache for
   up to four hours, so a code change under the same URL can stay invisible long
   after the deploy. Ship the database layer under a versioned URL
@@ -229,8 +261,31 @@ Firebase web SDK config already embedded in `owner.js`.
   `sf-search-shell` holding `#search-input` and the `#filter-location` picker,
   then the `Shops Directory` / `Products Feed` pills. The picker stacks under the
   input below `sm`; on desktop the emerald `Search` button submits
-  `handleDirectorySearchSubmit()`. The hero (`#buyer-hero`) stays below the
-  header and keeps the free-verified copy the tests assert.
+  `handleDirectorySearchSubmit()`.
+- There is no promo box between the tabs and the directory heading. The home view
+  is `bg-[#F4F6F8]`, the tabs sit in the header, and `<h1 id="directory-heading">`
+  ("Businesses &amp; Services") is the first thing in the content column, followed
+  by `#category-strip` and then `#directory-grid`. `functions/test/trust-upgrade.test.js`
+  asserts that order and that `#buyer-hero` stays gone.
+- The directory is a single-column white list on phones and 3-up/4-up from 768px
+  and 1280px. `.shops-grid` owns the columns; the card template in `owner.js`
+  keeps `grid.innerHTML = visibleBusinesses.map(b => {` because every card test
+  slices from that line. A card is `p-[18px]` white, border `#E2E8F0`: 18px bold
+  name (`#0F172A`), 14px `category • city` (`#64748B`), optional verified pill
+  top-right, two-line description (`#334155`), a `#F59E0B` rating line only when
+  `reviewCount > 0`, and one 44px `.sf-card-cta` pinned with `mt-auto pt-3`.
+  There is no initials emblem, no cover photo and no link row on the card.
+- Card CTAs are uniform direct contact: emerald `.sf-card-cta--whatsapp`
+  "Chat on WhatsApp" (`#109B5A`) when `listingWhatsAppUrl()` resolves, blue
+  `.sf-card-cta--call` "Call Now" (`#2855A1`) when only `listingTelUrl()` does,
+  and a slate `.sf-card-cta--map` "View on Map / Claim Shop" (`#475569`) when the
+  row has no usable number, so a card can never render a dead button.
+- The whole card body is one `<button class="sf-card-open" data-shop-detail>` that
+  opens `#shop-detail-modal` through `openShopDetailModal(id)`. The sheet resolves
+  the row with `resolveListingBusiness()`, shows the storefront photo, the trust
+  ledger, address/hours, the same contact CTA and the secondary links (Details,
+  Reviews, read/write a review, Support, Report, "Claim this listing · Free").
+  Secondary links must stay in the sheet — the list row keeps one action.
 - `#filter-location` is built by `populateLocationOptions()` from the loaded
   catalogue (countries, then cities) and always offers `All Locations`. It writes
   through the hidden `#filter-country` / `#filter-hub` selects so the existing
@@ -294,6 +349,15 @@ Firebase web SDK config already embedded in `owner.js`.
   the admin list itself only loads 300. `loadAdminPlatformTotals()` caches them for
   `ADMIN_TOTALS_TTL_MS` (60s) and `renderAdminOverview()` falls back to the loaded
   slice only until the first response lands.
+- The claim-invite queue (`#outreach-search` + the panel's own filters) also
+  follows the header: `handleDirectorySearchInput()` mirrors the top search box
+  into `setAdminOutreachSearch()` after its 300ms debounce, and
+  `mirrorLocationIntoOutreachQueue()` maps the `#filter-location` picker onto
+  `setAdminOutreachFilter("country"|"city")` for a signed-in admin. Country stays
+  the server-side window (`limit(adminOutreachFetchLimit)` grows by
+  `OUTREACH_FETCH_SIZE`), while state, city, category and search narrow the rows
+  already fetched, so the footer counts `filteredRows.length` when a narrowing
+  filter is active and `adminOutreachTotal` when it is not.
 - Buyer lead totals cannot be head counts: `buyer_requests` has no public read
   policy, so `public.platform_buyer_totals()` (security definer in `schema.sql`)
   returns only `total_requests` and the `matchedVendors` sum, granted to `anon`.

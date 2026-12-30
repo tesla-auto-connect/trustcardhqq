@@ -32,7 +32,44 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.private.coffee/api/interpreter"
 ];
 const USER_AGENT = "SwiftFind-OSM-Importer/2.0 (https://swiftfindhq.com.ng)";
-const PHONE_TAGS = ["phone", "contact:phone", "contact:mobile", "mobile", "contact:whatsapp", "whatsapp"];
+// Every spelling OSM mappers use for a reachable number. `mobile` and the
+// `contact:*` aliases are normalised through the shared phone helpers, so
+// "+234 803...", "0803 123 4567" and "234-803-..." all land on one format.
+const PHONE_TAGS = [
+  "phone",
+  "contact:phone",
+  "mobile",
+  "contact:mobile",
+  "contact:phone:mobile",
+  "whatsapp",
+  "contact:whatsapp",
+  "contact:whatsapp:phone"
+];
+// OSM keys whose values are commercial POI types. A broad hub queries the key
+// itself (`nwr["shop"]`) so a value nobody listed in CATEGORY_BY_TAG still
+// imports; the per-key fallback category covers the rest.
+const COMMERCIAL_TAG_KEYS = ["shop", "amenity", "craft", "office", "healthcare", "tourism"];
+// A price list is not a shop, and a clinic's ambulance bay is not a listing.
+const NON_COMMERCIAL_VALUES = new Set([
+  "bench", "waste_basket", "waste_disposal", "toilets", "drinking_water", "fountain",
+  "recycling", "post_box", "telephone", "clock", "shelter", "picnic_table", "bbq",
+  "bicycle_parking", "bicycle_repair_station", "motorcycle_parking", "parking",
+  "parking_space", "parking_entrance", "charging_station", "vending_machine",
+  "money_transfer", "grave_yard", "cemetery", "place_of_worship", "police",
+  "fire_station", "prison", "public_building", "community_centre",
+  "social_facility", "social_centre", "vacant", "no", "yes"
+]);
+// Wildcard matches fall back to a category by key so `office=lawyer` or
+// `healthcare=physiotherapist` still produces a useful card. Every value here
+// must exist in the client's CATEGORIES list or the chip filters break.
+const DEFAULT_CATEGORY_BY_KEY = {
+  shop: "Supermarket & Provisions",
+  amenity: "Restaurants & Food",
+  craft: "Markets & Trading",
+  office: "Banks & Financial Services",
+  healthcare: "Hospitals & Clinics",
+  tourism: "Hotels & Guest Houses"
+};
 
 // Priority order matters: earlier areas win when an OSM element falls inside
 // overlapping bounding boxes.
@@ -54,8 +91,41 @@ const AREAS = [
   { area: "Port Harcourt", state: "Rivers", bbox: [4.72, 6.92, 4.88, 7.1] },
   { area: "Ibadan", state: "Oyo", bbox: [7.28, 3.8, 7.48, 4.0] },
   { area: "Kano", state: "Kano", bbox: [11.9, 8.4, 12.1, 8.65] },
-  { area: "Onitsha", state: "Anambra", bbox: [6.08, 6.74, 6.18, 6.84] },
-  { area: "Nnewi", state: "Anambra", bbox: [5.93, 6.82, 6.07, 7.0] },
+  // Anambra's two commercial capitals carry most of the handwork economy, so
+  // they query every commercial OSM key (`shop`, `amenity`, `craft`, `office`,
+  // `healthcare`, `tourism`) instead of the shared short allowlists, and their
+  // bounding boxes cover the market districts buyers actually search for.
+  {
+    area: "Onitsha",
+    state: "Anambra",
+    broad: true,
+    bbox: [6.06, 6.72, 6.20, 6.86],
+    districts: [
+      // Ordered narrowest first: the first box that contains the coordinate
+      // wins, so the two big market districts beat the broad north/south boxes.
+      { name: "Main Market", bbox: [6.1330, 6.7780, 6.1430, 6.7920] },
+      { name: "Bridge Head", bbox: [6.1280, 6.7700, 6.1360, 6.7850] },
+      { name: "Ochanja", bbox: [6.1400, 6.7940, 6.1500, 6.8060] },
+      { name: "Woliwo", bbox: [6.1450, 6.8000, 6.1600, 6.8150] },
+      { name: "Fegge", bbox: [6.1380, 6.8060, 6.1520, 6.8240] },
+      { name: "Onitsha North", bbox: [6.1600, 6.7600, 6.2000, 6.8300] },
+      { name: "Onitsha South", bbox: [6.1000, 6.7400, 6.1330, 6.8100] }
+    ]
+  },
+  {
+    area: "Nnewi",
+    state: "Anambra",
+    broad: true,
+    bbox: [5.92, 6.82, 6.08, 7.01],
+    districts: [
+      // Nnewi's four quarters plus its two biggest market streets.
+      { name: "Nkwo Nnewi", bbox: [5.9990, 6.9060, 6.0170, 6.9240] },
+      { name: "Otolo", bbox: [5.9850, 6.8850, 6.0400, 6.9450] },
+      { name: "Uruagu", bbox: [5.9600, 6.8800, 6.0100, 6.9300] },
+      { name: "Umudim", bbox: [5.9900, 6.9200, 6.0400, 6.9750] },
+      { name: "Nnewi-Ichi", bbox: [6.0000, 6.9300, 6.0600, 7.0000] }
+    ]
+  },
   { area: "Awka", state: "Anambra", bbox: [6.17, 7.03, 6.26, 7.12] },
   { area: "Aba", state: "Abia", bbox: [5.05, 7.29, 5.16, 7.41] },
   { area: "Umuahia", state: "Abia", bbox: [5.49, 7.44, 5.57, 7.54] },
@@ -164,11 +234,53 @@ const CATEGORY_BY_TAG = {
   "shop:beverages": "Supermarket & Provisions",
   "shop:produce": "Supermarket & Provisions",
   "amenity:bank": "Banks & Financial Services",
+  "amenity:atm": "Banks & Financial Services",
+  "amenity:bureau_de_change": "Banks & Financial Services",
   "amenity:hospital": "Hospitals & Clinics",
   "amenity:clinic": "Hospitals & Clinics",
   "amenity:doctors": "Hospitals & Clinics",
   "amenity:dentist": "Hospitals & Clinics",
   "amenity:marketplace": "Markets & Trading",
+  "amenity:fuel": "Auto Spare Parts & Accessories",
+  "amenity:car_wash": "Car Wash & Detailing",
+  "amenity:car_rental": "Logistics, Dispatch & Haulage",
+  "amenity:driving_school": "Markets & Trading",
+  "amenity:money_transfer": "POS & Mobile Money Agent",
+  "amenity:pharmacy": "Pharmacy & Patent Medicine",
+  "healthcare:pharmacy": "Pharmacy & Patent Medicine",
+  "healthcare:doctor": "Hospitals & Clinics",
+  "healthcare:clinic": "Hospitals & Clinics",
+  "healthcare:hospital": "Hospitals & Clinics",
+  "healthcare:dentist": "Hospitals & Clinics",
+  "healthcare:optometrist": "Hospitals & Clinics",
+  "healthcare:laboratory": "Hospitals & Clinics",
+  "healthcare:physiotherapist": "Hospitals & Clinics",
+  "office:estate_agent": "Real Estate & Property Agent",
+  "office:insurance": "Banks & Financial Services",
+  "office:financial": "Banks & Financial Services",
+  "office:accountant": "Banks & Financial Services",
+  "office:tax_advisor": "Banks & Financial Services",
+  "office:it": "Graphic Design & Web Development",
+  "office:telecommunication": "Electronics & Gadgets",
+  "office:travel_agent": "Logistics, Dispatch & Haulage",
+  "office:advertising_agency": "Printing Press & Branding",
+  "office:employment_agency": "Markets & Trading",
+  "craft:plumber": "Building Materials & Plumbing",
+  "craft:electrician": "Electricals & Solar Installation",
+  "craft:hvac": "AC & Refrigerator Technician",
+  "craft:metal_construction": "Welding & Metal Fabrication",
+  "craft:welder": "Welding & Metal Fabrication",
+  "craft:painter": "Building Materials & Plumbing",
+  "craft:shoemaker": "Shoe Making & Leather Works",
+  "craft:tiler": "Tiles & Marble Installation",
+  "craft:glaziery": "Aluminum & Glass Works",
+  "craft:sign_maker": "Printing Press & Branding",
+  "craft:photographer": "Photography & Videography",
+  "craft:printer": "Printing Press & Branding",
+  "craft:electronics_repair": "Phone & Laptop Repairs",
+  "craft:carpenter": "Carpentry & Furniture Making",
+  "craft:car_repair": "Auto Mechanic & Rewire",
+  "craft:tailor": "Fashion Designer & Tailor",
   "tourism:hotel": "Hotels & Guest Houses",
   "tourism:guest_house": "Hotels & Guest Houses",
   "tourism:hostel": "Hotels & Guest Houses"
@@ -260,10 +372,26 @@ function pickTag(tags, ...keys) {
 }
 
 function categoryForTags(tags) {
-  for (const [key, value] of Object.entries(tags)) {
-    if (!["shop", "craft", "amenity", "tourism"].includes(key)) continue;
+  for (const key of COMMERCIAL_TAG_KEYS) {
+    const value = String(tags[key] || "").trim().toLowerCase();
+    if (!value || NON_COMMERCIAL_VALUES.has(value)) continue;
     const category = CATEGORY_BY_TAG[`${key}:${value}`];
     if (category) return category;
+    // A broad hub keeps `shop=second_hand` or `office=lawyer` instead of
+    // dropping it, because the buyer still needs the shop's number.
+    if (DEFAULT_CATEGORY_BY_KEY[key]) return DEFAULT_CATEGORY_BY_KEY[key];
+  }
+  return "";
+}
+
+// The market district inside a hub (Otolo, Fegge, Main Market…). Mappers rarely
+// tag it, so the coordinate wins and the tag is only a fallback.
+function neighbourhoodForCoords(area, lat, lon, tags = {}) {
+  const tagged = pickTag(tags, "addr:suburb", "addr:neighbourhood", "addr:quarter", "is_in:suburb");
+  if (tagged && tagged.length <= 60) return tagged;
+  for (const district of area.districts || []) {
+    const [south, west, north, east] = district.bbox;
+    if (lat >= south && lat <= north && lon >= west && lon <= east) return district.name;
   }
   return "";
 }
@@ -281,16 +409,21 @@ function coordinatesFor(element) {
 function buildQuery(area) {
   const [south, west, north, east] = area.bbox;
   const bbox = `(${south},${west},${north},${east})`;
-  const shopRegex = SHOP_TAGS.join("|");
-  const amenityRegex = AMENITY_TAGS.join("|");
-  const craftRegex = CRAFT_TAGS.join("|");
-  const tourismRegex = TOURISM_TAGS.join("|");
   const lines = [];
+  // A broad hub asks for the key itself: `nwr["shop"]["phone"]`. Overpass then
+  // returns `shop=second_hand`, `shop=paint`… which the allowlists miss.
+  const keys = area.broad ? COMMERCIAL_TAG_KEYS : ["shop", "amenity", "craft", "tourism"];
+  const valueFilter = {
+    shop: SHOP_TAGS.length ? `~"^(${SHOP_TAGS.join("|")})$"` : "",
+    amenity: AMENITY_TAGS.length ? `~"^(${AMENITY_TAGS.join("|")})$"` : "",
+    craft: CRAFT_TAGS.length ? `~"^(${CRAFT_TAGS.join("|")})$"` : "",
+    tourism: TOURISM_TAGS.length ? `~"^(${TOURISM_TAGS.join("|")})$"` : ""
+  };
   for (const phoneTag of PHONE_TAGS) {
-    lines.push(`  nwr["shop"~"^(${shopRegex})$"]["${phoneTag}"]${bbox};`);
-    lines.push(`  nwr["amenity"~"^(${amenityRegex})$"]["${phoneTag}"]${bbox};`);
-    lines.push(`  nwr["craft"~"^(${craftRegex})$"]["${phoneTag}"]${bbox};`);
-    lines.push(`  nwr["tourism"~"^(${tourismRegex})$"]["${phoneTag}"]${bbox};`);
+    for (const key of keys) {
+      const filter = area.broad ? "" : valueFilter[key] || "";
+      lines.push(`  nwr["${key}"${filter}]["${phoneTag}"]${bbox};`);
+    }
   }
   return `[out:json][timeout:170];
 (
@@ -348,8 +481,9 @@ function buildCandidate(element, area) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
 
   const street = [pickTag(tags, "addr:housenumber"), pickTag(tags, "addr:street")].filter(Boolean).join(" ");
+  const district = neighbourhoodForCoords(area, lat, lon, tags);
   const address = pickTag(tags, "addr:full")
-    || [street, pickTag(tags, "addr:suburb"), area.area, `${area.state} State`].filter(Boolean).join(", ");
+    || [street, district, pickTag(tags, "addr:suburb"), area.area, `${area.state} State`].filter(Boolean).join(", ");
   const osmType = element.type === "way" ? "way" : element.type === "relation" ? "relation" : "node";
   const osmId = String(element.id || "");
   if (!osmId) return null;
@@ -365,6 +499,7 @@ function buildCandidate(element, area) {
     city,
     hub: city,
     area: city,
+    neighbourhood: district,
     address: address.slice(0, 200),
     phone,
     ...whatsappFields(phone),
@@ -390,6 +525,14 @@ function buildCandidate(element, area) {
   };
 }
 
+// Two OSM elements can describe the same shop (a node inside a building way,
+// or a re-mapped POI with a new id). Rounding to ~100 m pairs the duplicate
+// with the original listing without merging neighbours on a busy street.
+function coordinateKey(name, lat, lon) {
+  if (!Number.isFinite(Number(lat)) || !Number.isFinite(Number(lon))) return "";
+  return `${normalizeKey(name)}|${Number(lat).toFixed(3)}|${Number(lon).toFixed(3)}`;
+}
+
 function existingPhone(data) {
   return sanitizeNigerianNumber(data.whatsapp || data.whatsappNumber || data.phone || "");
 }
@@ -399,6 +542,7 @@ function buildIndex(snapshot) {
     byId: new Map(),
     byOsmKey: new Map(),
     byNameCity: new Map(),
+    byNameCoord: new Map(),
     byName: new Map(),
     slugs: new Set()
   };
@@ -410,6 +554,8 @@ function buildIndex(snapshot) {
     const sourceKey = data.sourceKey || data.osmKey;
     if (sourceKey) index.byOsmKey.set(String(sourceKey), { id: doc.id, data });
     if (nameKey && cityKey) index.byNameCity.set(`${nameKey}|${cityKey}`, { id: doc.id, data });
+    const coordKey = coordinateKey(data.name, data.lat, data.lon);
+    if (coordKey) index.byNameCoord.set(coordKey, { id: doc.id, data });
     if (nameKey) {
       if (!index.byName.has(nameKey)) index.byName.set(nameKey, []);
       index.byName.get(nameKey).push({ id: doc.id, data });
@@ -434,7 +580,8 @@ function findExisting(candidate, index) {
   const matches = [
     index.byId.get(candidate.docId),
     index.byOsmKey.get(candidate.sourceKey || candidate.osmKey),
-    index.byNameCity.get(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`)
+    index.byNameCity.get(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`),
+    index.byNameCoord.get(coordinateKey(candidate.name, candidate.lat, candidate.lon))
   ].filter(Boolean);
   if (matches.length) return matches[0];
   const byName = index.byName.get(normalizeKey(candidate.name)) || [];
@@ -662,6 +809,8 @@ async function persistCandidate(candidate, area, options, index, store) {
     index.byId.set(docId, { id: docId, data: record });
     if (sourceKey) index.byOsmKey.set(sourceKey, { id: docId, data: record });
     index.byNameCity.set(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`, { id: docId, data: record });
+    const createdCoordKey = coordinateKey(candidate.name, candidate.lat, candidate.lon);
+    if (createdCoordKey) index.byNameCoord.set(createdCoordKey, { id: docId, data: record });
     if (!index.byName.has(normalizeKey(candidate.name))) index.byName.set(normalizeKey(candidate.name), []);
     index.byName.get(normalizeKey(candidate.name)).push({ id: docId, data: record });
     return { created: 1 };
@@ -704,6 +853,7 @@ async function main() {
   if (normalizedExisting) console.log(`Normalized ${normalizedExisting} legacy phone fields to 234… mobile format.`);
 
   const seenOsm = new Set();
+  const seenCoords = new Set();
   const summary = [];
   let totalFetched = 0;
   let totalCandidates = 0;
@@ -738,11 +888,13 @@ async function main() {
         continue;
       }
       candidates += 1;
-      if (seenOsm.has(candidate.osmKey)) {
+      const coordKey = coordinateKey(candidate.name, candidate.lat, candidate.lon);
+      if (seenOsm.has(candidate.osmKey) || (coordKey && seenCoords.has(coordKey))) {
         duplicates += 1;
         continue;
       }
       seenOsm.add(candidate.osmKey);
+      if (coordKey) seenCoords.add(coordKey);
       if (created + enriched >= options.maxPerArea) {
         skipped += 1;
         continue;
@@ -889,6 +1041,10 @@ module.exports = {
   AMENITY_TAGS,
   TOURISM_TAGS,
   CRAFT_TAGS,
+  COMMERCIAL_TAG_KEYS,
+  DEFAULT_CATEGORY_BY_KEY,
+  NON_COMMERCIAL_VALUES,
+  PHONE_TAGS,
   sanitizeNigerianPhone,
   sanitizeNigerianNumber,
   isValidNigerianMobile,
@@ -896,6 +1052,9 @@ module.exports = {
   numberSupportsWhatsApp,
   whatsappFields,
   normalizeKey,
+  coordinateKey,
+  categoryForTags,
+  neighbourhoodForCoords,
   buildCandidate,
   buildGoogleCandidate,
   buildIndex,

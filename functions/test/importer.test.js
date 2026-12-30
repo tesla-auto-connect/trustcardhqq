@@ -299,11 +299,39 @@ test("the Nnewi box grew to reach the markets, hospital and industrial belt", ()
     assert.ok(lat > south && lat < north && lon > west && lon < east, `${label} is outside the Nnewi box`);
   }
   assert.ok(north - south <= 0.2 && east - west <= 0.2, "the Nnewi box must stay a city box, not a state box");
-  const query = require("../../scripts/import-nigeria-businesses").buildQuery(nnewi);
-  for (const tag of ["bank", "hospital", "clinic", "marketplace", "car_parts", "tourism"]) {
-    assert.match(query, new RegExp(tag), `${tag} is missing from the Overpass query`);
+  // Every commercial OSM key is queried without a value allowlist, so shops
+  // tagged with a value nobody listed still import with their phone number.
+  const { buildQuery, COMMERCIAL_TAG_KEYS } = require("../../scripts/import-nigeria-businesses");
+  const query = buildQuery(nnewi);
+  for (const key of ["shop", "amenity", "craft", "office", "healthcare", "tourism"]) {
+    assert.ok(COMMERCIAL_TAG_KEYS.includes(key), `${key} belongs to the commercial keys`);
+    assert.match(query, new RegExp(`nwr\\["${key}"\\]\\["`), `${key}=* is missing from the Overpass query`);
   }
+  for (const phoneTag of ["phone", "contact:phone", "mobile", "contact:mobile", "whatsapp", "contact:whatsapp"]) {
+    assert.match(query, new RegExp(`\\["${phoneTag}"\\]`), `${phoneTag} phone tag is missing`);
+  }
+  // A narrow hub keeps the shared allowlists so one bbox cannot flood the list.
+  const ikeja = require("../../scripts/import-nigeria-businesses").AREAS.find(area => area.area === "Ikeja");
+  assert.match(buildQuery(ikeja), /nwr\["shop"~"\^\(/);
 });
+
+test("Anambra's market districts are recognised from coordinates", () => {
+  const { AREAS, neighbourhoodForCoords } = require("../../scripts/import-nigeria-businesses");
+  const onitsha = AREAS.find(area => area.area === "Onitsha");
+  const nnewi = AREAS.find(area => area.area === "Nnewi");
+  assert.equal(onitsha.state, "Anambra");
+  assert.equal(nnewi.state, "Anambra");
+  for (const district of ["Main Market", "Ochanja", "Woliwo", "Fegge", "Bridge Head", "Onitsha North", "Onitsha South"]) {
+    assert.ok(onitsha.districts.some(item => item.name === district), `${district} is missing from Onitsha`);
+  }
+  for (const quarter of ["Otolo", "Uruagu", "Umudim", "Nnewi-Ichi", "Nkwo Nnewi"]) {
+    assert.ok(nnewi.districts.some(item => item.name === quarter), `${quarter} is missing from Nnewi`);
+  }
+  assert.equal(neighbourhoodForCoords(onitsha, 6.1370, 6.7860, {}), "Main Market");
+  assert.equal(neighbourhoodForCoords(nnewi, 6.0075, 6.9155, {}), "Nkwo Nnewi");
+  assert.equal(neighbourhoodForCoords(nnewi, 6.0075, 6.9155, { "addr:suburb": "Otolo" }), "Otolo", "a mapped suburb wins");
+});
+
 
 test("--areas narrows the run to the named hubs", () => {
   const { parseArgs } = require("../../scripts/import-nigeria-businesses");

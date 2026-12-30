@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "23";
+const SW_ASSET_VERSION = "24";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1438,6 +1438,17 @@ window.syncLocationFilterFromRoute = () => {
   select.value = desired && Array.from(select.options).some(entry => entry.value === desired) ? desired : "";
 };
 
+// The header location picker drives the public directory and, for an admin, the
+// claim-invite queue: choosing Nigeria (or Nnewi) must narrow both at once.
+function mirrorLocationIntoOutreachQueue(kind, label) {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  if (kind === "country" && label) {
+    window.setAdminOutreachFilter("country", label);
+  } else if (kind === "city" && label) {
+    window.setAdminOutreachFilter("city", label);
+  }
+}
+
 window.handleLocationFilterChange = (value) => {
   const countrySelect = document.getElementById("filter-country");
   const hubSelect = document.getElementById("filter-hub");
@@ -1456,6 +1467,7 @@ window.handleLocationFilterChange = (value) => {
   } else if (hubSelect) {
     hubSelect.value = "";
   }
+  mirrorLocationIntoOutreachQueue(kind, label);
   window.handleDirectoryFilterChange?.();
 };
 
@@ -2280,6 +2292,12 @@ initializeDirectoryRouting();
     clearTimeout(directorySearchTimer);
     directorySearchTimer = setTimeout(() => {
       refreshDirectoryFromServer({ reset: true }).catch(err => console.warn("Search failed:", err));
+      // The top search bar is the admin's fastest way to find one shop to
+      // invite, so the same term narrows the claim-invite queue.
+      const needle = document.getElementById("search-input")?.value || "";
+      if (isAuthorizedAdmin(currentUser) && needle !== adminOutreachSearch) {
+        window.setAdminOutreachSearch(needle);
+      }
     }, 300);
   };
 
@@ -2312,11 +2330,16 @@ initializeDirectoryRouting();
     const sharedBusinessId = urlParams.get("biz") || urlParams.get("id") || urlParams.get("shop") || urlParams.get("business");
     highlightedShopId = sharedBusinessId || "";
     if (sharedBusinessId) {
-      getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
-        if (!snapshot.exists()) return;
-        const shared = { id: snapshot.id, ...snapshot.data() };
-        sharedBusiness = shared;
-        triggerDirectoryRender();
+      // A share link arrives before the directory cache is warm, so resolve it
+      // against Supabase and only then decide the link is dead.
+      resolveListingBusiness(sharedBusinessId).then((shared) => {
+        if (shared) {
+          sharedBusiness = shared;
+          highlightedShopId = shared.id || sharedBusinessId;
+          triggerDirectoryRender();
+          return;
+        }
+        if (cleanStaleListingUrl()) triggerDirectoryRender();
       }).catch((err) => console.warn("Shared listing could not be loaded:", err));
     }
 
@@ -2434,14 +2457,6 @@ window.showView = (v) => {
     loadProductsFeed();
   }
   if (v === "dashboard" && currentUser) loadUserDashboard();
-};
-
-window.startBuyerSafetySearch = () => {
-  window.showView("home");
-  const input = document.getElementById("search-input");
-  if (!input) return;
-  input.scrollIntoView({ behavior: "smooth", block: "center" });
-  window.setTimeout(() => input.focus(), 250);
 };
 
 window.openGuideManual = (tab = "about") => {
@@ -4498,6 +4513,9 @@ window.renderLiveDirectory = () => {
         const summary = document.getElementById("review-business-summary");
         if (title) title.textContent = "Business listing not found";
         if (summary) summary.textContent = "This review link is no longer available.";
+      } else if (cleanStaleListingUrl()) {
+        // A pruned shop slug should fall back to the directory silently.
+        window.renderLiveDirectory();
       }
     }).catch(error => {
       console.warn("Could not load the business profile for this route:", error);
@@ -4562,6 +4580,12 @@ window.renderLiveDirectory = () => {
         );
         return;
       }
+      const detailButton = event.target.closest("[data-shop-detail]");
+      if (detailButton) {
+        event.preventDefault();
+        window.openShopDetailModal(detailButton.dataset.shopDetail);
+        return;
+      }
       const claimLink = event.target.closest("[data-claim-business]");
       if (claimLink) {
         event.preventDefault();
@@ -4605,8 +4629,6 @@ window.renderLiveDirectory = () => {
   }
 
   grid.innerHTML = visibleBusinesses.map(b => {
-    const profileHref = businessProfilePath(b);
-    const reviewHref = `/review/${businessSlugFor(b)}`;
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
     // One verified flag for the whole card: the stored `verified` field can lag
@@ -4614,10 +4636,6 @@ window.renderLiveDirectory = () => {
     const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
     const telHref = listingTelUrl(b);
     const whatsappHref = listingWhatsAppUrl(b);
-    // Owners can publish a storefront photo; cards without one stay clean white
-    // instead of painting a placeholder banner.
-    const bannerPhoto = String(b.photo || "").trim() || businessLogoSrc(b);
-    const storefrontPhoto = /^https:\/\/[^\s"'<>()]+$/i.test(bannerPhoto) ? bannerPhoto : "";
     const cityLabel = businessCityLabel(b) || businessCountryLabel(b) || "Nigeria";
     const addressLabel = String(b.address || "").trim();
     // Imported shops often carry only the city as "address"; do not print it twice.
@@ -4626,78 +4644,59 @@ window.renderLiveDirectory = () => {
     const shopVideo = /^https:\/\//i.test(String(b.shopVideoUrl || "")) ? String(b.shopVideoUrl) : "";
     const ratingAverage = Number(b.ratingAverage || 0);
     const reviewCount = Number(b.reviewCount || 0);
-    const status = cardVerified
-      ? { label: "Verified", dot: "#10b981" }
-      : trustState === TRUST_STATES.SUSPENDED
-        ? { label: "Suspended", dot: "#ef4444" }
-        : isBusinessClaimed(b)
-          ? { label: "Unverified", dot: "#f59e0b" }
-          : { label: "Unclaimed", dot: "#f59e0b" };
     const canClaim = b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid);
-    // The trust ledger below already states the status for unverified and
-    // suspended shops, so the top row only marks a live badge.
+    const detailButton = b.id
+      ? `<button type="button" class="sf-card-open" data-shop-detail="${escapeHtml(b.id)}" aria-label="Open details for ${escapeHtml(b.name)}">`
+      : `<div class="sf-card-open">`;
+    const detailClose = b.id ? "</button>" : "</div>";
+    // Verified only: a shop without a live badge shows no pill at all, and the
+    // detail sheet carries the caution state instead.
     const verifiedPill = cardVerified
-      ? `<div class="mt-2 flex flex-wrap items-center gap-1.5"><span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span></div>`
+      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span>`
       : "";
     // Buyers only see a rating once a real review exists.
     const ratingRow = reviewCount > 0
-      ? `<p class="mt-1.5 flex items-center gap-1 text-[11px] text-[#334155]"><svg class="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
+      ? `<p class="mt-1.5 flex items-center gap-1 text-[14px] text-[#334155]"><svg class="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
       : "";
-    // WhatsApp when the shop has a WhatsApp-capable number, otherwise a call.
+    // WhatsApp when the number can receive it, otherwise a call. A phone-less
+    // OSM map listing still needs a next step, so it opens the map.
     const contactAction = whatsappHref
-      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#109B5A] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#0C8149] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
+      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
       : telHref
-        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#2855A1] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#21458A] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
-        : `<a href="${profileHref}" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-lg bg-[#0B172A] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#17263D]">View Business Details</a>`;
+        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Now</a>`
+        : `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="sf-card-cta sf-card-cta--map" aria-label="Open ${escapeHtml(b.name)} on the map"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>View on Map / Claim Shop</a>`;
+    // The profile route is the shop's own page, so it keeps its live detail,
+    // trust ledger and free claim link. Directory cards stay clean and open the
+    // detail sheet for everything secondary.
     const profileExtras = isProfileRoute ? `
-        <div class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
+        <div class="mt-3 flex items-start gap-1.5 text-sm leading-relaxed text-slate-600">
           <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
           <p class="min-w-0 flex-1">
             <span class="font-bold text-slate-800">${escapeHtml(cityLabel)}</span>
             ${showAddress ? `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="line-clamp-2 underline decoration-dotted hover:text-emerald-800">${escapeHtml(addressLabel)}</a>` : ""}
           </p>
         </div>
-        ${b.hours ? `<p class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
-        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
+        ${b.hours ? `<p class="mt-1 flex items-center gap-1.5 text-[13px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
+        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-emerald-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
         ${renderPublicLinks(b)}
         ${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="mt-2 rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>
         ${cardVerified && canClaim
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-2 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
-          : ""}` : `${renderTrustLedger(b, { compact: true })}`;
+          : ""}` : "";
     return `
-    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-4 sm:p-5 ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
-      ${storefrontPhoto
-        ? `<a href="${profileHref}" class="-mx-4 -mt-4 mb-3 block aspect-[16/10] w-[calc(100%+2rem)] overflow-hidden bg-slate-100 sm:-mx-5 sm:-mt-5 sm:w-[calc(100%+2.5rem)]" aria-label="Open ${escapeHtml(b.name)}"><img src="${escapeHtml(storefrontPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" /></a>`
-        : ""}
-      <div class="flex items-start gap-2.5">
-        ${renderBusinessEmblem(b, { size: "sm" })}
-        <div class="min-w-0 flex-1">
-          <h3 class="line-clamp-2 text-[18px] font-bold leading-snug text-[#0F172A]"><a href="${profileHref}" class="hover:text-[#109B5A] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">${escapeHtml(b.name)}</a></h3>
-          <p class="mt-1 flex items-center gap-1 text-[12px] font-semibold text-[#64748B]">
-            <svg class="h-3 w-3 shrink-0 text-[#94A3B8]" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
-            <span class="truncate">${escapeHtml(b.category)} • ${escapeHtml(cityLabel)}</span>
-          </p>
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-[18px] ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-full" : ""}">
+      ${detailButton}
+        <div class="flex items-start justify-between gap-2">
+          <h3 class="min-w-0 text-[18px] font-bold leading-snug text-[#0F172A]">${escapeHtml(b.name)}</h3>
+          ${verifiedPill}
         </div>
-      </div>
-      ${verifiedPill}
-      ${summary ? `<p class="mt-2 line-clamp-2 text-[13px] leading-relaxed text-[#334155]">${escapeHtml(summary)}</p>` : ""}
-      ${ratingRow}
+        <p class="mt-1 text-[14px] font-semibold text-[#64748B]">${escapeHtml(b.category)} • ${escapeHtml(cityLabel)}</p>
+        ${summary ? `<p class="mt-2 line-clamp-2 text-[14px] leading-relaxed text-[#334155]">${escapeHtml(summary)}</p>` : ""}
+        ${ratingRow}
+      ${detailClose}
       ${profileExtras}
-      <div class="mt-auto space-y-2 pt-3">
+      <div class="mt-auto pt-3">
         ${contactAction}
-        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px]">
-          <div class="flex items-center gap-2.5">
-            <a href="${isProfileRoute ? reviewHref : profileHref}" class="font-semibold text-slate-600 hover:text-emerald-700">${isProfileRoute ? "Review this shop" : "Details"}</a>
-            <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-emerald-700">${isProfileRoute ? "Read / write a review" : "Reviews"}</a>
-          </div>
-          <div class="flex items-center gap-2.5">
-            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800" aria-label="Get support for ${escapeHtml(b.name)}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg>Support</button>
-            ${b.id ? `<button type="button" data-report-business-id="${escapeHtml(b.id)}" ${isProfileRoute ? 'data-report-default-reason="Suspicious listing"' : ""} class="font-semibold text-slate-500 hover:text-red-700">${isProfileRoute ? "&#128681; Report suspicious listing" : "Report"}</button>` : ""}
-          </div>
-        </div>
-        ${!cardVerified && canClaim
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-full py-1.5 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-50">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
-          : ""}
       </div>
     </article>
   `;
@@ -5249,7 +5248,8 @@ window.setAdminOutreachFilter = function (field, value) {
     adminOutreachFilters.city = "";
   }
   if (field === "state") adminOutreachFilters.city = "";
-  // Country and the fetch window are server-side, so a change restarts the load.
+  // Country is the server-side window, so a change restarts the load. State and
+  // city only narrow the rows already fetched, and the footer counts those.
   if (field === "country" && adminOutreachFilters.country !== previousCountry) {
     window.renderAdminFollowUpPanel();
     window.refreshAdminOutreachQueue();
@@ -5538,6 +5538,11 @@ window.renderAdminFollowUpPanel = function () {
   const hasMoreRows = filteredRows.length > visibleRows.length
     || adminOutreachRows.length < adminOutreachTotal;
   const countNoun = adminOutreachTab === "uncontacted" ? "unclaimed" : adminOutreachTab === "contacted" ? "contacted" : "claimed";
+  // State, city, category and the search box only narrow the rows already
+  // fetched, so the footer counts those instead of the country-wide total.
+  const queueNarrowed = Boolean(
+    adminOutreachFilters.state || adminOutreachFilters.city || adminOutreachFilters.category || searchNeedle
+  );
   const countryOptions = ["Nigeria", ...options.countries.filter(country => country !== "Nigeria")];
 
   const tabButtons = OUTREACH_TABS.map(tab => `
@@ -5620,7 +5625,7 @@ window.renderAdminFollowUpPanel = function () {
         <div class="flex flex-wrap gap-2 my-4">${tabButtons}</div>
         <div class="space-y-2">${rows}</div>
         ${adminOutreachLoaded ? `<div class="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p class="text-[11px] font-bold text-slate-500">Showing ${visibleRows.length} of ${adminOutreachTotal} ${countNoun} shops${adminOutreachFilters.country ? ` in ${escapeHtml(adminOutreachFilters.country)}` : " across all countries"}</p>
+          <p class="text-[11px] font-bold text-slate-500">Showing ${visibleRows.length} of ${queueNarrowed ? filteredRows.length : adminOutreachTotal} ${queueNarrowed ? "matching " : ""}${countNoun} shops${adminOutreachFilters.country ? ` in ${escapeHtml(adminOutreachFilters.country)}` : " across all countries"}${queueNarrowed && adminOutreachRows.length < adminOutreachTotal ? " · loading the rest" : ""}</p>
           ${hasMoreRows
             ? `<button type="button" data-outreach-action="load-more" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50">Load More</button>`
             : ""}
@@ -5758,10 +5763,12 @@ async function findDuplicateProductImage(hash, businessId) {
 
 // --- Uniform direct contact actions for phone-verified shops -----------------
 
-window.handleListingChannel = (businessId, channel) => {
-  const business = findDirectoryBusiness(businessId);
+window.handleListingChannel = async (businessId, channel) => {
+  const business = await resolveListingBusiness(businessId);
   if (!business) {
-    showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
+    // The listing was removed or the link is stale: drop the bad id and stay on
+    // the directory instead of flashing an error toast.
+    if (cleanStaleListingUrl()) window.renderLiveDirectory?.();
     return;
   }
   if (channel === "whatsapp") {
@@ -6553,6 +6560,138 @@ function findDirectoryBusiness(businessId) {
     || null;
 }
 
+// A shared link can name a shop this browser has never loaded: the first page is
+// 24 rows, so a WhatsApp `?shop=osm-node-123` link has to ask Supabase before the
+// card (and its contact button) can do anything useful.
+async function resolveListingBusiness(idOrSlug) {
+  const key = String(idOrSlug || "").trim();
+  if (!key) return null;
+  const cached = findDirectoryBusiness(key)
+    || [...firebaseBusinesses, ...staticDirectoryFeed]
+      .find(item => businessSlugFor(item) === key.toLowerCase() && Boolean(item.name));
+  if (cached) return cached;
+  const [byId, bySlug] = await Promise.allSettled([
+    getDoc(doc(db, "businesses", key)),
+    lookupDirectoryBusinessBySlug(key.replace(/^\/?(business|shop)\//i, ""))
+  ]);
+  if (byId.status === "fulfilled" && byId.value.exists()) {
+    const business = { id: byId.value.id, ...byId.value.data() };
+    feedBusinessCache.set(business.id, business);
+    return business;
+  }
+  if (bySlug.status === "fulfilled" && bySlug.value) return bySlug.value;
+  return null;
+}
+
+// A deleted or mistyped shop link should land on the directory, not on an error
+// toast. Clearing the query string keeps the buyer's other filters intact.
+function cleanStaleListingUrl() {
+  const params = new URLSearchParams(window.location.search);
+  const listingKeys = ["biz", "id", "shop", "business"];
+  const hadListingParam = listingKeys.some(key => params.has(key));
+  const onProfilePath = /^\/(business|review|shop)\//i.test(window.location.pathname);
+  if (!hadListingParam && !onProfilePath) return false;
+  listingKeys.forEach(key => params.delete(key));
+  const query = params.toString();
+  const target = `/${query ? `?${query}` : ""}`;
+  try {
+    window.history.replaceState(null, "", target);
+  } catch (error) {
+    console.warn("Could not clean the stale shop link:", error);
+    return false;
+  }
+  currentDirectoryRoute.businessSlug = "";
+  currentDirectoryRoute.reviewSlug = "";
+  currentDirectoryRoute.businessId = "";
+  routeBusinessLookupKey = "";
+  highlightedShopId = "";
+  return true;
+}
+
+// --- Shop detail sheet -------------------------------------------------------
+// The card body is a single tap target, so everything secondary (full address,
+// hours, profile link, reviews, claim, support, report) lives here instead of
+// crowding the list.
+function shopTrustSummary(business) {
+  const cardVerified = isVerifiedBusiness(business) || businessTrustState(business) === TRUST_STATES.ACTIVE_VERIFIED;
+  const pill = cardVerified
+    ? `<span class="inline-flex items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${escapeHtml(verificationTypeBadgeLabel(business))}</span>`
+    : "";
+  return `${pill}${renderTrustLedger(business)}`;
+}
+
+window.openShopDetailModal = async (businessId) => {
+  const modal = document.getElementById("shop-detail-modal");
+  const body = document.getElementById("shop-detail-body");
+  const title = document.getElementById("shop-detail-title");
+  const subtitle = document.getElementById("shop-detail-subtitle");
+  if (!modal || !body || !title || !subtitle) return;
+  modal.classList.remove("hidden");
+  title.textContent = "Loading shop…";
+  subtitle.textContent = "";
+  body.innerHTML = `<p class="text-sm text-slate-500">Loading the shop details…</p>`;
+  const business = await resolveListingBusiness(businessId);
+  if (!business) {
+    window.closeShopDetailModal();
+    if (cleanStaleListingUrl()) window.renderLiveDirectory?.();
+    return;
+  }
+  const whatsappHref = listingWhatsAppUrl(business);
+  const telHref = listingTelUrl(business);
+  const cityLabel = businessCityLabel(business) || businessCountryLabel(business) || "Nigeria";
+  const addressLabel = String(business.address || "").trim();
+  const summary = String(business.description || "").trim();
+  const reviewCount = Number(business.reviewCount || 0);
+  const ratingAverage = Number(business.ratingAverage || 0);
+  const canClaim = business.id && (!business.ownerUid || business.ownerUid !== currentUser?.uid);
+  // The card keeps only a real https storefront photo, shown full width here so
+  // the list stays a clean text row.
+  const shopPhoto = String(business.photo || business.photoUrl || "").trim();
+  const storefrontPhoto = /^https:\/\/[^\s"'<>()]+$/i.test(shopPhoto) ? shopPhoto : "";
+  const contactAction = whatsappHref
+    ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
+    : telHref
+      ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Now</a>`
+      : `<a href="${escapeHtml(listingMapsUrl(business))}" target="_blank" rel="noopener noreferrer" class="sf-card-cta sf-card-cta--map"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>View on Map / Claim Shop</a>`;
+  title.textContent = business.name;
+  subtitle.textContent = [business.category, cityLabel].filter(Boolean).join(" • ");
+  body.innerHTML = `
+    ${storefrontPhoto ? `<img src="${escapeHtml(storefrontPhoto)}" alt="${escapeHtml(business.name)} storefront" loading="lazy" decoding="async" class="h-40 w-full rounded-xl border border-slate-100 object-cover" />` : ""}
+    ${shopTrustSummary(business)}
+    ${summary ? `<p class="text-sm leading-relaxed text-[#334155]">${escapeHtml(summary)}</p>` : ""}
+    ${reviewCount > 0 ? `<p class="flex items-center gap-1 text-sm text-[#334155]"><svg class="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>` : ""}
+    <div class="flex items-start gap-1.5 text-sm leading-relaxed text-slate-600">
+      <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+      <p class="min-w-0 flex-1">
+        <a href="${escapeHtml(listingMapsUrl(business))}" target="_blank" rel="noopener noreferrer" class="underline decoration-dotted hover:text-emerald-800">${escapeHtml(addressLabel || cityLabel)}</a>
+        ${business.hours ? `<span class="mt-0.5 block text-[13px] text-slate-500">${escapeHtml(business.hours)}</span>` : ""}
+      </p>
+    </div>
+    ${contactAction}
+    <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs font-semibold">
+      <a href="${escapeHtml(businessProfilePath(business))}" class="text-slate-700 hover:text-emerald-700">Details</a>
+      <a href="/review/${escapeHtml(businessSlugFor(business))}" class="text-slate-700 hover:text-emerald-700">Reviews</a>
+      <a href="/review/${escapeHtml(businessSlugFor(business))}" class="text-slate-500 hover:text-emerald-700">Read / write a review</a>
+      <button type="button" data-support-business-id="${escapeHtml(business.id || "")}" data-support-business-name="${escapeHtml(business.name)}" data-support-business-address="${escapeHtml(business.address || "")}" class="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg>Support</button>
+      ${business.id ? `<button type="button" data-report-business-id="${escapeHtml(business.id)}" class="text-slate-500 hover:text-red-700">Report</button>` : ""}
+    </div>
+    ${canClaim
+      ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(business.id)}" data-business-name="${escapeHtml(business.name)}" data-business-hub="${escapeHtml(businessCityLabel(business))}" data-business-category="${escapeHtml(business.category)}" class="w-full rounded-lg border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim this listing · Free</button>`
+      : ""}
+  `;
+};
+
+window.closeShopDetailModal = () => {
+  document.getElementById("shop-detail-modal")?.classList.add("hidden");
+};
+
+document.getElementById("shop-detail-modal")?.addEventListener("click", (event) => {
+  if (event.target.id === "shop-detail-modal") window.closeShopDetailModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") window.closeShopDetailModal();
+});
+
 function readPendingClaim() {
   try {
     const raw = localStorage.getItem(CLAIM_REQUEST_KEY);
@@ -6801,7 +6940,17 @@ if ("serviceWorker" in navigator) {
     // The versioned URL sidesteps the CDN copy of sw.js; updateViaCache keeps the
     // browser from reusing its HTTP cache when it checks for a newer worker.
     navigator.serviceWorker.register(`/sw.js?v=${SW_ASSET_VERSION}`, { scope: "/", updateViaCache: "none" })
+      .then((registration) => registration.update().catch(() => {}))
       .catch((error) => console.warn("SwiftFind service worker registration failed:", error));
+  });
+  // sw.js calls skipWaiting() then clients.claim(), so the new worker takes over
+  // this page mid-session. Reload once so the HTML and owner.js it controls are
+  // the new build instead of the stale pair the user already had in memory.
+  let swReloaded = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (swReloaded) return;
+    swReloaded = true;
+    window.location.reload();
   });
 }
 
