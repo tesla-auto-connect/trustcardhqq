@@ -6048,7 +6048,8 @@ document.addEventListener("keydown", (event) => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js", { scope: "/" })
+    // GitHub Pages caches sw.js for hours; skip that cache so a fixed shell ships.
+    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" })
       .catch((error) => console.warn("SwiftFind service worker registration failed:", error));
   });
 }
