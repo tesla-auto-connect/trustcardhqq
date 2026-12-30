@@ -2,9 +2,10 @@
 /*
  * Free OpenStreetMap importer for Swift Find.
  *
- * Pulls phone-bearing Nigerian businesses from the Overpass API, keeps only
- * strict mobile/WhatsApp numbers, enriches existing unclaimed listings that
- * have no phone, and creates new deduplicated listings.
+ * Pulls phone-bearing Nigerian businesses from the Overpass API, keeps every
+ * standard Nigerian number (mobile or landline), flags whether the number can
+ * receive WhatsApp, enriches existing unclaimed listings that have no phone,
+ * and creates new deduplicated listings.
  *
  * Usage:
  *   node scripts/import-nigeria-businesses.js --dry-run
@@ -16,6 +17,13 @@
 const path = require("node:path");
 const { buildListingDescription } = require("./listing_copy.cjs");
 const { createStore } = require("./lib/supabase-store.cjs");
+const {
+  isValidNigerianMobile,
+  isValidNigerianNumber,
+  numberSupportsWhatsApp,
+  sanitizeNigerianNumber,
+  sanitizeNigerianPhone
+} = require("../functions/lib/phone.js");
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "swiftfind-cacc3";
 const OVERPASS_ENDPOINTS = [
@@ -24,7 +32,6 @@ const OVERPASS_ENDPOINTS = [
   "https://overpass.private.coffee/api/interpreter"
 ];
 const USER_AGENT = "SwiftFind-OSM-Importer/2.0 (https://swiftfindhq.com.ng)";
-const MOBILE_PREFIXES = ["23470", "23480", "23481", "23490", "23491"];
 const PHONE_TAGS = ["phone", "contact:phone", "contact:mobile", "mobile", "contact:whatsapp", "whatsapp"];
 
 // Priority order matters: earlier areas win when an OSM element falls inside
@@ -218,24 +225,16 @@ function parseArgs(argv) {
   return options;
 }
 
-function isValidNigerianMobile(value) {
-  const candidate = String(value || "");
-  return /^\d{13}$/.test(candidate) && MOBILE_PREFIXES.some(prefix => candidate.startsWith(prefix));
-}
-
-function sanitizeNigerianPhone(rawPhone) {
-  const candidates = String(rawPhone || "").split(/[;/,]/);
-  for (const candidate of candidates) {
-    let digits = candidate.replace(/[\s+\-()]/g, "");
-    if (!/^\d+$/.test(digits)) continue;
-    if (digits.startsWith("2340")) {
-      digits = `234${digits.slice(4)}`;
-    } else if (digits.startsWith("0")) {
-      digits = `234${digits.slice(1)}`;
-    }
-    if (isValidNigerianMobile(digits)) return digits;
-  }
-  return "";
+// A listing is importable when it has a name, a category, coordinates and any
+// standard Nigerian number. WhatsApp is a bonus, not a gate: `hasWhatsApp`
+// tells the cards whether to show "Chat on WhatsApp" or "Call Business".
+function whatsappFields(phone) {
+  const supportsWhatsApp = numberSupportsWhatsApp(phone);
+  return {
+    hasWhatsApp: supportsWhatsApp,
+    whatsapp: supportsWhatsApp ? phone : "",
+    whatsappNumber: supportsWhatsApp ? phone : ""
+  };
 }
 
 function normalizeKey(value) {
@@ -342,7 +341,7 @@ function buildCandidate(element, area) {
   if (!category) return null;
 
   const rawPhone = pickTag(tags, ...PHONE_TAGS);
-  const phone = sanitizeNigerianPhone(rawPhone);
+  const phone = sanitizeNigerianNumber(rawPhone);
   if (!phone) return null;
 
   const { lat, lon } = coordinatesFor(element);
@@ -368,7 +367,7 @@ function buildCandidate(element, area) {
     area: city,
     address: address.slice(0, 200),
     phone,
-    whatsapp: phone,
+    ...whatsappFields(phone),
     hours: pickTag(tags, "opening_hours").slice(0, 80),
     mapUrl: `https://www.google.com/maps/search/?api=1&query=${
       encodeURIComponent([name, address, city, area.state, "Nigeria"].filter(Boolean).join(", "))
@@ -392,7 +391,7 @@ function buildCandidate(element, area) {
 }
 
 function existingPhone(data) {
-  return sanitizeNigerianPhone(data.whatsapp || data.phone || "");
+  return sanitizeNigerianNumber(data.whatsapp || data.whatsappNumber || data.phone || "");
 }
 
 function buildIndex(snapshot) {
@@ -442,31 +441,41 @@ function findExisting(candidate, index) {
   return byName.length === 1 ? byName[0] : null;
 }
 
+// Rewrites legacy rows in place: 0803... becomes 234803..., a landline drops
+// out of `whatsapp`, and every row carries the `hasWhatsApp` flag the cards
+// read. Batched through upsert so a first run over ~1,500 rows is a handful of
+// requests instead of one PATCH per row.
 async function normalizeExistingPhones(store, index, options) {
-  let normalized = 0;
+  const rows = [];
+  let changes = 0;
   for (const { id, data } of index.byId.values()) {
     if (data.claimed === true || data.ownerUid) continue;
     const rawPhone = String(data.phone || "").trim();
     const rawWhatsapp = String(data.whatsapp || "").trim();
-    const cleanPhone = rawPhone ? sanitizeNigerianPhone(rawPhone) : "";
-    const cleanWhatsapp = rawWhatsapp ? sanitizeNigerianPhone(rawWhatsapp) : "";
+    const cleanPhone = rawPhone ? sanitizeNigerianNumber(rawPhone) : "";
+    const cleanWhatsapp = rawWhatsapp ? sanitizeNigerianNumber(rawWhatsapp) : "";
     const nextPhone = cleanPhone || cleanWhatsapp;
-    const nextWhatsapp = cleanWhatsapp || cleanPhone;
-    if (!nextPhone && !nextWhatsapp) continue;
+    const nextWhatsapp = numberSupportsWhatsApp(cleanWhatsapp)
+      ? cleanWhatsapp
+      : numberSupportsWhatsApp(nextPhone) ? nextPhone : "";
+    if (!nextPhone) continue;
     const updates = {};
-    if (nextPhone && nextPhone !== rawPhone) updates.phone = nextPhone;
-    if (nextWhatsapp && nextWhatsapp !== rawWhatsapp) updates.whatsapp = nextWhatsapp;
+    if (nextPhone !== rawPhone) updates.phone = nextPhone;
+    if (nextWhatsapp !== rawWhatsapp) updates.whatsapp = nextWhatsapp;
+    if (data.hasWhatsApp !== Boolean(nextWhatsapp)) updates.hasWhatsApp = Boolean(nextWhatsapp);
+    if (nextWhatsapp && data.whatsappNumber !== nextWhatsapp) updates.whatsappNumber = nextWhatsapp;
     if (!Object.keys(updates).length) continue;
+    Object.assign(data, updates);
+    changes += 1;
     if (!options.dryRun) {
-      updates.phone_normalized_at = new Date().toISOString();
-      updates.updatedAt = new Date().toISOString();
-      await store.patch("businesses", id, { ...data, ...updates });
-      data.phone = nextPhone || data.phone;
-      data.whatsapp = nextWhatsapp || data.whatsapp;
+      rows.push({
+        id,
+        data: { ...data, phone_normalized_at: new Date().toISOString(), updatedAt: new Date().toISOString() }
+      });
     }
-    normalized += 1;
   }
-  return normalized;
+  if (rows.length && !options.dryRun) await store.upsert("businesses", rows);
+  return changes;
 }
 
 function googlePlacesApiKey() {
@@ -535,7 +544,7 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
   const merged = { ...details, ...place };
   const name = String(merged.displayName?.text || "").replace(/\s+/g, " ").trim();
   if (!name || name.length < 2 || name.length > 120) return null;
-  const phone = sanitizeNigerianPhone(
+  const phone = sanitizeNigerianNumber(
     merged.nationalPhoneNumber || merged.internationalPhoneNumber || ""
   );
   if (!phone) return null;
@@ -558,7 +567,7 @@ function buildGoogleCandidate(place, area, querySpec, details = {}) {
     area: area.area,
     address,
     phone,
-    whatsapp: phone,
+    ...whatsappFields(phone),
     phoneSource: "google_places",
     hours: "",
     mapUrl: merged.googleMapsUri
@@ -591,6 +600,8 @@ async function persistCandidate(candidate, area, options, index, store) {
     const update = {
       phone: candidate.phone,
       whatsapp: candidate.whatsapp,
+      hasWhatsApp: candidate.hasWhatsApp,
+      whatsappNumber: candidate.whatsappNumber,
       phone_source: candidate.phoneSource || candidate.source || "osm",
       phone_updated_at: verifiedAt,
       last_enriched_at: verifiedAt,
@@ -744,7 +755,7 @@ async function main() {
       duplicates += result.duplicates || 0;
     }
 
-    console.log(`${area.area}: fetched ${elements.length}, valid mobile ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
+    console.log(`${area.area}: fetched ${elements.length}, valid phone ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
     totalFetched += elements.length;
     totalCandidates += candidates;
     totalCreated += created;
@@ -752,7 +763,7 @@ async function main() {
     totalSkipped += skipped;
     totalDuplicates += duplicates;
     summary.push({ area: area.area, state: area.state, fetched: elements.length, candidates, created, enriched, skipped: skipped + duplicates, failed: false });
-    if (i < AREAS.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
+    if (i < targets.length - 1 && options.delayMs > 0) await sleep(options.delayMs);
   }
 
   let totalGoogleFetched = 0;
@@ -834,7 +845,7 @@ async function main() {
         skipped: skipped + duplicates,
         failed: false
       });
-      console.log(`${area.area} Google: fetched ${fetched}, valid mobile ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
+      console.log(`${area.area} Google: fetched ${fetched}, valid phone ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
     }
     totalCreated += totalGoogleCreated;
     totalEnriched += totalGoogleEnriched;
@@ -844,15 +855,22 @@ async function main() {
     console.log("Google Places skipped — set GOOGLE_PLACES_API_KEY to enable it.");
   }
 
-  console.log(`\nDone. OSM: fetched ${totalFetched}, valid mobile ${totalCandidates}; Google Places: fetched ${totalGoogleFetched}, valid mobile ${totalGoogleCandidates}. Created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
+  console.log(`\nDone. OSM: fetched ${totalFetched}, valid phone ${totalCandidates}; Google Places: fetched ${totalGoogleFetched}, valid phone ${totalGoogleCandidates}. Created ${totalCreated}, enriched ${totalEnriched}, normalized ${normalizedExisting}, skipped ${totalSkipped + totalDuplicates}.`);
   if (process.env.GITHUB_STEP_SUMMARY) {
     const rows = summary.map(row => `| ${row.area} | ${row.fetched} | ${row.candidates} | ${row.created} | ${row.enriched} | ${row.failed ? "failed" : "ok"} |`).join("\n");
     require("node:fs").appendFileSync(
       process.env.GITHUB_STEP_SUMMARY,
-      `### SwiftFind directory import\n\n| Area | Fetched | Valid mobile | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched}**\n`
+      `### SwiftFind directory import\n\n| Area | Fetched | Valid phone | Created | Enriched | Status |\n| --- | --- | --- | --- | --- | --- |\n${rows}\n\n**Created: ${totalCreated} · Enriched: ${totalEnriched} · Normalized existing: ${normalizedExisting} · Google results: ${totalGoogleFetched}**\n`
     );
   }
-  if (summary.some(row => row.failed)) process.exitCode = 1;
+  // A hub that Overpass cannot answer after every retry is a warning, not a
+  // failed run: with 40+ hubs one bad mirror would otherwise turn the nightly
+  // import red and hide the areas that did land. Only an all-hub outage fails.
+  const failedAreas = summary.filter(row => row.failed);
+  if (failedAreas.length) {
+    console.warn(`\n! ${failedAreas.length}/${summary.length} hub${failedAreas.length === 1 ? "" : "s"} unreachable: ${failedAreas.map(row => row.area).join(", ")}`);
+    if (failedAreas.length >= targets.length) process.exitCode = 1;
+  }
 }
 
 if (require.main === module) {
@@ -872,10 +890,16 @@ module.exports = {
   TOURISM_TAGS,
   CRAFT_TAGS,
   sanitizeNigerianPhone,
+  sanitizeNigerianNumber,
   isValidNigerianMobile,
+  isValidNigerianNumber,
+  numberSupportsWhatsApp,
+  whatsappFields,
   normalizeKey,
   buildCandidate,
   buildGoogleCandidate,
+  buildIndex,
+  normalizeExistingPhones,
   AREAS,
   GOOGLE_PLACE_QUERIES
 };

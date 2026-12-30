@@ -125,20 +125,21 @@ test("a shelf filter reaches Supabase as an IN list and survives the URL", () =>
   assert.match(owner, /\(!cat \|\| matchesCategorySelection\(b, cat\)\)/);
 });
 
-test("cards use a 2-up mobile grid and a photo-or-gradient banner", () => {
+test("cards use a 2-up mobile grid and a clean white container", () => {
   const index = read("index.html");
-  const owner = read("owner.js");
-  assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
   const card = cardSource();
-  assert.match(card, /aspect-\[16\/10\]/);
+  assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4/, "white rounded container");
+  // A published storefront photo becomes the cover; without one the card stays
+  // white and leans on the emblem, so there is no gradient placeholder banner.
   assert.match(card, /const bannerPhoto = String\(b\.photo \|\| ""\)\.trim\(\) \|\| businessLogoSrc\(b\);/);
+  assert.match(card, /const storefrontPhoto = \//);
+  assert.match(card, /test\(bannerPhoto\) \? bannerPhoto : "";/, "only a real https photo becomes the cover");
+  assert.match(card, /aspect-\[16\/10\]/, "storefront cover keeps its 16:10 ratio");
   assert.match(card, /class="h-full w-full object-cover transition duration-300 group-hover:scale-\[1\.04\]"/);
-  assert.match(card, /background-image:linear-gradient\(135deg, \$\{bannerTone\.from\}, \$\{bannerTone\.to\}\)/);
-  assert.match(card, /sf-banner-pattern/);
-  assert.match(card, /sf-status-pill absolute left-2 top-2/);
+  assert.doesNotMatch(card, /sf-banner-pattern/, "no gradient placeholder banner");
   assert.match(card, /#10b981/, "verified pill dot is emerald");
   assert.match(card, /#f59e0b/, "unclaimed pill dot is amber");
-  assert.match(card, /rounded-2xl border bg-white/, "16px corners");
 });
 
 test("the badge emblem is a white square with tone-matched icon and initials", () => {
@@ -150,14 +151,14 @@ test("the badge emblem is a white square with tone-matched icon and initials", (
   assert.match(index, /\.sf-emblem-badge span \{ font-size: 11px; font-weight: 900;/);
 });
 
-test("card actions stay pill-shaped and keep their tracking hooks", () => {
-  const owner = read("owner.js");
+test("card actions are one full-width button that keeps its tracking hooks", () => {
   const index = read("index.html");
-  assert.match(index, /\.sf-card-pill \{[\s\S]*?border-radius: 9999px;/);
+  assert.match(index, /\.sf-card-action \{ min-height: 44px; \}/);
   const card = cardSource();
   assert.match(card, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
   assert.match(card, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
-  assert.match(card, /sf-card-pill sf-card-action min-w-0 flex-1 overflow-hidden bg-\[#0A1128\] text-white/);
+  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-\[#128C55\][\s\S]*?Chat on WhatsApp/);
+  assert.match(card, /sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-\[#2B54A3\][\s\S]*?Call Business/);
   assert.match(card, /data-claim-business="true"/);
   assert.match(card, /data-support-business-id/);
   assert.match(card, /data-report-business-id/);

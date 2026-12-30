@@ -23,7 +23,7 @@ test("OSM importer covers the expanded commercial hubs", () => {
   }
 });
 
-test("OSM candidates without a valid Nigerian mobile are discarded", () => {
+test("OSM candidates need a name, category, location and standard phone number", () => {
   const area = AREAS.find(item => item.area === "Onitsha");
   const base = {
     type: "node",
@@ -32,12 +32,40 @@ test("OSM candidates without a valid Nigerian mobile are discarded", () => {
     lon: 6.8,
     tags: { name: "Phone Hub Onitsha", shop: "mobile_phone" }
   };
-  assert.equal(buildCandidate(base, area), null);
-  assert.equal(buildCandidate({ ...base, tags: { ...base.tags, phone: "014567890" } }, area), null);
+  assert.equal(buildCandidate(base, area), null, "a listing without any phone is still skipped");
   const candidate = buildCandidate({ ...base, tags: { ...base.tags, phone: "0803 123 4567" } }, area);
   assert.equal(candidate.phone, "2348031234567");
   assert.equal(candidate.whatsapp, "2348031234567");
+  assert.equal(candidate.whatsappNumber, "2348031234567");
+  assert.equal(candidate.hasWhatsApp, true);
   assert.equal(candidate.source, "osm");
+});
+
+test("a landline-only shop is imported with the flag set, not filtered out", () => {
+  const area = AREAS.find(item => item.area === "Onitsha");
+  const candidate = buildCandidate({
+    type: "node",
+    id: 1002,
+    lat: 6.14,
+    lon: 6.8,
+    tags: { name: "Onitsha Traders Bank", amenity: "bank", phone: "01 456 7890" }
+  }, area);
+  assert.ok(candidate, "landline shops belong in the directory");
+  assert.equal(candidate.phone, "23414567890");
+  assert.equal(candidate.hasWhatsApp, false);
+  assert.equal(candidate.whatsapp, "");
+  assert.equal(candidate.whatsappNumber, "");
+});
+
+test("phone normalisation keeps mobiles, landlines and the 2340 typo", () => {
+  const { sanitizeNigerianNumber, sanitizeNigerianPhone } = require("../../scripts/import-nigeria-businesses");
+  assert.equal(sanitizeNigerianNumber("+234 803 123 4567"), "2348031234567");
+  assert.equal(sanitizeNigerianNumber("(0803) 123-4567"), "2348031234567");
+  assert.equal(sanitizeNigerianNumber("23408012345678"), "2348012345678");
+  assert.equal(sanitizeNigerianNumber("014567890"), "23414567890");
+  assert.equal(sanitizeNigerianNumber("+1 415 555 2671"), "");
+  assert.equal(sanitizeNigerianPhone("014567890"), "", "WhatsApp lookup stays mobile-only");
+  assert.equal(sanitizeNigerianPhone("014567890; 0812 345 6789"), "2348123456789");
 });
 
 test("Google Places candidates are imported only when a mobile number is returned", () => {
@@ -75,21 +103,40 @@ test("Google Places category coverage includes the directory's core niches", () 
   }
 });
 
-test("the nightly auto-importer also rejects listings without a mobile", () => {
+test("both importers accept any standard number and flag WhatsApp explicitly", () => {
   const source = fs.readFileSync(path.join(__dirname, "..", "..", "scripts", "auto_import_osm_shops.mjs"), "utf8");
   assert.match(source, /const primaryPhone = phone \|\| whatsapp;/);
   assert.match(source, /if \(!primaryPhone\) return null;/);
-  assert.match(source, /\^234\(70\|80\|81\|90\|91\)/);
+  assert.match(source, /hasWhatsApp:/);
+  assert.match(source, /\^234\[1-9\]\\d\{7,9\}\$/);
+  const daily = fs.readFileSync(path.join(__dirname, "..", "..", "scripts", "import-nigeria-businesses.js"), "utf8");
+  assert.match(daily, /function whatsappFields\(phone\)/);
+  assert.match(daily, /hasWhatsApp: supportsWhatsApp/);
 });
 
-test("directory UI filters phone-less shops and no longer offers phone capture", () => {
+test("the directory lists every business and never gates on WhatsApp", () => {
   const ownerSource = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
   const indexSource = fs.readFileSync(path.join(__dirname, "..", "..", "index.html"), "utf8");
-  assert.match(ownerSource, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(listingPhone\(b\)\)\);/);
-  assert.match(ownerSource, /listingWhatsAppUrl\(business\)/);
+  assert.match(ownerSource, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(b\.name\)\);/);
+  assert.doesNotMatch(ownerSource, /directoryBusinesses = allBusinesses\.filter\([^;]*listingPhone/);
+  assert.match(ownerSource, /function listingWhatsAppNumber\(business\)/);
+  assert.match(ownerSource, /function listingHasWhatsApp\(business\)/);
+  assert.match(ownerSource, /const contactAction = whatsappHref/);
+  assert.match(ownerSource, /Chat on WhatsApp/);
+  assert.match(ownerSource, /Call Business/);
   assert.doesNotMatch(ownerSource, /openPhoneCaptureModal|savePhoneAndConnect|phoneCaptureTarget/);
   assert.doesNotMatch(indexSource, /phone-capture-modal|phone-modal-input|Add Phone \/ WhatsApp/);
-  assert.match(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
+  assert.doesNotMatch(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
+  assert.doesNotMatch(ownerSource, /Only shops with a working WhatsApp number appear in the directory/);
+});
+
+test("city filters are case-insensitive and accept 'Nnewi, Anambra'", () => {
+  const ownerSource = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
+  const dbSource = fs.readFileSync(path.join(__dirname, "..", "..", "supabase", "db.js"), "utf8");
+  assert.match(ownerSource, /function cityNameMatches\(candidate, wanted\)/);
+  assert.match(ownerSource, /\(!hub \|\| cityNameMatches\(businessCityLabel\(b\), hub\)/);
+  assert.match(dbSource, /builder = builder\.or\(`city\.ilike\.%\$\{cityPattern\}%,hub\.ilike\.%\$\{cityPattern\}%`\);/);
+  assert.doesNotMatch(dbSource, /if \(city\) builder = builder\.eq\("city", city\);/);
 });
 
 test("the importer requires its Supabase store, so main() cannot crash on createStore", () => {
@@ -264,4 +311,39 @@ test("--areas narrows the run to the named hubs", () => {
   assert.deepEqual(parseArgs(["--areas", "nnewi"]).areas, ["nnewi"]);
   assert.deepEqual(parseArgs(["--areas=Atlantis"]).areas, [], "unknown hubs are dropped");
   assert.deepEqual(parseArgs([]).areas, [], "no flag means every hub");
+});
+
+test("legacy rows get normalised numbers and the hasWhatsApp flag in one batch", async () => {
+  const { buildIndex, normalizeExistingPhones } = require("../../scripts/import-nigeria-businesses");
+  const index = buildIndex([
+    { id: "a", data: () => ({ name: "Local Mobile", phone: "0803 123 4567", whatsapp: "0803 123 4567" }) },
+    { id: "b", data: () => ({ name: "Landline Shop", phone: "01 456 7890", whatsapp: "01 456 7890" }) },
+    { id: "c", data: () => ({ name: "Already Clean", phone: "2349012345678", whatsapp: "2349012345678", hasWhatsApp: true, whatsappNumber: "2349012345678" }) },
+    { id: "d", data: () => ({ name: "Claimed Shop", phone: "0803 000 0000", claimed: true }) },
+    { id: "e", data: () => ({ name: "No Phone Shop" }) }
+  ]);
+  const batches = [];
+  const store = { upsert: async (table, rows) => { batches.push({ table, rows }); return rows.length; } };
+
+  const changed = await normalizeExistingPhones(store, index, { dryRun: false });
+  assert.equal(changed, 2, "only the two legacy rows change");
+  assert.equal(batches.length, 1, "one batched write, not one PATCH per row");
+  assert.equal(batches[0].table, "businesses");
+  const byId = new Map(batches[0].rows.map(row => [row.id, row.data]));
+  assert.equal(byId.get("a").phone, "2348031234567");
+  assert.equal(byId.get("a").hasWhatsApp, true);
+  assert.equal(byId.get("a").whatsappNumber, "2348031234567");
+  assert.equal(byId.get("b").phone, "23414567890");
+  assert.equal(byId.get("b").whatsapp, "");
+  assert.equal(byId.get("b").hasWhatsApp, false);
+  assert.equal(byId.has("c"), false, "clean rows are left untouched");
+  assert.equal(byId.has("d"), false, "claimed shops are never rewritten");
+  assert.equal(byId.has("e"), false, "a row without any number is left alone");
+
+  const dryRunStore = { upsert: async () => { throw new Error("dry run must not write"); } };
+  const freshIndex = buildIndex([
+    { id: "a", data: () => ({ name: "Local Mobile", phone: "0803 123 4567", whatsapp: "0803 123 4567" }) },
+    { id: "b", data: () => ({ name: "Landline Shop", phone: "01 456 7890", whatsapp: "01 456 7890" }) }
+  ]);
+  assert.equal(await normalizeExistingPhones(dryRunStore, freshIndex, { dryRun: true }), 2);
 });

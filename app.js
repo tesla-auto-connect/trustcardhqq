@@ -324,13 +324,36 @@ function appTrustLedgerBlock(item) {
   </div>`;
 }
 
-function appWhatsAppCta(item) {
+// Mirrors listingWhatsAppNumber() in owner.js: a landline cannot receive
+// WhatsApp, so those shops get a call action instead.
+function appWhatsAppNumber(item) {
+  if (item?.hasWhatsApp === false) return "";
+  for (const candidate of [item?.whatsappNumber, item?.whatsapp, item?.phone]) {
+    const digits = String(candidate || "").replace(/\D/g, "");
+    if (!digits) continue;
+    if (!digits.startsWith("234")) {
+      if (digits.length >= 8) return digits;
+      continue;
+    }
+    if (/^234(70|80|81|90|91)\d{8}$/.test(digits)) return digits;
+  }
+  return "";
+}
+
+function appContactCta(item) {
   const suspended = appTrustState(item) === "suspended";
   const phone = String(item.phone || "").replace(/\D/g, "");
+  const whatsapp = appWhatsAppNumber(item);
   const message = encodeURIComponent(`Hi ${item.name}, I found your profile on SwiftFind Directory.`);
-  return `<a href="${suspended ? "javascript:void(0)" : `https://wa.me/${phone}?text=${message}`}" ${suspended ? 'aria-disabled="true"' : 'target="_blank" rel="noopener"'}
-    style="display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;font-weight:800;font-size:0.85rem;text-align:center;text-decoration:none;color:${suspended ? "#94a3b8" : "#fff"};background:${suspended ? "#e2e8f0" : "#059669"};cursor:${suspended ? "not-allowed" : "pointer"};">
-    ${suspended ? "Contact disabled · vendor suspended" : "💬 WhatsApp the Business"}
+  const channel = whatsapp
+    ? { href: `https://wa.me/${whatsapp}?text=${message}`, label: "💬 WhatsApp the Business", tone: "#059669" }
+    : phone
+      ? { href: `tel:+${phone}`, label: "📞 Call the Business", tone: "#2B54A3" }
+      : { href: "javascript:void(0)", label: "No contact number yet", tone: "#94a3b8" };
+  const disabled = suspended || channel.href === "javascript:void(0)";
+  return `<a href="${suspended ? "javascript:void(0)" : channel.href}" ${disabled ? 'aria-disabled="true"' : 'target="_blank" rel="noopener"'}
+    style="display:block;width:100%;margin:8px 0;padding:12px;border:0;border-radius:12px;font-weight:800;font-size:0.85rem;text-align:center;text-decoration:none;color:${disabled ? "#94a3b8" : "#fff"};background:${disabled ? "#e2e8f0" : channel.tone};cursor:${disabled ? "not-allowed" : "pointer"};">
+    ${suspended ? "Contact disabled · vendor suspended" : channel.label}
   </a>`;
 }
 
@@ -431,10 +454,12 @@ function renderListings(list) {
             ${appClaimStatusStamp(item)}
             <p class="desc">${item.desc}</p>
           </div>
-          ${appWhatsAppCta(item)}
+          ${appContactCta(item)}
           ${appTrustState(item) === "active_verified" || item.ownerUid ? "" : appClaimCta(item, businessId)}
           <div class="actions">
-            <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>
+            ${appWhatsAppNumber(item)
+              ? `<a href="https://wa.me/${appWhatsAppNumber(item)}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20you%20on%20SwiftFind%20Directory%20and%20need%20urgent%20assistance." target="_blank" rel="noopener" class="btn btn-wa">WhatsApp</a>`
+              : ""}
             <a href="tel:+${item.phone}" class="btn btn-call">Call Now</a>
             <button onclick="openProfileModal(${idx})" class="btn btn-view">Details</button>
           </div>
@@ -486,7 +511,7 @@ function openProfileModal(index) {
     <div class="modal-detail-row"><strong>Address:</strong><span>${item.address || "Contact via WhatsApp for exact shop pin"}</span></div>
     <div class="modal-detail-row"><strong>Hours:</strong><span>${item.hours || "Mon - Sat: 8:00 AM - 6:00 PM"}</span></div>
     <div class="modal-detail-row"><strong>Direct Line:</strong><span>+${item.phone}</span></div>
-    ${appWhatsAppCta(item)}
+    ${appContactCta(item)}
     <div class="modal-actions">
       <a href="https://wa.me/${item.phone}?text=Hi%20${encodeURIComponent(item.name)},%20I%20found%20your%20profile%20on%20SwiftFind%20Directory." target="_blank" rel="noopener" class="btn btn-wa">Chat on WhatsApp</a>
       <a href="tel:+${item.phone}" class="btn btn-call">Call Directly</a>

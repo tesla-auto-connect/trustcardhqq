@@ -187,8 +187,9 @@ test("country routes and geo-aware LocalBusiness JSON-LD are wired", () => {
   assert.match(owner, /addressCountry: businessCountryCode\(business\)/);
   assert.match(owner, /meta\[property="og:title"\]/);
   assert.match(owner, /meta\[name="description"\]/);
-  assert.match(owner, /countryLabel && cityLabel && categoryLabel/);
-  assert.match(owner, /Verified Businesses & Services in \$\{cityLabel\}, \$\{countryLabel\}/);
+  assert.match(owner, /cityLabel && categoryLabel/);
+  assert.match(owner, /Businesses & Services in \$\{cityHeading\}/);
+  assert.match(owner, /const cityHeading = `\$\{cityLabel\}, \$\{countryLabel \|\| "Nigeria"\}`;/);
 });
 
 test("sitemap build is free-tier and refreshes robots.txt on a schedule", () => {

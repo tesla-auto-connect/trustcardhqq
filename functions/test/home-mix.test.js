@@ -117,7 +117,7 @@ test("only the unscoped homepage feed is mixed; a country, city or search stays 
   assert.match(ordered, /\.order\("is_top_verified", \{ ascending: false, nullsFirst: false \}\)[\s\S]*?\.order\("claimed", \{ ascending: false, nullsFirst: false \}\)[\s\S]*?\.order\("name", \{ ascending: true \}\)/);
   // the scoped branch keeps its exact filters untouched
   assert.match(page, /if \(country\) builder = builder\.eq\("country", country\);/);
-  assert.match(page, /if \(city\) builder = builder\.eq\("city", city\);/);
+  assert.match(page, /builder = builder\.or\(`city\.ilike\.%\$\{cityPattern\}%,hub\.ilike\.%\$\{cityPattern\}%`\);/);
   assert.match(page, /if \(state\) builder = builder\.eq\("state", state\);/);
   assert.match(page, /builder\.textSearch\("search_vector", safe/);
 });

@@ -225,7 +225,8 @@ function normalizePhone(raw) {
     if (!/^\d+$/.test(digits)) continue;
     if (digits.startsWith("2340")) digits = `234${digits.slice(4)}`;
     else if (digits.startsWith("0")) digits = `234${digits.slice(1)}`;
-    if (/^234(70|80|81|90|91)\d{8}$/.test(digits)) return digits;
+    // Any standard Nigerian number is accepted; WhatsApp is flagged separately.
+    if (/^234[1-9]\d{7,9}$/.test(digits)) return digits;
   }
   return "";
 }
@@ -285,7 +286,8 @@ function buildCandidate(element, state) {
     hub: city,
     address: address.slice(0, 200),
     phone: primaryPhone,
-    whatsapp: primaryPhone,
+    hasWhatsApp: /^234(70|80|81|90|91)\d{8}$/.test(primaryPhone),
+    whatsapp: /^234(70|80|81|90|91)\d{8}$/.test(primaryPhone) ? primaryPhone : "",
     hours: openingHours ? openingHours.slice(0, 80) : "",
     mapUrl: googleMapsSearchUrl({ name, address, city, state: state.name }),
     osmType,

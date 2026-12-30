@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=4";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=5";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "20";
+const SW_ASSET_VERSION = "21";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -980,6 +980,19 @@ function leadExpiryMillis(business) {
   return Number(expiry);
 }
 
+// City labels arrive as "Nnewi", "nnewi", "Nnewi, Anambra" and "Nnewi North".
+// A directory route must treat all of those as the same place.
+function cityNameMatches(candidate, wanted) {
+  const wantedKey = normalizeLeadKey(wanted);
+  if (!wantedKey) return true;
+  const candidateKey = normalizeLeadKey(candidate);
+  if (!candidateKey) return false;
+  if (candidateKey === wantedKey) return true;
+  const escape = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const contains = (haystack, needle) => new RegExp(`(^|\\s)${escape(needle)}(\\s|$)`).test(haystack);
+  return contains(candidateKey, wantedKey) || contains(wantedKey, candidateKey);
+}
+
 function normalizeLeadKey(value) {
   return String(value || "")
     .toLowerCase()
@@ -998,7 +1011,9 @@ function isLeadEligibleVendor(business, now = Date.now()) {
   } else if (business.top_verified !== true) {
     return false;
   }
-  return String(business.whatsapp || business.phone || "").replace(/\D/g, "").length >= 10;
+  // The broadcast is delivered on WhatsApp, so a phone-only (landline) listing
+  // is skipped instead of being queued with a number that cannot receive it.
+  return listingHasWhatsApp(business);
 }
 
 function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit: maxVendors = BUYER_REQUEST_MAX_VENDORS } = {}, now = Date.now()) {
@@ -1008,7 +1023,7 @@ function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit: 
   const max = Math.max(0, Math.min(BUYER_REQUEST_MAX_VENDORS, Number(maxVendors) || BUYER_REQUEST_MAX_VENDORS));
   return (Array.isArray(businesses) ? businesses : [])
     .filter(business => isLeadEligibleVendor(business, now))
-    .filter(business => normalizeLeadKey(business.hub || business.city) === cityKey)
+    .filter(business => cityNameMatches(businessCityLabel(business), city))
     .filter(business => !categoryKey || normalizeLeadKey(business.category) === categoryKey)
     .map(business => ({
       business,
@@ -1712,7 +1727,7 @@ window.submitBuyerRequest = async (event) => {
       batch.set(doc(db, "vendor_notifications", notificationId), {
         businessId: vendor.id,
         businessName: vendor.name || "",
-        phone: normalizeBuyerPhone(String(vendor.whatsapp || vendor.phone || "")),
+        phone: normalizeBuyerPhone(listingWhatsAppNumber(vendor) || vendor.phone || ""),
         type: "buyer_lead",
         channel: "whatsapp",
         status: "queued",
@@ -1760,8 +1775,9 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const stateLabel = state || (cityLabel ? stateForCity(cityLabel) : "");
   const placeLabel = cityLabel || stateLabel || countryLabel;
   const titleSuffix = stateLabel && cityLabel && stateLabel !== cityLabel ? `, ${stateLabel}` : "";
-  let title = "Top Verified Businesses & Handwork Across Africa | Swift Find";
-  let heading = "Verified Businesses & Services Across Africa";
+  const cityHeading = `${cityLabel}, ${countryLabel || "Nigeria"}`;
+  let title = "Businesses & Services Across Africa | Swift Find";
+  let heading = "Businesses & Services Across Africa";
   if (businessSlug || reviewSlug) {
     const slug = businessSlug || reviewSlug;
     const business = slug.replace(/-/g, " ");
@@ -1769,27 +1785,27 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     heading = reviewSlug
       ? `Review ${business.replace(/\b\w/g, char => char.toUpperCase())}`
       : `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
-  } else if (countryLabel && cityLabel && categoryLabel) {
-    title = `Swift Find ${cityLabel}, ${countryLabel} | Verified ${categoryLabel}`;
-    heading = `Verified ${categoryLabel} in ${cityLabel}, ${countryLabel}`;
+  } else if (cityLabel && categoryLabel) {
+    title = `${categoryLabel} in ${cityHeading} | Swift Find`;
+    heading = `${categoryLabel} in ${cityHeading}`;
+  } else if (cityLabel) {
+    title = `Businesses & Services in ${cityHeading} | Swift Find`;
+    heading = `Businesses & Services in ${cityHeading}`;
   } else if (countryLabel && categoryLabel) {
-    title = `Swift Find ${countryLabel} | Verified ${categoryLabel}`;
-    heading = `Verified ${categoryLabel} in ${countryLabel}`;
-  } else if (countryLabel && cityLabel) {
-    title = `Swift Find ${cityLabel}, ${countryLabel} | Verified Businesses, Shops & Handwork`;
-    heading = `Verified Businesses & Services in ${cityLabel}, ${countryLabel}`;
+    title = `${categoryLabel} in ${countryLabel} | Swift Find`;
+    heading = `${categoryLabel} in ${countryLabel}`;
   } else if (countryLabel) {
-    title = `Swift Find ${countryLabel} | Verified Businesses, Shops & Handwork`;
-    heading = `Verified Businesses & Services in ${countryLabel}`;
+    title = `Businesses & Services in ${countryLabel} | Swift Find`;
+    heading = `Businesses & Services in ${countryLabel}`;
   } else if (placeLabel && categoryLabel) {
-    title = `Swift Find ${placeLabel} | Verified ${categoryLabel}${titleSuffix}`;
-    heading = `Verified ${categoryLabel} in ${placeLabel}${titleSuffix}`;
+    title = `${categoryLabel} in ${placeLabel}${titleSuffix} | Swift Find`;
+    heading = `${categoryLabel} in ${placeLabel}${titleSuffix}`;
   } else if (placeLabel) {
-    title = `Swift Find ${placeLabel} | Verified Businesses, Shops & Handwork${titleSuffix}`;
-    heading = `Verified Businesses & Services in ${placeLabel}${titleSuffix}`;
+    title = `Businesses & Services in ${placeLabel}${titleSuffix} | Swift Find`;
+    heading = `Businesses & Services in ${placeLabel}${titleSuffix}`;
   } else if (categoryLabel) {
-    title = `Swift Find | Verified ${categoryLabel} Across Africa`;
-    heading = `Verified ${categoryLabel} Businesses & Services`;
+    title = `${categoryLabel} Across Africa | Swift Find`;
+    heading = `${categoryLabel} Businesses & Services`;
   }
 
   const profileBusiness = businessSlug || reviewSlug
@@ -2159,7 +2175,7 @@ initializeDirectoryRouting();
           phone: item.phone || item.whatsapp || "",
           description: item.description || "",
           static: item.static === true || String(item.id || "").startsWith("static:")
-        })).filter((item) => listingPhone(item));
+        })).filter((item) => Boolean(item.name));
         if (staticDirectoryFeed.length) {
           firebaseBusinesses = mergeDirectoryListings(firebaseBusinesses, staticDirectoryFeed);
           if (persist) window.saveSwiftFindCache?.(firebaseBusinesses);
@@ -2299,7 +2315,6 @@ initializeDirectoryRouting();
       getDoc(doc(db, "businesses", sharedBusinessId)).then((snapshot) => {
         if (!snapshot.exists()) return;
         const shared = { id: snapshot.id, ...snapshot.data() };
-        if (!listingPhone(shared)) return;
         sharedBusiness = shared;
         triggerDirectoryRender();
       }).catch((err) => console.warn("Shared listing could not be loaded:", err));
@@ -3402,8 +3417,18 @@ function validateBusinessFormValues(values) {
     throw new Error("Enter a valid CAC RC, BN or IT registration number.");
   }
   if (isValidCacNumber(values.cac)) values.cac = normalizeCacNumber(values.cac);
-  const normalizedWhatsapp = sanitizeNigerianPhone(values.whatsapp);
-  if (normalizedWhatsapp) values.whatsapp = normalizedWhatsapp;
+  // Owners can publish a landline. It moves to `phone` so the card shows
+  // "Call Business" instead of a WhatsApp button that cannot work.
+  const normalizedWhatsapp = sanitizeInternationalPhone(values.whatsapp);
+  const normalizedPhone = sanitizeInternationalPhone(values.phone);
+  const whatsappNumber = numberSupportsWhatsApp(normalizedWhatsapp)
+    ? normalizedWhatsapp
+    : numberSupportsWhatsApp(normalizedPhone) ? normalizedPhone : "";
+  const phoneNumber = normalizedPhone || normalizedWhatsapp;
+  values.whatsapp = whatsappNumber;
+  values.whatsappNumber = whatsappNumber;
+  values.hasWhatsApp = Boolean(whatsappNumber);
+  if (phoneNumber) values.phone = phoneNumber;
   if (values.shopVideoUrl) {
     let parsedVideoUrl;
     try {
@@ -3778,9 +3803,10 @@ function sanitizeInternationalPhone(rawPhone) {
     let digits = candidate.replace(/[\s+\-().]/g, "");
     if (!/^\d+$/.test(digits)) continue;
     if (digits.startsWith("00")) digits = digits.slice(2);
-    if (digits.startsWith("2340")) {
+    if (digits.startsWith("2340") && digits.length >= 14) {
       digits = `234${digits.slice(4)}`;
-    } else if (/^0(70|80|81|90|91)\d{8}$/.test(digits)) {
+    } else if (/^0\d{8,10}$/.test(digits)) {
+      // 0803... mobile or 01-456-7890 landline: both drop the trunk zero.
       digits = `234${digits.slice(1)}`;
     }
     if (/^[1-9]\d{7,14}$/.test(digits)) return digits;
@@ -3788,16 +3814,41 @@ function sanitizeInternationalPhone(rawPhone) {
   return "";
 }
 
+// A Nigerian mobile can receive WhatsApp; a landline cannot. Numbers outside
+// Nigeria are treated as WhatsApp-capable because they are stored as mobiles.
+function numberSupportsWhatsApp(number) {
+  const digits = String(number || "");
+  if (!/^\d{8,15}$/.test(digits)) return false;
+  if (digits.startsWith("234")) return /^234(70|80|81|90|91)\d{8}$/.test(digits);
+  return true;
+}
+
 function formatWhatsApp(num) {
   return sanitizeInternationalPhone(num);
 }
 
 function listingPhone(business) {
-  return sanitizeInternationalPhone(business?.whatsapp || business?.phone || "");
+  return sanitizeInternationalPhone(business?.phone || business?.whatsapp || business?.whatsappNumber || "");
+}
+
+// The importer records `hasWhatsApp`/`whatsappNumber`; older rows only have
+// `whatsapp`. Either way the number itself decides, so a landline never gets a
+// WhatsApp button.
+function listingWhatsAppNumber(business) {
+  if (business?.hasWhatsApp === false) return "";
+  for (const candidate of [business?.whatsappNumber, business?.whatsapp, business?.phone]) {
+    const number = sanitizeInternationalPhone(candidate || "");
+    if (number && numberSupportsWhatsApp(number)) return number;
+  }
+  return "";
+}
+
+function listingHasWhatsApp(business) {
+  return Boolean(listingWhatsAppNumber(business));
 }
 
 function listingWhatsAppUrl(business) {
-  const phone = listingPhone(business);
+  const phone = listingWhatsAppNumber(business);
   if (!phone) return "";
   const message = `Hi ${business.name}, I found your shop on Swift Find and would like to make an inquiry.`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
@@ -4425,7 +4476,9 @@ window.renderLiveDirectory = () => {
       whatsapp: b.whatsapp || b.phone || "",
       verified: isVerifiedBusiness(b)
     }));
-  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(listingPhone(b)));
+  // Every imported business is listed. WhatsApp is optional: cards fall back
+  // to a phone-call action when the shop has no WhatsApp-capable number.
+  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(b.name));
   scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
   const profileBusiness = (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId)
@@ -4441,7 +4494,7 @@ window.renderLiveDirectory = () => {
     routeBusinessLookupKey = routeSlug;
     lookupDirectoryBusinessBySlug(routeSlug).then((business) => {
       if (currentDirectoryRoute.businessSlug !== routeSlug && currentDirectoryRoute.reviewSlug !== routeSlug) return;
-      if (business && listingPhone(business)) {
+      if (business) {
         sharedBusiness = business;
         currentDirectoryRoute.businessId = business.id;
         window.renderLiveDirectory();
@@ -4463,7 +4516,7 @@ window.renderLiveDirectory = () => {
         ? b === profileBusiness
         : (!q || `${b.name} ${b.category} ${b.description} ${b.address} ${(productSearchIndex.get(b.id) || []).join(" ")}`.toLowerCase().includes(q)) &&
           (!routeCountry || businessCountryLabel(b).toLowerCase() === routeCountry.toLowerCase()) &&
-          (!hub || businessCityLabel(b) === hub || directorySlug(businessCityLabel(b)) === directorySlug(hub)) &&
+          (!hub || cityNameMatches(businessCityLabel(b), hub) || cityNameMatches(b.city, hub) || cityNameMatches(b.hub, hub)) &&
           (!routeState || businessStateLabel(b) === routeState) &&
           (!cat || matchesCategorySelection(b, cat))
     )
@@ -4547,8 +4600,8 @@ window.renderLiveDirectory = () => {
   if (!filtered.length) {
     const scope = [currentDirectoryRoute.city, currentDirectoryRoute.country].filter(Boolean).join(", ");
     grid.innerHTML = `<div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center">
-      <p class="text-sm font-extrabold text-[#0A1128]">${scope ? `No verified shops in ${escapeHtml(scope)} yet` : "No phone-verified businesses match your filter yet"}</p>
-      <p class="mx-0 mt-1 text-xs text-slate-500">Only shops with a working WhatsApp number appear in the directory. Know one? Add it free.</p>
+      <p class="text-sm font-extrabold text-[#0A1128]">${scope ? `No businesses in ${escapeHtml(scope)} yet` : "No businesses match your filter yet"}</p>
+      <p class="mx-0 mt-1 text-xs text-slate-500">Know a local business here? List it free and it appears in the directory right away.</p>
       <button type="button" onclick="startAddBusinessFlow()" class="sf-card-pill mx-auto mt-3 bg-[#059669] px-4 text-white">Add a Business Free</button>
     </div>`;
     return;
@@ -4557,23 +4610,25 @@ window.renderLiveDirectory = () => {
   grid.innerHTML = visibleBusinesses.map(b => {
     const profileHref = businessProfilePath(b);
     const reviewHref = `/review/${businessSlugFor(b)}`;
-    const rating = Number(b.ratingAverage) > 0
-      ? `<span class="text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}</span> <span class="text-slate-500">(${Number(b.reviewCount || 0)} reviews)</span>`
-      : `<span class="text-slate-500">No reviews yet</span>`;
     const isProfileRoute = Boolean(currentDirectoryRoute.businessSlug) && b === profileBusiness;
     const trustState = businessTrustState(b);
     // One verified flag for the whole card: the stored `verified` field can lag
     // behind an admin grant, while the ledger state is what buyers trust.
     const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
     const telHref = listingTelUrl(b);
-    const cityLabel = businessCityLabel(b);
+    const whatsappHref = listingWhatsAppUrl(b);
+    // Owners can publish a storefront photo; cards without one stay clean white
+    // instead of painting a placeholder banner.
+    const bannerPhoto = String(b.photo || "").trim() || businessLogoSrc(b);
+    const storefrontPhoto = /^https:\/\/[^\s"'<>()]+$/i.test(bannerPhoto) ? bannerPhoto : "";
+    const cityLabel = businessCityLabel(b) || businessCountryLabel(b) || "Nigeria";
     const addressLabel = String(b.address || "").trim();
     // Imported shops often carry only the city as "address"; do not print it twice.
     const showAddress = Boolean(addressLabel) && addressLabel.toLowerCase() !== cityLabel.toLowerCase();
     const summary = String(b.description || "").trim();
     const shopVideo = /^https:\/\//i.test(String(b.shopVideoUrl || "")) ? String(b.shopVideoUrl) : "";
-    const bannerPhoto = String(b.photo || "").trim() || businessLogoSrc(b);
-    const bannerTone = businessEmblemTone(b);
+    const ratingAverage = Number(b.ratingAverage || 0);
+    const reviewCount = Number(b.reviewCount || 0);
     const status = cardVerified
       ? { label: "Verified", dot: "#10b981" }
       : trustState === TRUST_STATES.SUSPENDED
@@ -4581,62 +4636,70 @@ window.renderLiveDirectory = () => {
         : isBusinessClaimed(b)
           ? { label: "Unverified", dot: "#f59e0b" }
           : { label: "Unclaimed", dot: "#f59e0b" };
-    const ratingChip = Number(b.ratingAverage) > 0
-      ? `<span class="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-extrabold text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}<span class="font-semibold text-slate-400">(${Number(b.reviewCount || 0)})</span></span>`
-      : "";
-    return `
-    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white ${cardVerified ? "border-emerald-200" : "border-slate-200"} ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
-      <a href="${profileHref}" class="relative block aspect-[16/10] w-full overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label="Open ${escapeHtml(b.name)}">
-        ${bannerPhoto
-          ? `<img src="${escapeHtml(bannerPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" />`
-          : `<span class="absolute inset-0" style="background-image:linear-gradient(135deg, ${bannerTone.from}, ${bannerTone.to})"></span><span class="sf-banner-pattern"></span><span class="sf-banner-glow"></span>${renderBusinessEmblem(b, { variant: "badge", className: "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" })}`}
-        <span class="sf-status-pill absolute left-2 top-2"><span class="sf-status-dot" style="background:${status.dot}"></span>${escapeHtml(status.label)}</span>
-      </a>
-      <div class="flex flex-1 flex-col gap-1.5 p-3">
-        <h3 class="line-clamp-2 text-[13px] font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-emerald-700">${escapeHtml(b.name)}</a></h3>
-        <div class="flex flex-wrap items-center gap-1">
-          <span class="max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">${escapeHtml(b.category)}</span>
-          ${cardVerified ? `<span class="gold-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-extrabold leading-none" title="Free, admin-approved verification"><svg class="h-3 w-3 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ""}
-          ${ratingChip}
-        </div>
-        ${isProfileRoute ? "" : `<p class="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
-          <svg class="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
-          <span class="truncate">${escapeHtml(cityLabel || "Location on request")}</span>
-        </p>
-        ${renderTrustLedger(b, { compact: true })}`}
-        ${isProfileRoute ? `
-        <div class="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
+    const canClaim = b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid);
+    const verifiedPill = cardVerified
+      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3 w-3 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span>`
+      : `<span class="sf-status-pill shrink-0" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><span class="sf-status-dot" style="background:${status.dot}"></span>${escapeHtml(status.label)}</span>`;
+    const ratingChip = ratingAverage > 0
+      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-extrabold text-amber-700"><span aria-hidden="true">★</span>${ratingAverage.toFixed(1)}<span class="font-semibold text-amber-600/80">(${reviewCount})</span></span>`
+      : `<span class="shrink-0 rounded-full bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-400">No reviews yet</span>`;
+    // WhatsApp when the shop has a WhatsApp-capable number, otherwise a call.
+    const contactAction = whatsappHref
+      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#128C55] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#0F7A49] focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
+      : telHref
+        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#2B54A3] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#24468A] focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
+        : `<a href="${profileHref}" class="sf-card-action flex w-full items-center justify-center gap-2 rounded-xl bg-[#0A1128] px-4 text-sm font-extrabold text-white shadow-sm transition hover:bg-[#14213d]">View Business Details</a>`;
+    const profileExtras = isProfileRoute ? `
+        <div class="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
           <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
           <p class="min-w-0 flex-1">
-            <span class="font-bold text-slate-800">${escapeHtml(cityLabel || "Location on request")}</span>
+            <span class="font-bold text-slate-800">${escapeHtml(cityLabel)}</span>
             ${showAddress ? `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="line-clamp-2 underline decoration-dotted hover:text-emerald-800">${escapeHtml(addressLabel)}</a>` : ""}
           </p>
         </div>
-        ${summary ? `<p class="line-clamp-2 text-xs leading-relaxed text-slate-600">${escapeHtml(summary)}</p>` : ""}
-        ${b.hours ? `<p class="flex items-center gap-1.5 text-[11px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
-        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
+        ${b.hours ? `<p class="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
+        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
         ${renderPublicLinks(b)}
-        ${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>
-        ${cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
-          : ""}` : ""}
-      </div>
-      <div class="mt-auto space-y-1.5 px-3 pb-3">
-        <div class="flex items-center gap-1.5">
-          <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-pill sf-card-action shrink-0 overflow-hidden bg-emerald-600 text-white" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg><span class="hidden sm:inline">WhatsApp</span></button>
-          <a href="${escapeHtml(telHref || "#")}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-pill sf-card-action shrink-0 overflow-hidden border border-slate-300 bg-white text-slate-800" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg><span class="hidden sm:inline">Call</span></a>
-          <a href="${isProfileRoute ? reviewHref : profileHref}" class="sf-card-pill sf-card-action min-w-0 flex-1 overflow-hidden bg-[#0A1128] text-white">${isProfileRoute ? "Review" : "Details"}</a>
+        ${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="mt-2 rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>
+        ${cardVerified && canClaim
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-2 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
+          : ""}` : `${renderTrustLedger(b, { compact: true })}`;
+    return `
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4 ${cardVerified ? "border-emerald-200" : "border-slate-200"} ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
+      ${storefrontPhoto
+        ? `<a href="${profileHref}" class="-mx-4 -mt-4 mb-3 block aspect-[16/10] w-[calc(100%+2rem)] overflow-hidden bg-slate-100" aria-label="Open ${escapeHtml(b.name)}"><img src="${escapeHtml(storefrontPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" /></a>`
+        : ""}
+      <div class="flex items-start gap-2.5">
+        ${renderBusinessEmblem(b, { size: "sm" })}
+        <div class="min-w-0 flex-1">
+          <h3 class="line-clamp-2 text-sm font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-emerald-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500">${escapeHtml(b.name)}</a></h3>
+          <p class="mt-1 flex items-center gap-1 text-[11px] font-semibold text-slate-500">
+            <svg class="h-3 w-3 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+            <span class="truncate">${escapeHtml(b.category)} • ${escapeHtml(cityLabel)}</span>
+          </p>
         </div>
-        ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-full py-1.5 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-50">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
-          : ""}
+      </div>
+      <div class="mt-2 flex flex-wrap items-center gap-1.5">
+        ${verifiedPill}
+        ${ratingChip}
+      </div>
+      ${summary ? `<p class="mt-2 line-clamp-2 text-xs leading-relaxed text-slate-600">${escapeHtml(summary)}</p>` : ""}
+      ${profileExtras}
+      <div class="mt-auto space-y-2 pt-3">
+        ${contactAction}
         <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px]">
-          <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-emerald-700">${isProfileRoute ? "Read / write a review" : "Reviews"}</a>
+          <div class="flex items-center gap-2.5">
+            <a href="${isProfileRoute ? reviewHref : profileHref}" class="font-semibold text-slate-600 hover:text-emerald-700">${isProfileRoute ? "Review this shop" : "Details"}</a>
+            <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-emerald-700">${isProfileRoute ? "Read / write a review" : "Reviews"}</a>
+          </div>
           <div class="flex items-center gap-2.5">
             <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800" aria-label="Get support for ${escapeHtml(b.name)}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg>Support</button>
             ${b.id ? `<button type="button" data-report-business-id="${escapeHtml(b.id)}" ${isProfileRoute ? 'data-report-default-reason="Suspicious listing"' : ""} class="font-semibold text-slate-500 hover:text-red-700">${isProfileRoute ? "&#128681; Report suspicious listing" : "Report"}</button>` : ""}
           </div>
         </div>
+        ${!cardVerified && canClaim
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-full py-1.5 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-50">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
+          : ""}
       </div>
     </article>
   `;
@@ -5618,14 +5681,18 @@ window.handleListingChannel = (businessId, channel) => {
     showToast("Shop Not Loaded", "Refresh the page and try again.", "error");
     return;
   }
-  const phone = listingPhone(business);
-  if (!phone) {
-    showToast("No Mobile Number", "This listing is not currently available for direct contact.", "error");
-    return;
-  }
   if (channel === "whatsapp") {
+    if (!listingHasWhatsApp(business)) {
+      showToast("No WhatsApp Number", "This shop has no WhatsApp number on file. Use Call Business instead.", "error");
+      return;
+    }
     trackContactClick(business.id, "whatsapp_click");
     openExternalUrl(listingWhatsAppUrl(business));
+    return;
+  }
+  const phone = listingPhone(business);
+  if (!phone) {
+    showToast("No Phone Number", "This listing is not currently available for direct contact.", "error");
     return;
   }
   trackContactClick(business.id, "call_click");

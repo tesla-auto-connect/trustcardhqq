@@ -132,14 +132,16 @@ function pageHtml(page) {
   const appHref = `/?route=${encodeURIComponent(page.path)}`;
   const isBusiness = page.type === "business";
   const business = isBusiness ? page.business : null;
-  const phone = business ? absolutePhone(business.whatsapp || business.phone) : "";
+  const phone = business ? absolutePhone(business.phone || business.whatsapp) : "";
+  const whatsappPhone = business && business.hasWhatsApp ? absolutePhone(business.whatsappNumber || business.whatsapp) : "";
   const rating = business && Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0
     ? `<p class="rating">★ ${Number(business.ratingAverage).toFixed(1)} / 5 from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}</p>`
     : "";
   const details = isBusiness
     ? `<p>${escapeHtml(business.category || "Local business")}${business.city ? ` · ${escapeHtml(business.city)}` : ""}${business.country ? `, ${escapeHtml(business.country)}` : ""}</p>
        <p>${escapeHtml(business.address || "")}</p>
-       ${phone ? `<p>Call or WhatsApp: <a href="https://wa.me/${phone.replace(/[^0-9]/g, "")}">${escapeHtml(phone)}</a></p>` : ""}
+       ${phone ? `<p>Call: <a href="tel:${escapeHtml(phone)}">${escapeHtml(phone)}</a></p>` : ""}
+       ${whatsappPhone ? `<p>WhatsApp: <a href="https://wa.me/${whatsappPhone.replace(/[^0-9]/g, "")}">${escapeHtml(whatsappPhone)}</a></p>` : ""}
        ${rating}
        <p>${escapeHtml(business.description || "").slice(0, 900)}</p>`
     : `<p>${page.businesses.length} listing${page.businesses.length === 1 ? "" : "s"} shown.</p>
@@ -243,8 +245,13 @@ function timestampMillis(value) {
   return Number.isFinite(millis) ? millis : null;
 }
 
+const WHATSAPP_MOBILE = /^234(70|80|81|90|91)[0-9]{8}$/;
+
 function publicListing(business) {
-  const digits = String(business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
+  const digits = String(business.phone || business.whatsapp || "").replace(/[^0-9]/g, "");
+  const whatsappDigits = String(business.whatsappNumber || business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
+  const hasWhatsApp = business.hasWhatsApp === true
+    || (business.hasWhatsApp !== false && WHATSAPP_MOBILE.test(whatsappDigits));
   const verified = business.isTopVerified === true || business.top_verified === true ||
     business.verified === true || business.verifiedBadge === true || business.is_verified === true;
   return {
@@ -258,7 +265,9 @@ function publicListing(business) {
     country: String(business.country || "Nigeria").slice(0, 80),
     address: String(business.address || "").slice(0, 240),
     phone: digits,
-    whatsapp: digits,
+    whatsapp: hasWhatsApp ? whatsappDigits : "",
+    whatsappNumber: hasWhatsApp ? whatsappDigits : "",
+    hasWhatsApp,
     description: String(business.description || "").slice(0, 500),
     photo: /^https:\/\//i.test(String(business.photo || "")) ? business.photo : "",
     hours: String(business.hours || "").slice(0, 120),

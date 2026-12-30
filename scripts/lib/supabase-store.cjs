@@ -10,13 +10,32 @@ function createStore({ url, key }) {
     "Content-Type": "application/json"
   };
 
-  async function request(path, init = {}) {
-    const response = await fetch(`${base}${path}`, {
-      ...init,
-      headers: { ...headers, ...(init.headers || {}) }
-    });
+  // PostgREST answers 429/503 under load and Supabase's pooler drops idle
+  // sockets; both are transient for a night-long import, so retry with backoff
+  // before letting the run die.
+  const RETRY_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
+
+  async function request(path, init = {}, attempt = 0) {
+    let response;
+    try {
+      response = await fetch(`${base}${path}`, {
+        ...init,
+        headers: { ...headers, ...(init.headers || {}) }
+      });
+    } catch (error) {
+      if (attempt >= 4) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000 * 2 ** attempt));
+      return request(path, init, attempt + 1);
+    }
     if (!response.ok) {
-      throw new Error(`Supabase REST ${response.status}: ${await response.text()}`);
+      const detail = await response.text().catch(() => "");
+      if (RETRY_STATUS.has(response.status) && attempt < 4) {
+        const retryAfter = Number(response.headers?.get?.("retry-after")) || 0;
+        const waitMs = Math.min(30000, retryAfter * 1000 || 1000 * 2 ** attempt);
+        await new Promise(resolve => setTimeout(resolve, waitMs));
+        return request(path, init, attempt + 1);
+      }
+      throw new Error(`Supabase REST ${response.status}: ${detail}`);
     }
     const text = await response.text();
     return text ? JSON.parse(text) : null;

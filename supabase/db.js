@@ -24,6 +24,7 @@ const FIELD_MAP = Object.freeze({
     ratingAverage: "rating_average", reviewCount: "review_count", countryCode: "country_code",
     name: "name", slug: "slug", category: "category", city: "city", hub: "hub",
     state: "state", country: "country", phone: "phone", whatsapp: "whatsapp",
+    whatsappNumber: "whatsapp", hasWhatsApp: "has_whatsapp",
     address: "address", description: "description", cac: "cac"
   },
   products: {
@@ -511,6 +512,13 @@ export async function fetchPlatformTotals() {
   };
 }
 
+// "Nnewi" has to match "Nnewi", "Nnewi North" and "Nnewi, Anambra" whatever the
+// casing: imported data is not consistent, and a city route must never come up
+// empty because of a comma or a capital letter.
+function cityFilterPattern(city) {
+  return String(city || "").replace(/[%,()*"\\]/g, " ").replace(/\s+/g, " ").trim();
+}
+
 export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", categories = [], offset = 0, pageSize = 24 } = {}) {
   const categoryList = (Array.isArray(categories) ? categories : []).map(String).filter(Boolean);
   if (!String(search).trim() && !country && !city && !state && !category && !categoryList.length) {
@@ -521,7 +529,10 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
     .select("id,data", { count: "exact" });
   if (country) builder = builder.eq("country", country);
   if (state) builder = builder.eq("state", state);
-  if (city) builder = builder.eq("city", city);
+  const cityPattern = cityFilterPattern(city);
+  if (cityPattern) {
+    builder = builder.or(`city.ilike.%${cityPattern}%,hub.ilike.%${cityPattern}%`);
+  }
   if (category) builder = builder.eq("category", category);
   if (categoryList.length) builder = builder.in("category", categoryList);
   if (search) {

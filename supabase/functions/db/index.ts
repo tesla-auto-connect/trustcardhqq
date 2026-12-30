@@ -42,6 +42,7 @@ const FIELD_MAP: Record<string, Record<string, string>> = {
     ratingAverage: "rating_average", reviewCount: "review_count", countryCode: "country_code",
     name: "name", slug: "slug", category: "category", city: "city", hub: "hub",
     state: "state", country: "country", phone: "phone", whatsapp: "whatsapp",
+    whatsappNumber: "whatsapp", hasWhatsApp: "has_whatsapp",
     address: "address", description: "description", cac: "cac"
   },
   products: {
@@ -78,6 +79,7 @@ const PUBLIC_COUNTERS = new Set([
 const OWNER_PROFILE_FIELDS = new Set([
   "ownerUid", "ownerEmail", "ownerName", "name", "category", "hub", "address",
   "city", "state", "country", "countryCode", "whatsapp", "phone", "hours",
+  "hasWhatsApp", "whatsappNumber",
   "description", "cac", "verification_type", "shopVideoUrl", "websiteUrl",
   "instagramUrl", "facebookUrl", "photo", "photoUrl", "images", "logo",
   "coverImage", "tags", "services", "slug", "createdAt", "updatedAt",

@@ -27,8 +27,9 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
   Makurdi, Lokoja and Minna. When `GOOGLE_PLACES_API_KEY` is set it also queries
   Google Places Text Search and Place Details. It enriches phone-less listings
   and creates deduplicated `osm-*` / `google-*` businesses; it never creates a
-  listing without a valid 13-digit `23470/23480/23481/23490/23491` mobile
-  number. It writes through `scripts/lib/supabase-store.cjs`, so the script
+  listing without a valid Nigerian number, landline included, and records
+  whether that number can receive WhatsApp. It writes through
+  `scripts/lib/supabase-store.cjs`, so the script
   must keep `const { createStore } = require("./lib/supabase-store.cjs")` —
   without it `main()` dies at the first store call, which is exactly how the
   nightly cron broke (the suite now runs `main()` against a stubbed fetch).
@@ -105,6 +106,10 @@ Firebase web SDK config already embedded in `owner.js`.
 - `supabase/config.toml` sets `verify_jwt = false` for the `db` function because
   the browser sends the Supabase publishable key plus a Firebase ID token; the
   function verifies the Firebase token itself.
+- Directory cards are white, use the shop photo when it is a real https image
+  and fall back to the logo monogram — never a placeholder gradient. City
+  routes match case-insensitively through `cityNameMatches()` and accept
+  "Nnewi, Anambra" / "Nnewi North" for `/nnewi`.
 - `data/listings.json` remains the zero-cost offline fallback. The directory
   fetches 24 rows per page from Supabase (`fetchBusinessPage`), falls back to the
   static feed on failure, and keeps `Load More` working offline. `owner.js`
@@ -161,9 +166,15 @@ Firebase web SDK config already embedded in `owner.js`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
-- The public directory hides every business without a valid 13-digit Nigerian
-  mobile number, so each visible card has a direct WhatsApp action. The
-  crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- WhatsApp is a capability, not a requirement. Every imported business with a
+  name and a valid number is listed; `listingWhatsAppNumber()` in `owner.js`
+  decides the card action — a WhatsApp-capable number gets "Chat on WhatsApp",
+  a landline-only shop gets "Call Business" via `listingTelUrl()`. The
+  importer records `hasWhatsApp` / `whatsappNumber`, and
+  `businesses.has_whatsapp` is a generated column that falls back to the
+  number pattern, so old rows work too. Never gate the directory on a mobile
+  number and never send a landline to `wa.me`. The crowdsourced
+  "Add Phone / WhatsApp" modal has been removed.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   writes the full set the cards read (`isTopVerified`/`top_verified`, `verified`,
   `verifiedBadge`, `tier1Verified`, the `verifiedSince`/`verifiedUntil` trio,

@@ -120,8 +120,9 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   const cardStart = owner.indexOf("grid.innerHTML = visibleBusinesses.map(b => {");
   const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
   assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
-  assert.match(card, /\$\{cardVerified \? `<span class="gold-badge/);
-  assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/);
+  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-emerald-600[\s\S]*?>Verified<\/span>`/);
+  assert.match(card, /const canClaim = b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\);/);
+  assert.match(card, /\$\{!cardVerified && canClaim/);
 });
 
 test("app.js agrees with the dashboard about verified shops", () => {

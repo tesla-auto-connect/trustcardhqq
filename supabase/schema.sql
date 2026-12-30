@@ -41,6 +41,15 @@ create table if not exists public.businesses (
   country_code text generated always as (coalesce(data->>'countryCode', '')) stored,
   phone text generated always as (coalesce(data->>'phone', '')) stored,
   whatsapp text generated always as (coalesce(data->>'whatsapp', '')) stored,
+  -- WhatsApp is a capability, not a requirement: a landline-only shop keeps
+  -- its row and the cards fall back to "Call Business".
+  has_whatsapp boolean generated always as (
+    coalesce(
+      lower(data->>'hasWhatsApp') = 'true',
+      coalesce(data->>'whatsapp', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
+        or coalesce(data->>'phone', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
+    )
+  ) stored,
   address text generated always as (coalesce(data->>'address', '')) stored,
   description text generated always as (coalesce(data->>'description', '')) stored,
   owner_uid text generated always as (coalesce(data->>'ownerUid', '')) stored,
@@ -74,9 +83,22 @@ create index if not exists businesses_country_city_category_idx on public.busine
 create index if not exists businesses_trust_status_idx on public.businesses (trust_status);
 create index if not exists businesses_top_verified_idx on public.businesses (is_top_verified);
 create index if not exists businesses_outreach_status_idx on public.businesses (outreach_status);
+create index if not exists businesses_has_whatsapp_idx on public.businesses (has_whatsapp);
 create index if not exists businesses_created_at_idx on public.businesses (created_at desc);
 create index if not exists businesses_search_idx on public.businesses using gin (search_vector);
 create index if not exists businesses_name_trgm_idx on public.businesses using gin (name gin_trgm_ops);
+
+-- Columns added after the first migration. `create table if not exists` skips
+-- an existing table, so these statements are what upgrades the live project.
+alter table public.businesses
+  add column if not exists has_whatsapp boolean generated always as (
+    coalesce(
+      lower(data->>'hasWhatsApp') = 'true',
+      coalesce(data->>'whatsapp', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
+        or coalesce(data->>'phone', '') ~ '^234(70|80|81|90|91)[0-9]{8}$'
+    )
+  ) stored;
+create index if not exists businesses_has_whatsapp_idx on public.businesses (has_whatsapp);
 
 drop trigger if exists businesses_touch_updated_at on public.businesses;
 create trigger businesses_touch_updated_at before update on public.businesses

@@ -28,43 +28,50 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
   assert.match(index, /@media \(prefers-reduced-motion: reduce\)/);
 
   const card = cardSource();
-  assert.match(card, /class="sf-listing-card group flex flex-col/);
-  assert.match(card, /mt-auto space-y-1\.5 px-3 pb-3/);
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white p-4/);
+  assert.match(card, /mt-auto space-y-2 pt-3/, "the action button sits at the bottom of every card");
 });
 
-test("the card banner shows the emblem badge, status pill and business name", () => {
+test("the card header shows the emblem, the name and a category · city subtitle", () => {
   const card = cardSource();
-  assert.match(card, /renderBusinessEmblem\(b, \{ variant: "badge"/);
-  assert.match(card, /sf-status-pill[\s\S]*?status\.label/);
-  assert.match(card, /<h3 class="line-clamp-2[^"]*"><a href="\$\{profileHref\}"/);
-  assert.match(card, /gold-badge[\s\S]*?use href="#icon-verified"[\s\S]*?verificationTypeBadgeLabel\(b\)/);
-  assert.match(card, /uppercase tracking-wide text-slate-600">\$\{escapeHtml\(b\.category\)\}/);
+  assert.match(card, /renderBusinessEmblem\(b, \{ size: "sm" \}\)/);
+  assert.match(card, /<h3 class="line-clamp-2 text-sm font-extrabold[^"]*"><a href="\$\{profileHref\}"/);
+  assert.match(card, /\$\{escapeHtml\(b\.category\)\} • \$\{escapeHtml\(cityLabel\)\}/);
+  assert.match(card, /const cityLabel = businessCityLabel\(b\) \|\| businessCountryLabel\(b\) \|\| "Nigeria";/);
 });
 
-test("the card body pins the location and clamps text to two lines", () => {
+test("a verified business gets the green pill and its rating; the rest get a status pill", () => {
+  const card = cardSource();
+  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?rounded-full bg-emerald-600[\s\S]*?>Verified<\/span>`/);
+  assert.match(card, /<span class="sf-status-pill shrink-0"[\s\S]*?status\.label/);
+  assert.match(card, /const ratingChip = ratingAverage > 0[\s\S]*?★[\s\S]*?No reviews yet<\/span>`/);
+  assert.match(card, /\$\{verifiedPill\}/);
+  assert.match(card, /\$\{ratingChip\}/);
+  assert.match(card, /line-clamp-2 text-xs leading-relaxed text-slate-600[^>]*>\$\{escapeHtml\(summary\)\}/, "short service description");
+  assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
+});
+
+test("the card body keeps the profile address, links and free Claim link", () => {
   const card = cardSource();
   assert.match(card, /use href="#icon-pin"/);
-  assert.match(card, /cityLabel \|\| "Location on request"/);
   assert.match(card, /addressLabel\.toLowerCase\(\) !== cityLabel\.toLowerCase\(\)/);
   assert.match(card, /listingMapsUrl\(b\)[\s\S]{0,160}line-clamp-2/);
-  assert.match(card, /line-clamp-2 text-xs leading-relaxed text-slate-600/);
-  assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
-  assert.match(card, /\$\{isProfileRoute \? `[\s\S]*?renderPublicLinks\(b\)/, "shop links belong to the profile view");
-});
-
-test("the card footer keeps Call, View Details and the free Claim link", () => {
-  const card = cardSource();
-  assert.match(card, /const telHref = listingTelUrl\(b\)/);
-  assert.match(card, /href="\$\{escapeHtml\(telHref \|\| "#"\)\}"/);
-  assert.match(card, /data-listing-channel="whatsapp"/);
-  assert.match(card, /data-listing-channel="call"/);
-  assert.match(card, /\$\{isProfileRoute \? "Review" : "Details"\}/);
+  assert.match(card, /isProfileRoute \? `[\s\S]*?renderPublicLinks\(b\)/, "shop links belong to the profile view");
   assert.match(card, /Claim this listing · Free/);
-  assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/);
   assert.match(card, /data-claim-business="true"/);
   assert.match(card, /data-support-business-id/);
   assert.match(card, /data-report-business-id/);
   assert.doesNotMatch(card, /class="fa-(solid|brands|regular)/, "cards must not depend on an icon font");
+});
+
+test("the card swaps WhatsApp for a call button when the shop has no WhatsApp number", () => {
+  const card = cardSource();
+  assert.match(card, /const whatsappHref = listingWhatsAppUrl\(b\);/);
+  assert.match(card, /const telHref = listingTelUrl\(b\);/);
+  assert.match(card, /const contactAction = whatsappHref[\s\S]*?bg-\[#128C55\][\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?bg-\[#2B54A3\][\s\S]*?Call Business<\/a>`/);
+  assert.match(card, /href="\$\{escapeHtml\(whatsappHref\)\}"[\s\S]*?data-listing-channel="whatsapp"/);
+  assert.match(card, /href="\$\{escapeHtml\(telHref\)\}"[\s\S]*?data-listing-channel="call"/);
+  assert.match(card, /\$\{isProfileRoute \? "Review this shop" : "Details"\}/);
 });
 
 test("the cards still track WhatsApp and call engagement", () => {
