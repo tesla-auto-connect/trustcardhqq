@@ -448,6 +448,13 @@ export function homeMixPage(blocks, offset, pageSize) {
   return ranges;
 }
 
+// Every public listing must be contactable, so the directory queries only read
+// rows whose generated `phone` column holds a number. Admin counters keep their
+// own unfiltered queries.
+function withContactNumber(builder) {
+  return builder.not("phone", "is", null).neq("phone", "");
+}
+
 async function countBusinessRows(build) {
   let builder = supabase.from("businesses").select("id", COUNT_ONLY);
   if (build) builder = build(builder);
@@ -469,7 +476,7 @@ export function countBusinesses({ statuses = [], country = "" } = {}) {
 }
 
 function businessOrderQuery(build) {
-  return build(supabase.from("businesses").select("id,data"))
+  return withContactNumber(build(supabase.from("businesses").select("id,data")))
     .order("is_top_verified", { ascending: false, nullsFirst: false })
     .order("claimed", { ascending: false, nullsFirst: false })
     .order("name", { ascending: true });
@@ -479,8 +486,8 @@ async function fetchMixedBusinessPage({ offset = 0, pageSize = 24 } = {}) {
   const from = Math.max(0, Number(offset) || 0);
   const size = Math.max(1, Math.min(100, Number(pageSize) || 24));
   const [countryCount, otherCount] = await Promise.all([
-    countBusinessRows(builder => builder.eq("country", HOME_MIX_COUNTRY)),
-    countBusinessRows(builder => builder.neq("country", HOME_MIX_COUNTRY))
+    countBusinessRows(builder => withContactNumber(builder.eq("country", HOME_MIX_COUNTRY))),
+    countBusinessRows(builder => withContactNumber(builder.neq("country", HOME_MIX_COUNTRY)))
   ]);
   const ranges = homeMixPage(homeMixBlocks(countryCount, otherCount), from, size);
   const pages = await Promise.all(ranges.map(range => businessOrderQuery(builder => (range.key === "country"
@@ -536,9 +543,9 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
   if (!String(search).trim() && !country && !city && !state && !category && !categoryList.length) {
     return fetchMixedBusinessPage({ offset, pageSize });
   }
-  let builder = supabase
-    .from("businesses")
-    .select("id,data", { count: "exact" });
+  let builder = withContactNumber(
+    supabase.from("businesses").select("id,data", { count: "exact" })
+  );
   if (country) builder = builder.eq("country", country);
   if (state) builder = builder.eq("state", state);
   const cityPattern = cityFilterPattern(city);

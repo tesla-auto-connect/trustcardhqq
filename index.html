@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=74">
+    <link rel="modulepreload" href="/owner.js?v=75">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -64,20 +64,13 @@
       box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.05);
     }
     .sf-card-action { min-height: 44px; }
-    /* Directory list: one full-width card per row on a phone (two squeezed
-       columns cut the shop name and the action button in half), then 3-up and
-       4-up on larger screens. */
+    /* Directory list: one full-width card per row, like the mobile app, on every
+       screen. Two or more columns cut the shop name and the action button. */
     .shops-grid {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 16px;
+      gap: 14px;
       align-items: stretch;
-    }
-    @media (min-width: 768px) {
-      .shops-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    }
-    @media (min-width: 1280px) {
-      .shops-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     .sf-card-cta {
       display: flex;
@@ -93,9 +86,8 @@
       transition: filter 0.16s ease;
     }
     .sf-card-cta:hover { filter: brightness(0.94); }
-    .sf-card-cta--whatsapp { background: #109B5A; }
-    .sf-card-cta--call { background: #2855A1; }
-    .sf-card-cta--map { background: #475569; }
+    .sf-card-cta--whatsapp { background: #059669; }
+    .sf-card-cta--call { background: #1D4ED8; }
     /* The whole card body is the tap target that opens the shop detail sheet,
        so it needs the browser's button resets without losing text alignment. */
     .sf-card-open {
@@ -123,18 +115,44 @@
       scroll-margin-top: 9.5rem;
     }
     .sf-app-header {
-      background: #0B172A;
-      box-shadow: 0 10px 30px -22px rgba(11, 23, 42, 0.9);
+      background: linear-gradient(135deg, #1D4ED8, #1E3A8A);
+      border-bottom-left-radius: 20px;
+      border-bottom-right-radius: 20px;
+      box-shadow: 0 16px 34px -24px rgba(30, 58, 138, 0.95);
     }
-    /* Search-first header: two stacked white fields inside a dark slate shell. */
-    .sf-search-shell {
-      border-radius: 16px;
-      background: #17263D;
-      padding: 0.5rem;
-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+    .sf-hero-title {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1.25;
+    }
+    @media (min-width: 640px) { .sf-hero-title { font-size: 24px; } }
+    .sf-hero-question {
+      text-align: center;
+      color: #fff;
+      font-weight: 800;
+    }
+    /* Hero search: one white location pill and one white text field, side by side. */
+    .sf-search-row {
+      display: flex;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+    .sf-search-loc {
+      display: flex;
+      min-width: 7.5rem;
+      max-width: 42%;
+      align-items: center;
+      gap: 0.35rem;
+      min-height: 46px;
+      border-radius: 12px;
+      background: #fff;
+      padding: 0 0.6rem;
     }
     .sf-search-field {
       display: flex;
+      flex: 1 1 auto;
+      min-width: 0;
       align-items: center;
       gap: 0.5rem;
       min-height: 46px;
@@ -143,32 +161,37 @@
       padding: 0 0.75rem;
       transition: box-shadow 0.15s ease;
     }
-    .sf-search-field:focus-within { box-shadow: 0 0 0 3px rgba(16, 155, 90, 0.35); }
-    .sf-tab-bar {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.375rem;
-      border-top: 1px solid rgba(255, 255, 255, 0.08);
-      padding-top: 0.5rem;
+    .sf-search-field:focus-within { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.45); }
+    .sf-search-loc:focus-within { box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.45); }
+    /* Quick filter pills sit under the hero on the off-white page. */
+    .sf-filter-pills {
+      display: flex;
+      gap: 0.5rem;
+      overflow-x: auto;
+      padding: 0.15rem 0.1rem 0.35rem;
+      scrollbar-width: none;
     }
-    .sf-tab {
+    .sf-filter-pills::-webkit-scrollbar { display: none; }
+    .sf-filter-pill {
+      flex: 0 0 auto;
       border-radius: 9999px;
-      padding: 0.55rem 0.75rem;
+      border: 1px solid #E2E8F0;
+      background: #fff;
+      padding: 0.5rem 0.85rem;
       font-size: 12px;
       font-weight: 800;
       line-height: 1.1;
-      transition: background-color 0.15s ease, color 0.15s ease;
+      color: #334155;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
     }
-    .sf-tab[aria-selected="true"] {
-      background: #FFFFFF;
-      color: #0B172A;
-      box-shadow: 0 1px 2px rgba(2, 6, 23, 0.25);
+    .sf-filter-pill:hover { border-color: #CBD5E1; }
+    .sf-filter-pill[aria-selected="true"] {
+      background: #1D4ED8;
+      border-color: #1D4ED8;
+      color: #fff;
+      box-shadow: 0 8px 18px -12px rgba(29, 78, 216, 0.9);
     }
-    .sf-tab[aria-selected="false"] {
-      background: transparent;
-      color: #CBD5E1;
-    }
-    .sf-tab[aria-selected="false"]:hover { background: rgba(255, 255, 255, 0.1); }
     .sf-faq-card {
       border-radius: 16px;
       border: 1px solid #E2E8F0;
@@ -182,6 +205,54 @@
       color: #0B172A;
       box-shadow: 0 12px 28px -14px rgba(15, 23, 42, 0.45);
     }
+    /* Five-tab mobile navigation: fixed to the bottom, clear of the safe area. */
+    body.sf-has-bottom-nav { padding-bottom: 76px; }
+    .sf-bottom-nav {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 45;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      align-items: center;
+      height: 60px;
+      border-top: 1px solid #E2E8F0;
+      background: #fff;
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      box-shadow: 0 -8px 24px -22px rgba(15, 23, 42, 0.9);
+    }
+    .sf-bottom-tab {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      height: 60px;
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1;
+      color: #64748B;
+      transition: color 0.15s ease;
+    }
+    .sf-bottom-tab svg { height: 22px; width: 22px; }
+    .sf-bottom-tab[aria-selected="true"] { color: #1D4ED8; }
+    .sf-bottom-tab--sell {
+      color: #64748B;
+    }
+    .sf-bottom-tab--sell[aria-selected="true"] { color: #1D4ED8; }
+    .sf-bottom-tab--sell span.sf-sell-badge {
+      display: inline-flex;
+      height: 38px;
+      width: 38px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      background: #1D4ED8;
+      color: #fff;
+      box-shadow: 0 10px 20px -12px rgba(29, 78, 216, 0.95);
+    }
+    .sf-bottom-tab--sell svg { height: 22px; width: 22px; }
     .sf-brand-mark {
       display: inline-flex;
       height: 32px;
@@ -292,53 +363,48 @@
     }
     .sf-location-select:focus { outline: none; }
     .sf-location-chevron { pointer-events: none; }
-    .sf-category-strip {
-      display: flex;
+    /* Quick category grid: four tiles per row, indigo and orange icon chips. */
+    .sf-cat-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 0.5rem;
-      overflow-x: auto;
-      scroll-snap-type: x proximity;
-      padding: 0.15rem 0.15rem 0.55rem;
-      scrollbar-width: none;
     }
-    .sf-category-strip::-webkit-scrollbar { display: none; }
-    .sf-category-chip {
+    .sf-cat-tile {
       display: flex;
-      width: 5.5rem;
-      flex: 0 0 auto;
-      scroll-snap-align: start;
       flex-direction: column;
       align-items: center;
-      gap: 0.4rem;
-      border-radius: 16px;
-      border: 1px solid #e2e8f0;
+      justify-content: flex-start;
+      gap: 0.35rem;
+      border-radius: 12px;
+      border: 1px solid #E2E8F0;
       background: #fff;
-      padding: 0.55rem 0.35rem 0.6rem;
-      box-shadow: 0 6px 16px -14px rgba(15, 23, 42, 0.55);
-      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+      padding: 0.65rem 0.2rem 0.55rem;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
     }
-    .sf-category-chip:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -16px rgba(15, 23, 42, 0.6); }
-    .sf-category-chip[aria-selected="true"] {
-      border-color: #059669;
-      box-shadow: 0 0 0 2px #059669, 0 10px 22px -16px rgba(5, 150, 105, 0.7);
+    .sf-cat-tile:hover { transform: translateY(-1px); border-color: #CBD5E1; }
+    .sf-cat-tile[aria-selected="true"] {
+      border-color: #1D4ED8;
+      box-shadow: 0 0 0 2px #1D4ED8;
     }
-    .sf-category-badge {
+    .sf-cat-icon {
       display: inline-flex;
-      height: 34px;
-      width: 34px;
+      height: 40px;
+      width: 40px;
       align-items: center;
       justify-content: center;
-      border-radius: 9999px;
-      color: #fff;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 6px 12px -8px rgba(15, 23, 42, 0.7);
+      border-radius: 12px;
     }
-    .sf-category-label {
+    .sf-cat-icon svg { height: 21px; width: 21px; }
+    .sf-cat-icon--indigo { background: #EEF2FF; color: #1D4ED8; }
+    .sf-cat-icon--orange { background: #FFF7ED; color: #EA580C; }
+    .sf-cat-label {
       font-size: 10px;
       font-weight: 800;
-      line-height: 1.1;
+      line-height: 1.15;
       text-align: center;
       color: #334155;
     }
-    .sf-category-chip[aria-selected="true"] .sf-category-label { color: #065f46; }
     .sf-banner-pattern {
       position: absolute;
       inset: 0;
@@ -394,7 +460,7 @@
     }
   </style>
 </head>
-<body class="bg-slate-100 text-slate-900 antialiased">
+<body class="sf-has-bottom-nav bg-[#F8FAFC] text-slate-900 antialiased">
 
   <!-- Inline icon sprite: the cards reference these, so no icon font is needed. -->
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
@@ -441,39 +507,41 @@
     <symbol id="emblem-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.4v2.8M12 18.8v2.8M2.4 12h2.8M18.8 12h2.8M5.2 5.2 7.2 7.2M16.8 16.8l2 2M18.8 5.2l-2 2M7.2 16.8l-2 2"/></symbol>
     <symbol id="emblem-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v6c0 4.4-3 7.4-7 8.8-4-1.4-7-4.4-7-8.8V6l7-2.8Z"/><path d="M9 12.1l2 2 4-4"/></symbol>
     <symbol id="emblem-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
-    <symbol id="brand-pin-check" viewBox="0 0 24 24" fill="none"><path d="M12 2.2a6.85 6.85 0 0 0-6.85 6.85c0 5.02 5.94 11.7 6.19 11.98a.9.9 0 0 0 1.32 0c.25-.28 6.19-6.96 6.19-11.98A6.85 6.85 0 0 0 12 2.2Z" fill="currentColor"/><path d="M8.85 9.15l2.15 2.15 4.15-4.15" stroke="#FBBF24" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="brand-pin-check" viewBox="0 0 24 24" fill="none"><path d="M12 2.2a6.85 6.85 0 0 0-6.85 6.85c0 5.02 5.94 11.7 6.19 11.98a.9.9 0 0 0 1.32 0c.25-.28 6.19-6.96 6.19-11.98A6.85 6.85 0 0 0 12 2.2Z" fill="currentColor"/><path d="M8.85 9.15l2.15 2.15 4.15-4.15" stroke="#FFFFFF" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="icon-nav-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 11 12 4l8.5 7"/><path d="M6 10.2V20h12v-9.8"/><path d="M10.5 20v-5h3v5"/></symbol>
+    <symbol id="icon-nav-saved" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h11a1 1 0 0 1 1 1V21L12 16.6 5.5 21V4.5a1 1 0 0 1 1-1Z"/></symbol>
+    <symbol id="icon-nav-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-nav-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3.5 20.5l1-4.4A8.5 8.5 0 1 1 20.5 12Z"/></symbol>
+    <symbol id="icon-nav-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20.2c1.3-3.6 4-5.4 7.5-5.4s6.2 1.8 7.5 5.4"/></symbol>
   </svg>
 
-  <!-- SEARCH-FIRST MARKETPLACE HEADER -->
+  <!-- ROYAL INDIGO HERO HEADER -->
   <header class="sf-app-header sticky top-0 z-40 text-white">
     <div class="mx-auto w-full max-w-6xl px-4 sm:px-6">
       <div class="flex flex-wrap items-center gap-2 py-3">
         <a href="/" onclick="event.preventDefault(); showView('home');" class="flex shrink-0 items-center gap-2 rounded-lg">
-          <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[22px] w-[22px] text-emerald-500" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
-          <span class="whitespace-nowrap text-[14px] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</span>
+          <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[26px] w-[26px] text-[#10B981]" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
+          <span class="whitespace-nowrap text-[15px] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</span>
         </a>
         <nav id="nav-actions" class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Account and listing actions"></nav>
       </div>
 
-      <form class="sf-search-shell mt-1 flex flex-col gap-2" role="search" onsubmit="event.preventDefault(); handleDirectorySearchSubmit();">
-        <label for="search-input" class="sf-search-field">
-          <svg class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg>
-          <input id="search-input" type="search" autocomplete="off" oninput="handleDirectorySearchInput()" placeholder="Search pharmacies, mechanics, supermarkets..." class="sf-search-input w-full min-w-0 border-0 bg-transparent text-[13px] text-[#0F172A] placeholder:text-slate-400 sm:text-sm" aria-label="Search businesses" />
-        </label>
-        <label for="filter-location" class="sf-search-field relative">
-          <svg class="h-4 w-4 shrink-0 text-[#109B5A]" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+      <h1 class="sf-hero-title sf-hero-question pb-2.5">What are you looking for?</h1>
+
+      <form class="sf-search-row pb-3.5" role="search" onsubmit="event.preventDefault(); handleDirectorySearchSubmit();">
+        <label for="filter-location" class="sf-search-loc">
+          <svg class="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
           <select id="filter-location" onchange="handleLocationFilterChange(this.value)" class="sf-location-select" aria-label="Filter by location">
-            <option value="">All Locations</option>
+            <option value="">All Nigeria</option>
           </select>
           <svg class="sf-location-chevron h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg>
         </label>
+        <label for="search-input" class="sf-search-field">
+          <svg class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg>
+          <input id="search-input" type="search" autocomplete="off" oninput="handleDirectorySearchInput()" placeholder="I am looking for..." class="sf-search-input w-full min-w-0 border-0 bg-transparent text-[13px] text-[#0F172A] placeholder:text-slate-400 sm:text-sm" aria-label="Search businesses" />
+        </label>
         <button type="submit" class="sr-only">Search</button>
       </form>
-
-      <div class="sf-tab-bar mt-2.5 pb-2.5" role="tablist" aria-label="Marketplace view">
-        <button id="nav-tab-directory" type="button" role="tab" aria-selected="true" onclick="switchMarketplaceView('directory')" class="sf-tab">Shops Directory</button>
-        <button id="nav-tab-feed" type="button" role="tab" aria-selected="false" onclick="switchMarketplaceView('feed')" class="sf-tab">Products Feed</button>
-      </div>
 
       <div class="hidden" aria-hidden="true">
         <select id="filter-country" onchange="loadStatesWorldwide()" tabindex="-1"><option value="">Nigeria &amp; Africa · verified local businesses</option></select>
@@ -485,7 +553,7 @@
   </header>
 
   <!-- VIEW 1: HOMEPAGE -->
-  <main id="view-home" class="mx-auto w-full max-w-6xl bg-[#F4F6F8] px-4 py-5 space-y-5 sm:px-6">
+  <main id="view-home" class="mx-auto w-full max-w-3xl px-4 py-4 space-y-4 sm:px-6">
 
     <!-- BROADCAST BUYER REQUEST BANNER -->
     <section id="buyer-request-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg" aria-labelledby="buyer-request-banner-title">
@@ -507,9 +575,19 @@
         <h1 id="directory-heading" class="text-left text-[20px] font-extrabold leading-snug text-[#0B172A] sm:text-2xl">Businesses &amp; Services</h1>
       </div>
 
-      <!-- FLOATING CATEGORY STRIP -->
+      <!-- QUICK FILTER PILLS -->
+      <section aria-label="Marketplace filters" class="mb-3">
+        <div class="sf-filter-pills" role="tablist" aria-label="Marketplace filters">
+          <button id="nav-tab-directory" type="button" role="tab" aria-selected="true" onclick="switchMarketplaceView('directory')" class="sf-filter-pill">Shops Directory</button>
+          <button id="nav-tab-feed" type="button" role="tab" aria-selected="false" onclick="switchMarketplaceView('feed')" class="sf-filter-pill">Products Feed</button>
+          <button id="pill-verified" type="button" role="tab" aria-selected="false" onclick="toggleVerifiedShopsFilter()" class="sf-filter-pill">Verified Shops</button>
+          <button id="pill-claim" type="button" role="button" onclick="startClaimListingFromFooter()" class="sf-filter-pill">Claim Business</button>
+        </div>
+      </section>
+
+      <!-- 4-COLUMN CATEGORY GRID -->
       <section aria-label="Browse by category" class="mb-4">
-        <div id="category-strip" class="sf-category-strip" role="tablist" aria-label="Business categories"></div>
+        <div id="category-grid" class="sf-cat-grid" role="tablist" aria-label="Business categories"></div>
       </section>
 
       <div id="directory-grid" class="shops-grid"></div>
@@ -1218,7 +1296,7 @@
 </footer>
 
 <!-- FLOATING SUPPORT BUTTON -->
-<div class="fixed bottom-4 right-4 z-50 flex flex-col items-end">
+<div class="fixed bottom-[74px] right-4 z-40 flex flex-col items-end">
   <div id="support-menu" class="hidden bg-white border border-slate-200 rounded-xl shadow-lg p-3 mb-2 w-48 space-y-2">
     <p class="text-[11px] font-bold text-slate-500 uppercase">Need Help?</p>
     <a href="https://wa.me/2348128745721" target="_blank" class="block text-xs font-semibold text-emerald-600 hover:underline">
@@ -1590,8 +1668,27 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=74"></script>
+<script type="module" src="/owner.js?v=75"></script>
   
   
+<!-- STICKY 5-TAB BOTTOM NAVIGATION -->
+<nav class="sf-bottom-nav" aria-label="Primary navigation">
+  <button id="bottom-tab-home" type="button" class="sf-bottom-tab" aria-selected="true" onclick="handleBottomNav('home')">
+    <svg aria-hidden="true" focusable="false"><use href="#icon-nav-home"></use></svg><span>Home</span>
+  </button>
+  <button id="bottom-tab-saved" type="button" class="sf-bottom-tab" aria-selected="false" onclick="handleBottomNav('saved')">
+    <svg aria-hidden="true" focusable="false"><use href="#icon-nav-saved"></use></svg><span>Saved</span>
+  </button>
+  <button id="bottom-tab-sell" type="button" class="sf-bottom-tab sf-bottom-tab--sell" aria-selected="false" aria-label="List a business or post a product" onclick="handleBottomNav('sell')">
+    <span class="sf-sell-badge"><svg aria-hidden="true" focusable="false"><use href="#icon-nav-plus"></use></svg></span><span>Sell</span>
+  </button>
+  <button id="bottom-tab-messages" type="button" class="sf-bottom-tab" aria-selected="false" onclick="handleBottomNav('messages')">
+    <svg aria-hidden="true" focusable="false"><use href="#icon-nav-chat"></use></svg><span>Messages</span>
+  </button>
+  <button id="bottom-tab-profile" type="button" class="sf-bottom-tab" aria-selected="false" onclick="handleBottomNav('profile')">
+    <svg aria-hidden="true" focusable="false"><use href="#icon-nav-user"></use></svg><span>Profile</span>
+  </button>
+</nav>
+
 </body>
 </html>

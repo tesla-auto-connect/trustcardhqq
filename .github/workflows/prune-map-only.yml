@@ -1,15 +1,15 @@
-name: Prune phone-less map listings
+name: Prune phone-less listings
 
 on:
   workflow_dispatch:
     inputs:
       apply:
-        description: "Delete the listings the current import rules reject (false = report only)"
+        description: "Delete the listings with no phone or WhatsApp number (false = report only)"
         type: boolean
         required: false
         default: false
       areas:
-        description: "Only these hubs, comma separated (blank = every hub)"
+        description: "Only these hubs, comma separated (blank = every listing)"
         required: false
         default: ""
 

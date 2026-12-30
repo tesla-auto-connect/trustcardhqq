@@ -56,12 +56,13 @@ test("the promo box between the tabs and the directory heading is gone", () => {
   assert.doesNotMatch(index, /Verified-since date on every shop/);
   assert.doesNotMatch(index, /Find a Verified Vendor/);
   assert.doesNotMatch(index, /Verify Any Vendor Before You Transfer Money/);
-  // The heading now follows the tabs directly, on the light grey page.
+  // The heading now follows the tabs directly, on the off-white page.
   const heading = index.indexOf('id="directory-heading"');
-  const strip = index.indexOf('id="category-strip"');
+  const pills = index.indexOf('class="sf-filter-pills"');
+  const strip = index.indexOf('id="category-grid"');
   const grid = index.indexOf('id="directory-grid"');
-  assert.ok(heading > 0 && strip > heading && grid > strip, "heading, then categories, then the list");
-  assert.match(index, /id="view-home" class="mx-auto w-full max-w-6xl bg-\[#F4F6F8\]/);
+  assert.ok(heading > 0 && pills > heading && strip > pills && grid > strip, "heading, then pills, then categories, then the list");
+  assert.match(index, /<body class="sf-has-bottom-nav bg-\[#F8FAFC\]/);
   assert.match(index, /Businesses &amp; Services/);
 });
 

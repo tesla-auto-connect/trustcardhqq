@@ -134,11 +134,6 @@ function pageHtml(page) {
   const business = isBusiness ? page.business : null;
   const phone = business ? absolutePhone(business.phone || business.whatsapp) : "";
   const whatsappPhone = business && business.hasWhatsApp ? absolutePhone(business.whatsappNumber || business.whatsapp) : "";
-  // A phone-less map listing still needs one action on the crawlable page, the
-  // same "View on Map" hand-off the directory card offers.
-  const mapsHref = business && !phone && !whatsappPhone
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([business.name, business.address, business.city, business.country].filter(Boolean).join(", "))}`
-    : "";
   const rating = business && Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0
     ? `<p class="rating">★ ${Number(business.ratingAverage).toFixed(1)} / 5 from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}</p>`
     : "";
@@ -147,7 +142,6 @@ function pageHtml(page) {
        <p>${escapeHtml(business.address || "")}</p>
        ${phone ? `<p>Call: <a href="tel:${escapeHtml(phone)}">${escapeHtml(phone)}</a></p>` : ""}
        ${whatsappPhone ? `<p>WhatsApp: <a href="https://wa.me/${whatsappPhone.replace(/[^0-9]/g, "")}">${escapeHtml(whatsappPhone)}</a></p>` : ""}
-       ${mapsHref ? `<p><a class="secondary" href="${escapeHtml(mapsHref)}">View on Map / Claim Shop</a></p>` : ""}
        ${rating}
        <p>${escapeHtml(business.description || "").slice(0, 900)}</p>`
     : `<p>${page.businesses.length} listing${page.businesses.length === 1 ? "" : "s"} shown.</p>
@@ -302,10 +296,7 @@ async function writeListingFeed(businesses) {
     .filter((business) => business && business.name && business.published !== false &&
       business.trust_status !== "suspended" && business.account_locked !== true)
     .map(publicListing)
-    // A phone-less map listing is still a real row: the card falls back to the
-    // map link and the owner can claim it. A junk number is dropped instead of
-    // rendering a dead call button offline.
-    .filter((listing) => listing.phone === "" || /^[1-9]\d{7,14}$/.test(listing.phone))
+    .filter((listing) => /^[1-9]\d{7,14}$/.test(listing.phone))
     .sort((a, b) => Number(b.isTopVerified) - Number(a.isTopVerified) ||
       a.country.localeCompare(b.country) || a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
   const feedDir = path.join(repoRoot, "data");
@@ -319,8 +310,16 @@ async function writeListingFeed(businesses) {
   return listings.length;
 }
 
+// The public catalogue is a contact list: every sitemap URL, SEO page and feed
+// row has a number behind it, so no card is left without a WhatsApp or Call
+// action. Phone-less OSM rows never reach the crawlable surface.
+function hasContactNumber(business) {
+  const digits = String(business?.phone || business?.whatsapp || "").replace(/[^0-9]/g, "");
+  return /^[1-9]\d{7,14}$/.test(digits);
+}
+
 async function main() {
-  const businesses = await loadBusinesses();
+  const businesses = (await loadBusinesses()).filter(hasContactNumber);
   const xml = buildSitemapXml(businesses);
   const urlCount = (xml.match(/<url>/g) || []).length;
   if (urlCount > 50000) {

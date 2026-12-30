@@ -26,13 +26,12 @@ test("the dashboard reports Supabase totals, not Firestore", () => {
   assert.doesNotMatch(index, /Live Firestore totals/);
 });
 
-test("the directory list is one full-width card per phone screen", () => {
+test("the directory list is one full-width card per row on every screen", () => {
   const index = read("index.html");
   assert.match(index, /id="directory-grid" class="shops-grid"/, "the grid uses the shops-grid class");
   assert.doesNotMatch(index, /id="directory-grid" class="grid grid-cols-2/, "no 2-up mobile grid");
-  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 16px;/, "single column, 16px gap");
-  assert.match(index, /@media \(min-width: 768px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/, "3-up from 768px");
-  assert.match(index, /@media \(min-width: 1280px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\); \}/, "4-up from 1280px");
+  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 14px;/, "always a single column");
+  assert.doesNotMatch(index, /\.shops-grid \{ grid-template-columns: repeat\([34],/, "the list never becomes a multi-up grid");
 });
 
 test("listing cards share one height, lift on hover and keep 44px tap targets", () => {
@@ -41,9 +40,9 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
   assert.match(index, /\.sf-listing-card:hover,[\s\S]*?transform: translateY\(-2px\);/);
   assert.match(index, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.sf-listing-card:hover[\s\S]*?transform: none;/, "reduced motion keeps cards still");
   assert.match(index, /\.sf-card-cta \{[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/, "the action button is 44px tall with an 8px radius");
-  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #109B5A; \}/);
-  assert.match(index, /\.sf-card-cta--call \{ background: #2855A1; \}/);
-  assert.match(index, /\.sf-card-cta--map \{ background: #475569; \}/);
+  assert.match(index, /\.sf-card-cta--whatsapp \{ background: #059669; \}/);
+  assert.match(index, /\.sf-card-cta--call \{ background: #1D4ED8; \}/);
+  assert.doesNotMatch(index, /sf-card-cta--map/, "there is no map button");
 
   const card = cardSource();
   assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/);
@@ -74,15 +73,22 @@ test("only a verified shop gets the mint pill; unverified shops carry no badge",
   assert.match(card, /<div class="flex items-start justify-between gap-2">[\s\S]*?\$\{verifiedPill\}[\s\S]*?<\/div>/);
 });
 
-test("the contact button is WhatsApp, then Call, and never breaks on a phone-less shop", () => {
+test("the contact button is exactly WhatsApp or Call, and nothing else", () => {
   const card = cardSource();
   assert.match(card, /const whatsappHref = listingWhatsAppUrl\(b\);/);
   assert.match(card, /const telHref = listingTelUrl\(b\);/);
-  assert.match(card, /const contactAction = whatsappHref[\s\S]*?sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?sf-card-cta--call[\s\S]*?Call Now<\/a>`[\s\S]*?: `[\s\S]*?sf-card-cta--map[\s\S]*?View on Map \/ Claim Shop<\/a>`/);
+  assert.match(card, /const contactAction = whatsappHref[\s\S]*?sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?sf-card-cta--call[\s\S]*?Call Business<\/a>`[\s\S]*?: ""/);
   assert.match(card, /href="\$\{escapeHtml\(whatsappHref\)\}"[\s\S]*?data-listing-channel="whatsapp"/);
   assert.match(card, /href="\$\{escapeHtml\(telHref\)\}"[\s\S]*?data-listing-channel="call"/);
-  assert.match(card, /href="\$\{escapeHtml\(listingMapsUrl\(b\)\)\}"/, "a phone-less OSM listing opens the map");
+  const action = card.slice(card.indexOf("const contactAction = whatsappHref"), card.indexOf("// The profile route"));
+  assert.doesNotMatch(action, /listingMapsUrl/, "the card action has no map fallback");
   assert.doesNotMatch(card, /wa\.me/, "the card never builds its own WhatsApp URL");
+});
+
+test("the directory never renders a row a buyer cannot contact", () => {
+  const owner = read("owner.js");
+  assert.match(owner, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(b\.name\) && Boolean\(listingPhone\(b\)\)\);/);
+  assert.match(read("supabase/db.js"), /function withContactNumber\(builder\) \{\s*return builder\.not\("phone", "is", null\)\.neq\("phone", ""\);/, "the page query only reads rows with a number");
 });
 
 test("tapping the card body opens the shop detail sheet", () => {

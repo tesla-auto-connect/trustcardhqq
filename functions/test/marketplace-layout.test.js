@@ -30,34 +30,37 @@ function categories() {
   return new Function(`${ownerSlice("const CATEGORIES = [", "];")}];\nreturn CATEGORIES;`)();
 }
 
-test("the header puts search first, with an All Locations picker", () => {
+test("the hero puts the question and one search row above the directory", () => {
   const index = read("index.html");
   const header = index.slice(index.indexOf("<header class=\"sf-app-header"), index.indexOf("</header>"));
-  assert.match(header, /id="search-input"/);
-  assert.match(header, /placeholder="Search pharmacies, mechanics, supermarkets\.\.\."/);
+  assert.match(header, /<h1 class="sf-hero-title sf-hero-question pb-2\.5">What are you looking for\?<\/h1>/);
+  assert.match(header, /class="sf-search-row pb-3\.5"/);
+  assert.match(header, /placeholder="I am looking for\.\.\."/);
   assert.match(header, /id="filter-location"/);
-  assert.match(header, /<option value="">All Locations<\/option>/);
+  assert.match(header, /<option value="">All Nigeria<\/option>/);
   assert.match(header, /onchange="handleLocationFilterChange\(this\.value\)"/);
   assert.match(header, /id="nav-actions"/);
-  assert.ok(header.indexOf("id=\"search-input\"") < header.indexOf("</form>"), "search sits inside the header form");
+  assert.ok(header.indexOf("id=\"filter-location\"") < header.indexOf("id=\"search-input\""), "the location pill sits left of the search field");
+  assert.ok(header.indexOf("What are you looking for?") < header.indexOf("sf-search-row"), "the question sits above the search row");
 });
 
-test("the header keeps the navy brand and the emerald list button", () => {
+test("the header is a royal indigo gradient with the emerald pin and a My Dashboard pill", () => {
   const index = read("index.html");
   const owner = read("owner.js");
-  assert.match(index, /\.sf-app-header \{[\s\S]*?background: #0B172A;/);
-  assert.match(index, /<symbol id="brand-pin-check"[\s\S]*?fill="currentColor"[\s\S]*?stroke="#FBBF24"/);
+  assert.match(index, /\.sf-app-header \{[\s\S]*?background: linear-gradient\(135deg, #1D4ED8, #1E3A8A\);[\s\S]*?border-bottom-left-radius: 20px;[\s\S]*?border-bottom-right-radius: 20px;/);
+  assert.match(index, /<symbol id="brand-pin-check"[\s\S]*?fill="currentColor"[\s\S]*?stroke="#FFFFFF"/);
   assert.match(index, /sf-brand-mark[\s\S]*?<use href="#brand-pin-check"><\/use>/);
-  assert.match(index, /text-\[14px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
-  assert.match(owner, /const listButton = '<button type="button" onclick="startAddBusinessFlow\(\)"[^']*rounded-full bg-\[#109B5A\]/);
-  assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*border border-white\/40[^"]*">My Dashboard<\/button>`/);
-  assert.match(owner, /nav\.innerHTML = `\$\{guideButton\}\$\{dashboardButton\("showView\('dashboard'\)"\)\}\$\{listButton\}`/);
+  assert.match(index, /text-\[15px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
+  assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*rounded-full border border-white\/60[^"]*">My Dashboard<\/button>`/);
+  assert.match(owner, /nav\.innerHTML = dashboardButton\("showView\('dashboard'\)"\);/);
+  assert.match(owner, /nav\.innerHTML = dashboardButton\("openAuth\(false\)"\);/);
+  assert.doesNotMatch(owner, /const listButton = /, "the top bar keeps one pill; listing lives in the Sell tab");
 });
 
-test("the location picker is dynamic and defaults to every location", () => {
+test("the location picker is dynamic and defaults to All Nigeria", () => {
   const owner = read("owner.js");
   assert.match(owner, /function populateLocationOptions\(force = false\)/);
-  assert.match(owner, /option\("", "All Locations"\)/);
+  assert.match(owner, /option\("", "All Nigeria"\)/);
   assert.match(owner, /countries\.map\(country => option\(`country:\$\{country\}`, country\)\)/);
   assert.match(owner, /cities\.map\(city => option\(`city:\$\{city\}`, city\)\)/);
   assert.match(owner, /window\.handleLocationFilterChange = \(value\) => \{/);
@@ -68,27 +71,38 @@ test("the location picker is dynamic and defaults to every location", () => {
   assert.match(owner, /applyDirectoryRoute\(parseDirectoryRoute\(\)\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
 });
 
-test("the category strip floats white cards with gradient badges and an emerald active ring", () => {
+test("the home grid is four category tiles per row on the off-white page", () => {
   const index = read("index.html");
-  assert.match(index, /<div id="category-strip" class="sf-category-strip" role="tablist"/);
-  assert.match(index, /\.sf-category-strip \{[\s\S]*?overflow-x: auto;/);
-  assert.match(index, /\.sf-category-chip \{[\s\S]*?background: #fff;/);
-  assert.match(index, /\.sf-category-chip\[aria-selected="true"\] \{[\s\S]*?#059669/);
-  assert.match(index, /\.sf-category-badge \{[\s\S]*?border-radius: 9999px;/);
+  assert.match(index, /<div id="category-grid" class="sf-cat-grid" role="tablist"/);
+  assert.match(index, /\.sf-cat-grid \{\s*display: grid;\s*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);\s*gap: 0\.5rem;/, "four columns");
+  assert.match(index, /\.sf-cat-tile \{[\s\S]*?background: #fff;/);
+  assert.match(index, /\.sf-cat-tile\[aria-selected="true"\] \{[\s\S]*?#1D4ED8/);
+  assert.match(index, /\.sf-cat-icon--indigo \{ background: #EEF2FF; color: #1D4ED8; \}/);
+  assert.match(index, /\.sf-cat-icon--orange \{ background: #FFF7ED; color: #EA580C; \}/);
+  assert.match(index, /<body class="sf-has-bottom-nav bg-\[#F8FAFC\]/, "the page background is #F8FAFC");
 });
 
-test("the strip renders curated shelves with an active state", () => {
+test("the category grid renders the eight requested tiles and filters on tap", () => {
   const owner = read("owner.js");
   assert.match(owner, /function renderCategoryStrip\(\)/);
-  assert.match(owner, /aria-selected="\$\{selected \? "true" : "false"\}"/);
-  assert.match(owner, /linear-gradient\(135deg, \$\{tone\.from\}, \$\{tone\.to\}\)/);
-  assert.match(owner, /window\.selectCategoryChip = \(value\) => \{/);
+  assert.match(owner, /aria-selected="\$\{selected \? "true" : "false"\}" data-cat-tile=/);
+  assert.match(owner, /window\.selectHomeCategory = \(tileId\) => \{/);
+  const { HOME_CATEGORY_TILES } = new Function(
+    `const CATEGORY_GROUP_PREFIX = "group:";\n${owner.slice(owner.indexOf("const HOME_CATEGORY_TILES = ["), owner.indexOf("function renderCategoryStrip()"))}\nreturn { HOME_CATEGORY_TILES };`
+  )();
+  const labels = HOME_CATEGORY_TILES.map(tile => tile.label);
+  assert.deepEqual(labels, [
+    "List Shop", "Trending", "Vehicles & Parts", "Phones & Tablets",
+    "Electronics", "Fashion", "Services", "Supermarkets"
+  ]);
   const { CATEGORY_STRIP } = stripModel();
-  const labels = CATEGORY_STRIP.map((group) => group.label);
-  for (const label of ["All", "Supermarkets", "Restaurants", "Auto & Parts", "Pharmacy", "Electronics", "Real Estate", "Fashion", "Services"]) {
-    assert.ok(labels.includes(label), `missing strip label ${label}`);
+  for (const tile of HOME_CATEGORY_TILES.filter(item => item.value)) {
+    const group = tile.value.startsWith("group:") ? tile.value.slice(6) : "";
+    const known = group ? CATEGORY_STRIP.some(entry => entry.id === group) : categories().includes(tile.value);
+    assert.ok(known, `${tile.label} points at a filter that does not exist: ${tile.value}`);
   }
-  assert.equal(CATEGORY_STRIP[0].id, "", "the first chip clears the filter");
+  assert.equal(HOME_CATEGORY_TILES.filter(tile => tile.action === "list").length, 1, "one tile opens the listing flow");
+  assert.equal(HOME_CATEGORY_TILES.filter(tile => tile.action === "trending").length, 1, "one tile sorts by rating");
 });
 
 test("every stored category belongs to exactly one shelf", () => {
@@ -130,8 +144,7 @@ test("cards use a single-column mobile list inside a clean white container", () 
   const index = read("index.html");
   const card = cardSource();
   assert.match(index, /id="directory-grid" class="shops-grid"\s*>/, "the list grid is the shops-grid");
-  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 16px;/, "one column, 16px gap");
-  assert.match(index, /@media \(min-width: 768px\) \{\s*\.shops-grid \{ grid-template-columns: repeat\(3, minmax\(0, 1fr\)\); \}/);
+  assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 14px;/, "one column of full-width cards");
   assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/, "white rounded container");
   // The storefront photo and the trust ledger moved into the detail sheet, so
   // the list row stays a clean text card with a single action button.
@@ -161,8 +174,8 @@ test("card actions are one full-width button that keeps its tracking hooks", () 
   assert.match(card, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
   assert.match(card, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
   assert.match(card, /sf-card-cta sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp/);
-  assert.match(card, /sf-card-cta sf-card-cta--call[\s\S]*?Call Now/);
-  assert.match(card, /sf-card-cta sf-card-cta--map[\s\S]*?View on Map \/ Claim Shop/);
+  assert.match(card, /sf-card-cta sf-card-cta--call[\s\S]*?Call Business/);
+  assert.doesNotMatch(card, /sf-card-cta--map|View on Map/, "map-only listings are gone");
   // Claim, support and report are one tap away inside the sheet.
   const owner = read("owner.js");
   const sheet = owner.slice(

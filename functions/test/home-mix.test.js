@@ -110,8 +110,8 @@ test("only the unscoped homepage feed is mixed; a country, city or search stays 
   assert.match(page, /if \(!String\(search\)\.trim\(\) && !country && !city && !state && !category && !categoryList\.length\) \{/);
   assert.match(page, /return fetchMixedBusinessPage\(\{ offset, pageSize \}\);/);
   const mixed = db.slice(db.indexOf("async function fetchMixedBusinessPage"), db.indexOf("// Exact database-wide counters"));
-  assert.match(mixed, /countBusinessRows\(builder => builder\.eq\("country", HOME_MIX_COUNTRY\)\)/);
-  assert.match(mixed, /countBusinessRows\(builder => builder\.neq\("country", HOME_MIX_COUNTRY\)\)/);
+  assert.match(mixed, /countBusinessRows\(builder => withContactNumber\(builder\.eq\("country", HOME_MIX_COUNTRY\)\)\)/);
+  assert.match(mixed, /countBusinessRows\(builder => withContactNumber\(builder\.neq\("country", HOME_MIX_COUNTRY\)\)\)/);
   const ordered = db.slice(db.indexOf("function businessOrderQuery"), db.indexOf("async function fetchMixedBusinessPage"));
   assert.match(mixed, /businessOrderQuery\(builder => \(range\.key === "country"/);
   assert.match(ordered, /\.order\("is_top_verified", \{ ascending: false, nullsFirst: false \}\)[\s\S]*?\.order\("claimed", \{ ascending: false, nullsFirst: false \}\)[\s\S]*?\.order\("name", \{ ascending: true \}\)/);

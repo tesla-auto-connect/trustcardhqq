@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=6";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=7";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "24";
+const SW_ASSET_VERSION = "25";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -298,6 +298,14 @@ const inquirySessionKeys = new Map();
 const countedInquiryBusinesses = new Set();
 const reviewSessionKeys = new Map();
 const trackedProfileViews = new Set();
+
+// Bookmarks for the Saved tab. A saved shop is only an id in localStorage, so a
+// pruned or suspended listing simply drops out of the saved list.
+const SAVED_SHOPS_KEY = "swiftfind_saved_shops_v1";
+let verifiedShopsOnly = false;
+let savedShopsOnly = false;
+let directorySort = "";
+let activeBottomTab = "home";
 
 const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const BUYER_REQUEST_MAX_VENDORS = 5;
@@ -482,6 +490,13 @@ const CATEGORY_STRIP = [
 
 const CATEGORY_GROUP_PREFIX = "group:";
 
+// A shelf ("group:services") is a filter, not a category name: headings and
+// banners must print the shelf label instead of the raw value.
+function categoryLabelFor(value) {
+  const group = categoryGroupFor(value);
+  return group ? group.label : String(value || "");
+}
+
 function categoryGroupFor(value) {
   const raw = String(value || "");
   if (!raw.startsWith(CATEGORY_GROUP_PREFIX)) return null;
@@ -496,20 +511,84 @@ function matchesCategorySelection(business, value) {
   return business?.category === raw;
 }
 
+// The four-column home grid. A tile either filters the directory (a shelf or a
+// single stored category) or runs an action such as listing a shop.
+const HOME_CATEGORY_TILES = [
+  { id: "list-shop", label: "List Shop", icon: "storefront", tone: "indigo", action: "list" },
+  { id: "trending", label: "Trending", icon: "flame", tone: "orange", action: "trending" },
+  { id: "vehicles-parts", label: "Vehicles & Parts", icon: "car", tone: "indigo", value: `${CATEGORY_GROUP_PREFIX}auto` },
+  { id: "phones-tablets", label: "Phones & Tablets", icon: "device", tone: "orange", value: "Electronics & Gadgets" },
+  { id: "electronics", label: "Electronics", icon: "chip", tone: "indigo", value: `${CATEGORY_GROUP_PREFIX}electronics` },
+  { id: "fashion", label: "Fashion", icon: "shirt", tone: "orange", value: `${CATEGORY_GROUP_PREFIX}fashion` },
+  { id: "services", label: "Services", icon: "cog", tone: "indigo", value: `${CATEGORY_GROUP_PREFIX}services` },
+  { id: "supermarkets", label: "Supermarkets", icon: "basket", tone: "orange", value: `${CATEGORY_GROUP_PREFIX}supermarkets` }
+];
+
 function renderCategoryStrip() {
-  const strip = document.getElementById("category-strip");
-  if (!strip) return;
+  const grid = document.getElementById("category-grid");
+  if (!grid) return;
   const active = document.getElementById("filter-category")?.value || "";
-  strip.innerHTML = CATEGORY_STRIP.map((group, index) => {
-    const tone = EMBLEM_TONES[index % EMBLEM_TONES.length];
-    const value = group.id ? `${CATEGORY_GROUP_PREFIX}${group.id}` : "";
-    const selected = value === active;
-    return `<button type="button" role="tab" aria-selected="${selected ? "true" : "false"}" data-category-value="${escapeHtml(value)}" onclick="selectCategoryChip(this.dataset.categoryValue)" class="sf-category-chip">
-      <span class="sf-category-badge" style="background-image:linear-gradient(135deg, ${tone.from}, ${tone.to})" aria-hidden="true"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${group.icon}"></use></svg></span>
-      <span class="sf-category-label">${escapeHtml(group.label)}</span>
+  grid.innerHTML = HOME_CATEGORY_TILES.map(tile => {
+    const selected = tile.value ? tile.value === active : tile.action === "trending" && directorySort === "trending";
+    return `<button type="button" role="tab" aria-selected="${selected ? "true" : "false"}" data-cat-tile="${escapeHtml(tile.id)}" onclick="selectHomeCategory(this.dataset.catTile)" class="sf-cat-tile">
+      <span class="sf-cat-icon sf-cat-icon--${tile.tone}" aria-hidden="true"><svg class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${tile.icon}"></use></svg></span>
+      <span class="sf-cat-label">${escapeHtml(tile.label)}</span>
     </button>`;
   }).join("");
 }
+
+window.selectHomeCategory = (tileId) => {
+  const tile = HOME_CATEGORY_TILES.find(item => item.id === tileId);
+  if (!tile) return;
+  if (tile.action === "list") {
+    window.startAddBusinessFlow();
+    return;
+  }
+  if (tile.action === "trending") {
+    // Trending is a sort, not a filter: it ranks the whole city by rating.
+    directorySort = directorySort === "trending" ? "" : "trending";
+    window.renderLiveDirectory?.();
+    renderCategoryStrip();
+    return;
+  }
+  window.selectCategoryChip(tile.value);
+};
+
+// Saved shops live in localStorage so the Saved tab works before sign-in.
+function savedShopIds() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SAVED_SHOPS_KEY) || "[]");
+    return new Set(Array.isArray(parsed) ? parsed.map(String).filter(Boolean) : []);
+  } catch (error) {
+    return new Set();
+  }
+}
+
+function isShopSaved(businessId) {
+  return Boolean(businessId) && savedShopIds().has(String(businessId));
+}
+
+window.toggleSavedShop = (businessId) => {
+  if (!businessId) return;
+  const ids = savedShopIds();
+  const wasSaved = ids.has(String(businessId));
+  if (wasSaved) ids.delete(String(businessId));
+  else ids.add(String(businessId));
+  try {
+    localStorage.setItem(SAVED_SHOPS_KEY, JSON.stringify([...ids]));
+  } catch (error) {
+    console.warn("Could not store the saved shop:", error);
+  }
+  window.showToast?.(
+    wasSaved ? "Removed from Saved" : "Saved",
+    wasSaved ? "This shop is no longer in your Saved tab." : "Find it again in the Saved tab.",
+    "success"
+  );
+  document.querySelectorAll(`[data-save-business="${String(businessId).replace(/[^a-zA-Z0-9_-]/g, "")}"]`).forEach(button => {
+    button.textContent = wasSaved ? "Save this shop" : "Saved · tap to remove";
+  });
+  if (savedShopsOnly) window.renderLiveDirectory?.();
+};
 
 // A shelf is not a stored category, so the select needs its own option before
 // assigning, otherwise the browser silently resets the value to "".
@@ -530,7 +609,97 @@ window.selectCategoryChip = (value) => {
   if (categorySelect.value === value) return;
   ensureCategoryFilterOption(value);
   categorySelect.value = value;
+  directorySort = "";
+  savedShopsOnly = false;
   window.handleDirectoryFilterChange();
+  renderCategoryStrip();
+};
+
+window.toggleVerifiedShopsFilter = () => {
+  verifiedShopsOnly = !verifiedShopsOnly;
+  savedShopsOnly = false;
+  window.showView?.("home");
+  window.switchMarketplaceView?.("directory");
+  window.renderLiveDirectory?.();
+  window.syncMarketplaceChrome?.();
+  document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
+// Bottom tabs: Home resets the filters, Saved reads the local bookmarks, Sell
+// opens the free listing flow, Messages opens the WhatsApp broadcast and
+// Profile opens the owner dashboard.
+window.handleBottomNav = (tab) => {
+  markBottomTab(tab);
+  if (tab === "home") {
+    verifiedShopsOnly = false;
+    savedShopsOnly = false;
+    directorySort = "";
+    const searchInput = document.getElementById("search-input");
+    if (searchInput) searchInput.value = "";
+    const categorySelect = document.getElementById("filter-category");
+    if (categorySelect) categorySelect.value = "";
+    window.showView?.("home");
+    window.switchMarketplaceView?.("directory");
+    applyDirectoryRoute?.({ country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" });
+    const hubSelect = document.getElementById("filter-hub");
+    if (hubSelect) hubSelect.value = "";
+    window.renderLiveDirectory?.();
+    renderCategoryStrip();
+    window.syncMarketplaceChrome?.();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    return;
+  }
+  if (tab === "saved") {
+    savedShopsOnly = true;
+    verifiedShopsOnly = false;
+    directorySort = "";
+    const searchInput = document.getElementById("search-input");
+    if (searchInput) searchInput.value = "";
+    const categorySelect = document.getElementById("filter-category");
+    if (categorySelect) categorySelect.value = "";
+    window.showView?.("home");
+    window.switchMarketplaceView?.("directory");
+    window.renderLiveDirectory?.();
+    window.syncMarketplaceChrome?.();
+    document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    return;
+  }
+  if (tab === "sell") {
+    window.startAddBusinessFlow();
+    return;
+  }
+  if (tab === "messages") {
+    if (typeof window.openBuyerRequestModal === "function") window.openBuyerRequestModal();
+    else {
+      window.showView?.("home");
+      window.switchMarketplaceView?.("feed");
+    }
+    return;
+  }
+  if (tab === "profile") {
+    if (currentUser) window.showView?.("dashboard");
+    else window.openAuth?.(false);
+  }
+};
+
+function markBottomTab(tab) {
+  activeBottomTab = ["home", "saved", "sell", "messages", "profile"].includes(tab) ? tab : "home";
+  document.querySelectorAll(".sf-bottom-nav [id^='bottom-tab-']").forEach(button => {
+    button.setAttribute("aria-selected", button.id === `bottom-tab-${activeBottomTab}` ? "true" : "false");
+  });
+}
+
+// Keeps the filter pills, the bottom tabs and the section heading in step with
+// whatever view is on screen.
+window.syncMarketplaceChrome = () => {
+  const onFeed = !document.getElementById("view-feed")?.classList.contains("hidden");
+  const directoryTab = document.getElementById("nav-tab-directory");
+  const feedTab = document.getElementById("nav-tab-feed");
+  if (directoryTab) directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
+  if (feedTab) feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
+  document.getElementById("pill-verified")?.setAttribute("aria-selected", verifiedShopsOnly ? "true" : "false");
+  if (onFeed) markBottomTab("messages");
+  else if (activeBottomTab === "messages") markBottomTab("home");
 };
 
 function businessInitials(name) {
@@ -1024,7 +1193,7 @@ function selectTopVerifiedLeadVendors(businesses, { city, category = "", limit: 
   return (Array.isArray(businesses) ? businesses : [])
     .filter(business => isLeadEligibleVendor(business, now))
     .filter(business => cityNameMatches(businessCityLabel(business), city))
-    .filter(business => !categoryKey || normalizeLeadKey(business.category) === categoryKey)
+    .filter(business => !categoryKey || matchesCategorySelection(business, category))
     .map(business => ({
       business,
       score: Number(business.ratingAverage ?? business.rating ?? 0) * 100 +
@@ -1389,7 +1558,7 @@ function populateCityOptions(country, selected = "") {
   return cities;
 }
 
-// One "All Locations" picker: countries first, then the cities that actually
+// One "All Nigeria" picker: countries first, then the cities that actually
 // hold listings, so the header never offers an empty shelf.
 function locationOptionUniverse() {
   const countries = new Set();
@@ -1418,7 +1587,7 @@ function populateLocationOptions(force = false) {
   const current = select.value;
   const option = (value, label) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
   select.innerHTML = [
-    option("", "All Locations"),
+    option("", "All Nigeria"),
     countries.length ? `<optgroup label="Countries">${countries.map(country => option(`country:${country}`, country)).join("")}</optgroup>` : "",
     cities.length ? `<optgroup label="Cities">${cities.map(city => option(`city:${city}`, city)).join("")}</optgroup>` : ""
   ].join("");
@@ -1473,7 +1642,7 @@ window.handleLocationFilterChange = (value) => {
 
 window.handleDirectorySearchSubmit = () => {
   window.handleDirectorySearchInput?.();
-  document.getElementById("category-strip")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  document.getElementById("category-grid")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
 };
 
@@ -1555,6 +1724,7 @@ function updateBuyerRequestBanner() {
   const banner = document.getElementById("buyer-request-banner");
   if (!banner) return;
   const { city, category } = buyerRequestContext();
+  const categoryLabel = categoryLabelFor(category);
   const isShopRoute = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug);
   const isAccountRoute = ["/dashboard", "/admin"].includes(window.location.pathname);
   const visible = Boolean(city || category) && !isShopRoute && !isAccountRoute;
@@ -1564,14 +1734,14 @@ function updateBuyerRequestBanner() {
   const copy = document.getElementById("buyer-request-banner-copy");
   if (title) {
     title.textContent = city && category
-      ? `Broadcast to Top Verified ${category} shops in ${city}`
+      ? `Broadcast to Top Verified ${categoryLabel} shops in ${city}`
       : city
         ? `Broadcast to Top Verified shops in ${city}`
-        : `Broadcast to Top Verified ${category} shops`;
+        : `Broadcast to Top Verified ${categoryLabel} shops`;
   }
   if (copy) {
     copy.textContent = city && category
-      ? `Send one quick request to up to 5 active ★ Top Verified ${category} shops in ${city}. They reply directly on WhatsApp.`
+      ? `Send one quick request to up to 5 active ★ Top Verified ${categoryLabel} shops in ${city}. They reply directly on WhatsApp.`
       : city
         ? `Send one quick request to up to 5 active ★ Top Verified shops in ${city}. They reply directly on WhatsApp.`
         : `Select your city and send one quick request to up to 5 active ★ Top Verified shops in that category.`;
@@ -1607,7 +1777,7 @@ window.openBuyerRequestModal = () => {
   updateBuyerRequestCityLabel();
   const context = document.getElementById("buyer-request-context");
   if (context) {
-    context.textContent = category ? `Category: ${category}` : "No category selected — we will match any Top Verified shop in your city.";
+    context.textContent = category ? `Category: ${categoryLabelFor(category)}` : "No category selected — we will match any Top Verified shop in your city.";
     context.classList.toggle("hidden", false);
   }
   const phone = document.getElementById("buyer-request-phone");
@@ -1783,7 +1953,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   const { country, city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
   const countryLabel = country || "";
   const cityLabel = city || "";
-  const categoryLabel = category || "";
+  const categoryLabel = categoryLabelFor(category);
   const stateLabel = state || (cityLabel ? stateForCity(cityLabel) : "");
   const placeLabel = cityLabel || stateLabel || countryLabel;
   const titleSuffix = stateLabel && cityLabel && stateLabel !== cityLabel ? `, ${stateLabel}` : "";
@@ -1845,7 +2015,11 @@ function updateDirectoryMetadata(listedBusinesses = []) {
           : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
-  if (headingElement) headingElement.textContent = heading;
+  if (headingElement) {
+    headingElement.textContent = savedShopsOnly
+      ? "Saved Shops"
+      : heading;
+  }
   const descriptionMeta = document.querySelector('meta[name="description"]');
   if (descriptionMeta) descriptionMeta.content = description;
   const socialTitle = document.querySelector('meta[property="og:title"]');
@@ -2415,15 +2589,15 @@ function initializeFirebaseAuth() {
         stopAdminControlCenter();
       }
       if (!nav) return;
-      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-300 transition hover:bg-white/10 lg:inline-flex">Guide</button>';
-      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#109B5A] px-2.5 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition hover:bg-[#0C8149] sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
-      const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-white/40 px-2.5 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>`;
+      // The top bar stays a brand on the left and one outlined pill on the
+      // right; listing a shop lives in the Sell tab of the bottom navigation.
+      const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-white/60 px-3 py-1.5 text-[11px] font-extrabold text-white transition hover:bg-white/10 sm:px-4 sm:py-2 sm:text-xs">My Dashboard</button>`;
       if (user) {
-        nav.innerHTML = `${guideButton}${dashboardButton("showView('dashboard')")}${listButton}`;
+        nav.innerHTML = dashboardButton("showView('dashboard')");
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
       } else {
-        nav.innerHTML = `${guideButton}${dashboardButton("openAuth(false)")}${listButton}`;
+        nav.innerHTML = dashboardButton("openAuth(false)");
       }
     });
   }).catch((err) => {
@@ -2457,6 +2631,8 @@ window.showView = (v) => {
     loadProductsFeed();
   }
   if (v === "dashboard" && currentUser) loadUserDashboard();
+  markBottomTab(v === "dashboard" ? "profile" : v === "feed" ? "messages" : "home");
+  window.syncMarketplaceChrome?.();
 };
 
 window.openGuideManual = (tab = "about") => {
@@ -4488,9 +4664,9 @@ window.renderLiveDirectory = () => {
       whatsapp: b.whatsapp || b.phone || "",
       verified: isVerifiedBusiness(b)
     }));
-  // Every imported business is listed. WhatsApp is optional: cards fall back
-  // to a phone-call action when the shop has no WhatsApp-capable number.
-  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(b.name));
+  // The directory is a contact list, not a map index: a row without a usable
+  // number has no WhatsApp or Call action, so it never reaches the grid.
+  const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(b.name) && Boolean(listingPhone(b)));
   scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
   const profileBusiness = (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId)
@@ -4527,6 +4703,7 @@ window.renderLiveDirectory = () => {
   // in `state`, so filtering a city page by the derived state hides most of it.
   const routeState = currentDirectoryRoute.city ? "" : (currentDirectoryRoute.state || "");
   const routeCountry = currentDirectoryRoute.country || "";
+  const savedIds = savedShopIds();
   const filtered = directoryBusinesses
     .filter(b =>
       currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId
@@ -4535,10 +4712,16 @@ window.renderLiveDirectory = () => {
           (!routeCountry || businessCountryLabel(b).toLowerCase() === routeCountry.toLowerCase()) &&
           (!hub || cityNameMatches(businessCityLabel(b), hub) || cityNameMatches(b.city, hub) || cityNameMatches(b.hub, hub)) &&
           (!routeState || businessStateLabel(b) === routeState) &&
-          (!cat || matchesCategorySelection(b, cat))
+          (!cat || matchesCategorySelection(b, cat)) &&
+          (!verifiedShopsOnly || isVerifiedBusiness(b)) &&
+          (!savedShopsOnly || savedIds.has(b.id))
     )
-    .sort((a, b) => Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
-  const filterKey = [q, hub, cat, routeState, routeCountry, routeSlug || ""].join("|");
+    .sort((a, b) => directorySort === "trending"
+      ? (Number(b.ratingAverage || 0) - Number(a.ratingAverage || 0)) ||
+        (Number(b.reviewCount || 0) - Number(a.reviewCount || 0)) ||
+        String(a.name || "").localeCompare(String(b.name || ""))
+      : Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
+  const filterKey = [q, hub, cat, routeState, routeCountry, routeSlug || "", verifiedShopsOnly, savedShopsOnly, directorySort].join("|");
   if (filterKey !== lastDirectoryFilterKey) {
     lastDirectoryFilterKey = filterKey;
     visibleDirectoryLimit = DIRECTORY_RENDER_PAGE_SIZE;
@@ -4617,15 +4800,30 @@ window.renderLiveDirectory = () => {
   }
   const profileRouteActive = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug) && Boolean(profileBusiness);
   if (profileRouteActive && profileBusiness) loadProfileProducts(profileBusiness);
+  // Saved and Verified are client-side views over the loaded page, so there is
+  // never another server page to fetch for them.
+  const canLoadMore = !savedShopsOnly && !verifiedShopsOnly &&
+    (hasMoreBusinesses || filtered.length > visibleBusinesses.length);
   const loadMoreButton = document.getElementById("load-more-btn");
-  if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !(hasMoreBusinesses || filtered.length > visibleBusinesses.length));
+  if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !canLoadMore);
 
   if (!filtered.length) {
+    document.getElementById("load-more-btn")?.classList.add("hidden");
     const scope = [currentDirectoryRoute.city, currentDirectoryRoute.country].filter(Boolean).join(", ");
+    const title = savedShopsOnly
+      ? "No saved shops yet"
+      : verifiedShopsOnly
+        ? "No verified shops match this filter yet"
+        : scope
+          ? `No businesses in ${escapeHtml(scope)} yet`
+          : "No businesses match your filter yet";
+    const copy = savedShopsOnly
+      ? "Open any shop card and tap Save this shop to keep it here."
+      : "Know a local business here? List it free and it appears in the directory right away.";
     grid.innerHTML = `<div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center">
-      <p class="text-sm font-extrabold text-[#0A1128]">${scope ? `No businesses in ${escapeHtml(scope)} yet` : "No businesses match your filter yet"}</p>
-      <p class="mx-0 mt-1 text-xs text-slate-500">Know a local business here? List it free and it appears in the directory right away.</p>
-      <button type="button" onclick="startAddBusinessFlow()" class="sf-card-pill mx-auto mt-3 bg-[#059669] px-4 text-white">Add a Business Free</button>
+      <p class="text-sm font-extrabold text-[#0A1128]">${title}</p>
+      <p class="mx-0 mt-1 text-xs text-slate-500">${copy}</p>
+      ${savedShopsOnly ? "" : `<button type="button" onclick="startAddBusinessFlow()" class="sf-card-pill mx-auto mt-3 bg-[#059669] px-4 text-white">Add a Business Free</button>`}
     </div>`;
     return;
   }
@@ -4660,13 +4858,12 @@ window.renderLiveDirectory = () => {
     const ratingRow = reviewCount > 0
       ? `<p class="mt-1.5 flex items-center gap-1 text-[14px] text-[#334155]"><svg class="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
       : "";
-    // WhatsApp when the number can receive it, otherwise a call. A phone-less
-    // OSM map listing still needs a next step, so it opens the map.
+    // One action per card: WhatsApp-capable numbers chat, landlines call.
     const contactAction = whatsappHref
       ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
       : telHref
-        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Now</a>`
-        : `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="sf-card-cta sf-card-cta--map" aria-label="Open ${escapeHtml(b.name)} on the map"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>View on Map / Claim Shop</a>`;
+        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
+        : "";
     // The profile route is the shop's own page, so it keeps its live detail,
     // trust ledger and free claim link. Directory cards stay clean and open the
     // detail sheet for everything secondary.
@@ -6541,6 +6738,7 @@ window.switchMarketplaceView = (view) => {
     attachProductFeedHandlers();
     loadProductsFeed();
   }
+  window.syncMarketplaceChrome?.();
 };
 
 async function resolveOwnerBusinessRef() {
@@ -6653,8 +6851,8 @@ window.openShopDetailModal = async (businessId) => {
   const contactAction = whatsappHref
     ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
     : telHref
-      ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Now</a>`
-      : `<a href="${escapeHtml(listingMapsUrl(business))}" target="_blank" rel="noopener noreferrer" class="sf-card-cta sf-card-cta--map"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>View on Map / Claim Shop</a>`;
+      ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
+      : "";
   title.textContent = business.name;
   subtitle.textContent = [business.category, cityLabel].filter(Boolean).join(" • ");
   body.innerHTML = `
@@ -6670,6 +6868,7 @@ window.openShopDetailModal = async (businessId) => {
       </p>
     </div>
     ${contactAction}
+    ${business.id ? `<button type="button" data-save-business="${escapeHtml(business.id)}" onclick="window.toggleSavedShop('${escapeHtml(business.id)}')" class="w-full rounded-lg border border-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#1D4ED8] hover:bg-slate-50">${isShopSaved(business.id) ? "Saved · tap to remove" : "Save this shop"}</button>` : ""}
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs font-semibold">
       <a href="${escapeHtml(businessProfilePath(business))}" class="text-slate-700 hover:text-emerald-700">Details</a>
       <a href="/review/${escapeHtml(businessSlugFor(business))}" class="text-slate-700 hover:text-emerald-700">Reviews</a>

@@ -70,14 +70,14 @@ return { FOOTER_FLAG_PRIORITY, FOOTER_FLAG_ART, footerFlagCountries, flagGradien
   )(window);
 }
 
-test("the header logo is an emerald pin with a golden check and Swift Find HQ wording", () => {
+test("the header logo is an emerald pin with a white check and Swift Find HQ wording", () => {
   const index = read("index.html");
   assert.match(index, /<symbol id="brand-pin-check" viewBox="0 0 24 24" fill="none">/);
   assert.match(index, /<path d="M12 2\.2[^"]*" fill="currentColor"\/>/);
-  assert.match(index, /<path d="M8\.85 9\.15l2\.15 2\.15 4\.15-4\.15" stroke="#FBBF24"/);
+  assert.match(index, /<path d="M8\.85 9\.15l2\.15 2\.15 4\.15-4\.15" stroke="#FFFFFF"/);
 
   const header = indexSection('<header class="sf-app-header', "</header>");
-  assert.match(header, /<span class="sf-brand-mark" aria-hidden="true"><svg class="h-\[22px\] w-\[22px\] text-emerald-500"/);
+  assert.match(header, /<span class="sf-brand-mark" aria-hidden="true"><svg class="h-\[26px\] w-\[26px\] text-\[#10B981\]"/);
   assert.match(header, /<use href="#brand-pin-check"><\/use>/);
   assert.match(header, /font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
   assert.doesNotMatch(header, />SF</, "the lettered mark is gone");

@@ -7,7 +7,13 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
 ## Layout
 
 - `index.html` — single-page UI (directory, auth, dashboard, products feed,
-  Guide Manual tabs, free claim/verification modal, KYC).
+  Guide Manual tabs, free claim/verification modal, KYC). The homepage shell is
+  a royal-indigo gradient header (`#1D4ED8` → `#1E3A8A`) holding the emerald
+  brand pin, "What are you looking for?", one row of All-Nigeria picker + search,
+  then `#directory-heading`, the `sf-filter-pills` row, the `#category-grid` of
+  eight tiles and the single-column `#directory-grid`; a fixed five-tab bottom
+  bar (`sf-bottom-nav`: Home, Saved, Sell, Messages, Profile) replaces the old
+  top-bar links, and `body` carries `sf-has-bottom-nav` for the bottom padding.
 - `owner.js` — ES module for all client behaviour: auth, directory rendering,
   dashboard, KYC UI, inventory, claims, products feed, admin verification. It
   imports the Firestore-shaped adapter in `supabase/db.js`, not the Firestore SDK.
@@ -169,41 +175,39 @@ Firebase web SDK config already embedded in `owner.js`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
-- WhatsApp is a capability, not a requirement. `listingWhatsAppNumber()` in
-  `owner.js` decides the card action — a WhatsApp-capable number gets "Chat on
-  WhatsApp", a landline-only shop gets "Call Business" via `listingTelUrl()`,
-  and a row with no number at all gets the slate `sf-card-cta--map` "View on
-  Map / Claim Shop" link to `listingMapsUrl()`. The importer records
-  `hasWhatsApp` / `whatsappNumber`, and `businesses.has_whatsapp` is a generated
-  column that falls back to the number pattern, so old rows work too. Never gate
-  the directory on a mobile number and never send a landline to `wa.me`. The
+- A number is a requirement. Every card offers exactly one action: a
+  WhatsApp-capable number gets "Chat on WhatsApp" (`listingWhatsAppUrl()`), a
+  landline-only shop gets "Call Business" via `listingTelUrl()`, and a row with
+  no number at all is not a listing — there is no map/"Claim Shop" button, no
+  `sf-card-cta--map`, and no phone-less row in `data/listings.json`. The gates
+  live in `hasContactNumber()` (`scripts/build-sitemap.mjs`),
+  `withContactNumber()` (`supabase/db.js`) and the `listingPhone()` filter on
+  `directoryBusinesses` (`owner.js`); keep all three in step or a card renders
+  without an action. The importer records `hasWhatsApp` / `whatsappNumber`, and
+  `businesses.has_whatsapp` is a generated column that falls back to the number
+  pattern, so old rows work too. Never send a landline to `wa.me`. The
   crowdsourced "Add Phone / WhatsApp" modal has been removed.
-- A listing needs a name, a category and coordinates. A number is required in a
-  narrow hub and optional in a `broad` market hub, where the importer also
-  imports the named POIs that have none (`phoneStatus: "missing"`,
-  `phoneSource: "none"`, `phone: ""`). Those rows are real map entries buyers
-  and owners can claim, they never enter the WhatsApp outreach queue (the queue
-  prints "No phone on file"), and their only card action is the map link. Values
+- A listing needs a name, a category, coordinates and a standard number in every
+  hub — `buildCandidate()` returns `null` for a named POI with no phone, and
+  `buildQuery()` never asks Overpass for unphoned POIs. `data.phone` is also a
+  generated column, so `withContactNumber()` can filter it in Postgres. Values
   that are not claimable businesses stay out of the directory entirely:
   `NON_COMMERCIAL_VALUES` drops amenities such as `atm`, `school`, `townhall`,
   `bus_stop` and `tourism=museum`, and a `""` entry in `CATEGORY_BY_TAG`
   (government, NGO, association offices) marks a value the key fallback must not
   remap; `DEFAULT_CATEGORY_BY_KEY` has no `amenity`/`tourism` wildcard, so
   `amenity=veterinary` is dropped instead of becoming a restaurant.
-  `PHONE_OPTIONAL_BLOCKED_CATEGORIES` keeps "Hospitals & Clinics" out of the
-  phone-optional pass, because a teaching hospital maps every ward, theatre and
-  entrance as its own `amenity=hospital` polygon. The importer only inserts, so
-  `scripts/prune-map-only-listings.js` (workflow `prune-map-only.yml`,
-  `--apply` to delete) re-fetches each phone-less row's own OSM element from the
-  OSM API and drops the rows `buildCandidate()` now rejects.
+  The importer only inserts, so `scripts/prune-map-only-listings.js` (workflow
+  `prune-map-only.yml`, `--apply` to delete) drops every unclaimed row without a
+  number; a claimed row survives so the owner can add a new one from the
+  dashboard.
 - The importer discovers Anambra's market cities by tag, not by a value
   allowlist. `Onitsha` (bbox `[6.06, 6.72, 6.20, 6.86]`) and `Nnewi`
-  (`[5.92, 6.82, 6.08, 7.01]`) are `broad: true`, so `buildQuery()` asks for
+  (`[5.92, 6.82, 6.08, 7.01]`) are `broad: true` so the bbox covers the whole
+  market, but every hub runs the same phone-only pass: `buildQuery()` asks for
   `nwr["<key>"]["phone"|"contact:phone"|"mobile"|"contact:mobile"|"whatsapp"|
-  "contact:whatsapp"]` on every key in `COMMERCIAL_TAG_KEYS`, then adds one
-  `nwr["<key>"]` pass per key for the unphoned POIs; narrow hubs keep the
-  shared value allowlists and the phone requirement so one bbox cannot flood the
-  list. `neighbourhoodForCoords()` resolves the narrowest matching district
+  "contact:whatsapp"]` on each key in `COMMERCIAL_TAG_KEYS` and never adds an
+  unphoned pass, so one bbox cannot flood the list. `neighbourhoodForCoords()` resolves the narrowest matching district
   first, and an explicit `addr:suburb` / `addr:neighbourhood` tag wins over the
   bbox. `findExisting()` checks doc id, then OSM identity, then the rounded
   coordinate (`coordinateKey`, ~100 m), then `name|city`, so two branches of one
@@ -296,10 +300,10 @@ Firebase web SDK config already embedded in `owner.js`.
   `reviewCount > 0`, and one 44px `.sf-card-cta` pinned with `mt-auto pt-3`.
   There is no initials emblem, no cover photo and no link row on the card.
 - Card CTAs are uniform direct contact: emerald `.sf-card-cta--whatsapp`
-  "Chat on WhatsApp" (`#109B5A`) when `listingWhatsAppUrl()` resolves, blue
-  `.sf-card-cta--call` "Call Now" (`#2855A1`) when only `listingTelUrl()` does,
-  and a slate `.sf-card-cta--map` "View on Map / Claim Shop" (`#475569`) when the
-  row has no usable number, so a card can never render a dead button.
+  "Chat on WhatsApp" (`#059669`) when `listingWhatsAppUrl()` resolves, royal-blue
+  `.sf-card-cta--call` "Call Business" (`#1D4ED8`) when only `listingTelUrl()`
+  does. There is no third branch: a row with no number is filtered out before it
+  can render, so a card never shows a dead button.
 - The whole card body is one `<button class="sf-card-open" data-shop-detail>` that
   opens `#shop-detail-modal` through `openShopDetailModal(id)`. The sheet resolves
   the row with `resolveListingBusiness()`, shows the storefront photo, the trust

@@ -5,9 +5,9 @@
  * Pulls Nigerian businesses from the Overpass API, keeps every standard
  * Nigerian number (mobile or landline), flags whether the number can receive
  * WhatsApp, enriches existing unclaimed listings that have no phone, and
- * creates new deduplicated listings. A `broad` market hub (Onitsha, Nnewi) also
- * keeps the named POIs that have no number yet — the card links to the map and
- * the owner can claim the row — while a narrow hub stays phone-only.
+ * creates new deduplicated listings. A listing always has a standard Nigerian
+ * number: every card offers exactly one WhatsApp or Call action, so a POI with
+ * no number on OSM is never imported.
  *
  * Usage:
  *   node scripts/import-nigeria-businesses.js --dry-run
@@ -81,11 +81,6 @@ const DEFAULT_CATEGORY_BY_KEY = {
   office: "Banks & Financial Services",
   healthcare: "Hospitals & Clinics"
 };
-// A hospital campus maps its wards, theatres and entrances as separate
-// `amenity=hospital` polygons. Without a number none of them is a claimable
-// shop, so the phone-optional pass skips the category entirely while the
-// phone-bearing pass still imports real clinics.
-const PHONE_OPTIONAL_BLOCKED_CATEGORIES = new Set(["Hospitals & Clinics"]);
 
 // Priority order matters: earlier areas win when an OSM element falls inside
 // overlapping bounding boxes.
@@ -443,15 +438,6 @@ function coordinatesFor(element) {
   return { lat: NaN, lon: NaN };
 }
 
-// A broad market hub also takes the POIs that have no number on OSM yet, so an
-// empty-looking city can still be filled shop by shop and claimed for free. The
-// card falls back to "View on Map / Claim Shop" and the row never enters the
-// WhatsApp outreach queue. Narrow hubs stay phone-only.
-function allowsMissingPhone(area, options = {}) {
-  if (typeof options.phoneOptional === "boolean") return options.phoneOptional;
-  return Boolean(area && area.broad);
-}
-
 function buildQuery(area) {
   const [south, west, north, east] = area.bbox;
   const bbox = `(${south},${west},${north},${east})`;
@@ -470,11 +456,6 @@ function buildQuery(area) {
       const filter = area.broad ? "" : valueFilter[key] || "";
       lines.push(`  nwr["${key}"${filter}]["${phoneTag}"]${bbox};`);
     }
-  }
-  // The unphoned pass re-reads the same elements the phone pass already matched;
-  // Overpass dedupes the union, so a shop is never counted twice.
-  if (allowsMissingPhone(area)) {
-    for (const key of keys) lines.push(`  nwr["${key}"]${bbox};`);
   }
   return `[out:json][timeout:170];
 (
@@ -526,8 +507,9 @@ function buildCandidate(element, area, options = {}) {
 
   const rawPhone = pickTag(tags, ...PHONE_TAGS);
   const phone = sanitizeNigerianNumber(rawPhone);
-  if (!phone && !allowsMissingPhone(area, options)) return null;
-  if (!phone && PHONE_OPTIONAL_BLOCKED_CATEGORIES.has(category)) return null;
+  // A row with no number has no WhatsApp and no Call action, so it is not a
+  // listing: every directory card must be contactable in one tap.
+  if (!phone) return null;
 
   const { lat, lon } = coordinatesFor(element);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
@@ -940,7 +922,6 @@ async function main() {
     let skipped = 0;
     let duplicates = 0;
 
-    let withoutPhone = 0;
     for (const element of elements) {
       const candidate = buildCandidate(element, area, options);
       if (!candidate) {
@@ -948,7 +929,6 @@ async function main() {
         continue;
       }
       candidates += 1;
-      if (!candidate.phone) withoutPhone += 1;
       const coordKey = coordinateKey(candidate.name, candidate.lat, candidate.lon);
       if (seenOsm.has(candidate.osmKey) || (coordKey && seenCoords.has(coordKey))) {
         duplicates += 1;
@@ -968,7 +948,7 @@ async function main() {
       duplicates += result.duplicates || 0;
     }
 
-    console.log(`${area.area}: fetched ${elements.length}, candidates ${candidates} (${candidates - withoutPhone} with phone, ${withoutPhone} map-only), created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
+    console.log(`${area.area}: fetched ${elements.length}, candidates ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
     totalFetched += elements.length;
     totalCandidates += candidates;
     totalCreated += created;
@@ -1106,7 +1086,6 @@ module.exports = {
   DEFAULT_CATEGORY_BY_KEY,
   NON_COMMERCIAL_VALUES,
   PHONE_TAGS,
-  PHONE_OPTIONAL_BLOCKED_CATEGORIES,
   sanitizeNigerianPhone,
   sanitizeNigerianNumber,
   isValidNigerianMobile,

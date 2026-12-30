@@ -25,7 +25,7 @@ test("OSM importer covers the expanded commercial hubs", () => {
   }
 });
 
-test("OSM candidates need a name, category, location and a standard number unless the hub is a broad market city", () => {
+test("OSM candidates need a name, category, location and a standard number", () => {
   const area = AREAS.find(item => item.area === "Onitsha");
   const base = {
     type: "node",
@@ -34,16 +34,8 @@ test("OSM candidates need a name, category, location and a standard number unles
     lon: 6.8,
     tags: { name: "Phone Hub Onitsha", shop: "mobile_phone" }
   };
-  const mapOnly = buildCandidate(base, area);
-  assert.ok(mapOnly, "a broad hub keeps the named POI even without a number");
-  assert.equal(mapOnly.phone, "");
-  assert.equal(mapOnly.phoneStatus, "missing");
-  assert.equal(mapOnly.phoneSource, "none");
-  assert.equal(mapOnly.hasWhatsApp, false);
-  assert.match(mapOnly.mapUrl, /google\.com\/maps/);
-  assert.equal(buildCandidate(base, area, { phoneOptional: false }), null, "the flag can force phone-only");
-  const narrow = AREAS.find(item => item.area === "Lekki");
-  assert.equal(buildCandidate(base, narrow), null, "a narrow hub still requires a number");
+  assert.equal(buildCandidate(base, area), null, "a named POI without a number has no card action, so it is not a listing");
+  assert.equal(buildCandidate(base, AREAS.find(item => item.area === "Lekki")), null, "every hub requires a number");
   const candidate = buildCandidate({ ...base, tags: { ...base.tags, phone: "0803 123 4567" } }, area);
   assert.equal(candidate.phone, "2348031234567");
   assert.equal(candidate.whatsapp, "2348031234567");
@@ -52,20 +44,16 @@ test("OSM candidates need a name, category, location and a standard number unles
   assert.equal(candidate.source, "osm");
 });
 
-test("a broad market hub queries its POIs with and without a phone, a narrow hub only with one", () => {
-  const onitsha = buildQuery(AREAS.find(item => item.area === "Onitsha"));
-  const nnewi = buildQuery(AREAS.find(item => item.area === "Nnewi"));
-  const lekki = buildQuery(AREAS.find(item => item.area === "Lekki"));
-  for (const query of [onitsha, nnewi]) {
-    assert.match(query, /nwr\["shop"\]\(/, "the phone-less shop pass is missing");
-    assert.match(query, /nwr\["office"\]\(/, "the phone-less office pass is missing");
-    assert.match(query, /nwr\["healthcare"\]\(/, "the phone-less clinic pass is missing");
-    assert.match(query, /nwr\["shop"\]\["phone"\]\(/, "the phone pass is missing");
+test("every hub queries its POIs with a phone tag and never without one", () => {
+  for (const name of ["Onitsha", "Nnewi", "Lekki"]) {
+    const query = buildQuery(AREAS.find(item => item.area === name));
+    assert.match(query, /nwr\["shop"[^\]]*\]\["phone"\]\(/, `${name} lost its phone pass`);
+    assert.doesNotMatch(query, /\n  nwr\["shop"\]\(/, `${name} must not ask for unphoned shops`);
+    assert.doesNotMatch(query, /nwr\["office"\]\(/);
   }
-  assert.doesNotMatch(lekki, /nwr\["shop"\]\(/, "a narrow hub must stay phone-only");
 });
 
-test("a phone-less import skips hospital parts and unmapped amenities", () => {
+test("a phone-less POI is skipped, and unmapped amenities never fall back to a wrong category", () => {
   const area = AREAS.find(item => item.area === "Nnewi");
   const ward = {
     type: "way", id: 9001, lat: 6.01, lon: 6.92,
@@ -78,9 +66,10 @@ test("a phone-less import skips hospital parts and unmapped amenities", () => {
   assert.equal(buildCandidate(clinic, area), null, "a phone-less clinic is not listed");
   assert.equal(buildCandidate(museum, area), null, "a museum is not a hotel");
   assert.equal(buildCandidate(vet, area), null, "an unmapped amenity must not fall back to restaurants");
-  const apartment = buildCandidate({ type: "node", id: 9005, lat: 6.01, lon: 6.92, tags: { tourism: "apartment", name: "Onyinye's Village Home" } }, area);
+  const phone = { phone: "0803 123 4567" };
+  const apartment = buildCandidate({ type: "node", id: 9005, lat: 6.01, lon: 6.92, tags: { ...phone, tourism: "apartment", name: "Onyinye's Village Home" } }, area);
   assert.equal(apartment?.category, "Hotels & Guest Houses");
-  const fuel = buildCandidate({ type: "node", id: 9006, lat: 6.01, lon: 6.92, tags: { amenity: "fuel", name: "Nepal" } }, area);
+  const fuel = buildCandidate({ type: "node", id: 9006, lat: 6.01, lon: 6.92, tags: { ...phone, amenity: "fuel", name: "Nepal" } }, area);
   assert.equal(fuel?.category, "Auto Spare Parts & Accessories");
 });
 
@@ -157,20 +146,23 @@ test("both importers accept any standard number and flag WhatsApp explicitly", (
   assert.match(daily, /hasWhatsApp: supportsWhatsApp/);
 });
 
-test("the directory lists every business and never gates on WhatsApp", () => {
+test("the directory lists only contactable businesses and every card has one action", () => {
   const ownerSource = fs.readFileSync(path.join(__dirname, "..", "..", "owner.js"), "utf8");
   const indexSource = fs.readFileSync(path.join(__dirname, "..", "..", "index.html"), "utf8");
-  assert.match(ownerSource, /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(b\.name\)\);/);
-  assert.doesNotMatch(ownerSource, /directoryBusinesses = allBusinesses\.filter\([^;]*listingPhone/);
+  assert.match(
+    ownerSource,
+    /const directoryBusinesses = allBusinesses\.filter\(b => Boolean\(b\.id\) && Boolean\(b\.name\) && Boolean\(listingPhone\(b\)\)\);/
+  );
   assert.match(ownerSource, /function listingWhatsAppNumber\(business\)/);
   assert.match(ownerSource, /function listingHasWhatsApp\(business\)/);
   assert.match(ownerSource, /const contactAction = whatsappHref/);
   assert.match(ownerSource, /Chat on WhatsApp/);
   assert.match(ownerSource, /Call Business/);
+  assert.doesNotMatch(ownerSource, /View on Map \/ Claim Shop/);
+  assert.doesNotMatch(ownerSource, /sf-card-cta--map/);
+  assert.doesNotMatch(indexSource, /sf-card-cta--map/);
   assert.doesNotMatch(ownerSource, /openPhoneCaptureModal|savePhoneAndConnect|phoneCaptureTarget/);
   assert.doesNotMatch(indexSource, /phone-capture-modal|phone-modal-input|Add Phone \/ WhatsApp/);
-  assert.doesNotMatch(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
-  assert.doesNotMatch(ownerSource, /Only shops with a working WhatsApp number appear in the directory/);
 });
 
 test("city filters are case-insensitive and accept 'Nnewi, Anambra'", () => {
