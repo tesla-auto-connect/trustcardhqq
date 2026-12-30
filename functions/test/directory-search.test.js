@@ -28,5 +28,11 @@ test("the service worker is versioned so a stale CDN copy cannot pin the shell",
   const sw = read("sw.js");
   assert.match(sw, /searchParams\.get\("v"\)/);
   assert.match(sw, /const CACHE_NAME = `swiftfind-shell-v\$\{SW_VERSION\}`;/);
-  assert.match(sw, /"\/supabase\/db\.js"/);
+  const importVersion = read("owner.js").match(/from "\/supabase\/db\.js\?v=(\d+)"/);
+  assert.ok(importVersion, "owner.js must import a versioned database module");
+  assert.match(
+    read("sw.js"),
+    new RegExp(`"\\/supabase\\/db\\.js\\?v=${importVersion[1]}"`),
+    "the service worker must precache the same database module URL"
+  );
 });

@@ -21,7 +21,7 @@ test("Supabase client is configured with the publishable project key", () => {
 
 test("owner.js reads and writes Supabase instead of Firestore", () => {
   const owner = readRepoFile("owner.js");
-  assert.match(owner, /from "\/supabase\/db\.js"/);
+  assert.match(owner, /from "\/supabase\/db\.js(\?v=\d+)?"/);
   assert.doesNotMatch(owner, /firebase-firestore/);
   assert.doesNotMatch(owner, /getFirestore/);
   assert.match(owner, /setSupabaseAuthTokenProvider/);
