@@ -412,7 +412,9 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
   if (category) builder = builder.eq("category", category);
   if (search) {
     const safe = String(search).replace(/[%,()]/g, " ").trim();
-    if (safe) builder = builder.textSearch("search_vector", safe, { type: "websearch" });
+    // search_vector is built with to_tsvector('simple', ...) in schema.sql, so the
+    // query has to be parsed with the same config.
+    if (safe) builder = builder.textSearch("search_vector", safe, { type: "wfts", config: "simple" });
   }
   const from = Math.max(0, Number(offset) || 0);
   const to = from + Math.max(1, Math.min(100, Number(pageSize) || 24)) - 1;

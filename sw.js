@@ -1,4 +1,4 @@
-const CACHE_NAME = "swiftfind-shell-v13";
+const CACHE_NAME = "swiftfind-shell-v14";
 const CORE_ASSETS = [
   "/",
   "/index.html",
