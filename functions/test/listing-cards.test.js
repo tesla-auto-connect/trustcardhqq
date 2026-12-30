@@ -75,12 +75,17 @@ test("only a verified shop gets the mint pill; unverified shops carry no badge",
 
 test("the contact button is exactly WhatsApp or Call, and nothing else", () => {
   const card = cardSource();
-  assert.match(card, /const whatsappHref = listingWhatsAppUrl\(b\);/);
-  assert.match(card, /const telHref = listingTelUrl\(b\);/);
-  assert.match(card, /const contactAction = whatsappHref[\s\S]*?sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp<\/a>`[\s\S]*?: telHref[\s\S]*?sf-card-cta--call[\s\S]*?Call Business<\/a>`[\s\S]*?: ""/);
-  assert.match(card, /href="\$\{escapeHtml\(whatsappHref\)\}"[\s\S]*?data-listing-channel="whatsapp"/);
-  assert.match(card, /href="\$\{escapeHtml\(telHref\)\}"[\s\S]*?data-listing-channel="call"/);
-  const action = card.slice(card.indexOf("const contactAction = whatsappHref"), card.indexOf("// The profile route"));
+  const owner = read("owner.js");
+  assert.match(card, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  const actionStart = owner.indexOf("function listingContactActionHtml(");
+  const action = owner.slice(actionStart, owner.indexOf("\n}\n", actionStart) + 3);
+  assert.match(action, /const whatsappHref = presetHref \|\| listingWhatsAppUrl\(business\);/);
+  assert.match(action, /const telHref = listingTelUrl\(business\);/);
+  assert.match(action, /"sf-card-cta sf-card-cta--whatsapp"/);
+  assert.match(action, /"sf-card-cta sf-card-cta--call"/);
+  assert.match(action, /if \(whatsappHref\) \{[\s\S]*?data-listing-channel="whatsapp"[\s\S]*?Chat on WhatsApp<\/a>`;/);
+  assert.match(action, /if \(telHref\) \{[\s\S]*?data-listing-channel="call"[\s\S]*?Call Business<\/a>`;/);
+  assert.match(action, /No contact number yet/, "a shop with no number says so instead of faking an action");
   assert.doesNotMatch(action, /listingMapsUrl/, "the card action has no map fallback");
   assert.doesNotMatch(card, /wa\.me/, "the card never builds its own WhatsApp URL");
 });

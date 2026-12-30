@@ -34,7 +34,13 @@ const names = [
   "listingTelUrl",
   "listingWhatsAppUrl"
 ];
-const helpers = new Function(`${names.map(sourceOf).join("\n")}\nreturn { ${names.join(", ")} };`)();
+const whatsappModule = require(path.join(repoRoot, "scripts", "whatsapp-number.mjs"));
+const helpers = new Function(
+  "whatsAppMobileNumber",
+  "whatsAppStatusBlocksChat",
+  "callablePhoneNumber",
+  `${names.map(sourceOf).join("\n")}\nreturn { ${names.join(", ")} };`
+)(whatsappModule.whatsAppMobileNumber, whatsappModule.whatsAppStatusBlocksChat, whatsappModule.callablePhoneNumber);
 
 test("landlines survive normalisation so phone-only shops stay contactable", () => {
   assert.equal(helpers.sanitizeInternationalPhone("014567890"), "23414567890");

@@ -155,7 +155,7 @@ test("the directory lists only contactable businesses and every card has one act
   );
   assert.match(ownerSource, /function listingWhatsAppNumber\(business\)/);
   assert.match(ownerSource, /function listingHasWhatsApp\(business\)/);
-  assert.match(ownerSource, /const contactAction = whatsappHref/);
+  assert.match(ownerSource, /const contactAction = listingContactActionHtml\(b, "card"\);/);
   assert.match(ownerSource, /Chat on WhatsApp/);
   assert.match(ownerSource, /Call Business/);
   assert.doesNotMatch(ownerSource, /View on Map \/ Claim Shop/);

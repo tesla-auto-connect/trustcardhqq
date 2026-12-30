@@ -1,9 +1,10 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=9";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider, reportWhatsAppNotWorking } from "/supabase/db.js?v=10";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
+import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -234,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "33";
+const SW_ASSET_VERSION = "34";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -311,6 +312,7 @@ let activeBottomTab = "home";
 const BUYER_REQUEST_DEDUPE_WINDOW_MS = 10 * 60 * 1000;
 const BUYER_REQUEST_MAX_VENDORS = 5;
 const BUYER_REQUEST_THROTTLE_KEY = "swiftfind_buyer_request_throttle";
+const WHATSAPP_REPORTER_KEY = "swiftfind_whatsapp_reporter";
 // "I need an iPhone 13 screen" should score the shop that sells screens, so the
 // router ignores filler words and matches on what is left.
 const BUYER_REQUEST_STOPWORDS = new Set([
@@ -1317,14 +1319,13 @@ function renderBuyerRequestMatches({ vendors = [], city = "", requestDetails = "
   }
   const verified = business => businessVerificationLevel(business) !== "standard";
   box.innerHTML = `
-    <p class="px-0.5 pb-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-500">${vendors.length} WhatsApp shop${vendors.length === 1 ? "" : "s"} ready in ${escapeHtml(city)}</p>
+    <p class="px-0.5 pb-1 text-[10px] font-extrabold uppercase tracking-[0.16em] text-slate-500">${vendors.length} shop${vendors.length === 1 ? "" : "s"} ready in ${escapeHtml(city)}</p>
     <ul class="space-y-2">
       ${vendors.map(business => {
         const href = buyerRequestWhatsAppUrl(business, requestDetails);
-        if (!href) return "";
         const badge = verified(business)
           ? '<span class="rounded-full bg-[#109B5A] px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white">Top Verified</span>'
-          : '<span class="rounded-full bg-slate-200 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-slate-600">WhatsApp</span>';
+          : '<span class="rounded-full bg-slate-200 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-slate-600">${listingHasWhatsApp(business) ? "WhatsApp" : "Phone"}</span>';
         const meta = [business.category, business.city || city].filter(Boolean).join(" · ");
         return `<li class="rounded-xl border border-slate-200 bg-white p-2.5">
           <div class="flex items-start justify-between gap-2">
@@ -1332,7 +1333,7 @@ function renderBuyerRequestMatches({ vendors = [], city = "", requestDetails = "
             ${badge}
           </div>
           ${meta ? `<p class="mt-0.5 text-[11px] font-semibold text-slate-500">${escapeHtml(meta)}</p>` : ""}
-          <a href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business.id || "")}" class="mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#109B5A] text-[12px] font-extrabold text-white"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>
+          ${listingContactActionHtml(business, "compact", { whatsappHref: href })}
         </li>`;
       }).join("")}
     </ul>`;
@@ -4139,13 +4140,11 @@ function sanitizeInternationalPhone(rawPhone) {
   return "";
 }
 
-// A Nigerian mobile can receive WhatsApp; a landline cannot. Numbers outside
-// Nigeria are treated as WhatsApp-capable because they are stored as mobiles.
+// Only a mobile number for the number's own country can receive WhatsApp.
+// scripts/whatsapp-number.mjs holds the country table and
+// public.number_supports_whatsapp() mirrors it in Postgres.
 function numberSupportsWhatsApp(number) {
-  const digits = String(number || "");
-  if (!/^\d{8,15}$/.test(digits)) return false;
-  if (digits.startsWith("234")) return /^234(70|80|81|90|91)\d{8}$/.test(digits);
-  return true;
+  return Boolean(whatsAppMobileNumber(number));
 }
 
 function formatWhatsApp(num) {
@@ -4157,13 +4156,18 @@ function listingPhone(business) {
 }
 
 // The importer records `hasWhatsApp`/`whatsappNumber`; older rows only have
-// `whatsapp`. Either way the number itself decides, so a landline never gets a
-// WhatsApp button.
+// `whatsapp`. An explicit false, a not-working report or a landline/toll-free
+// number all fall back to "Call Business". A foreign mobile chats only after
+// its owner saved the number (hasWhatsApp: true), because the importer only
+// validates Nigerian mobiles.
 function listingWhatsAppNumber(business) {
   if (business?.hasWhatsApp === false) return "";
+  if (whatsAppStatusBlocksChat(business?.whatsappStatus)) return "";
   for (const candidate of [business?.whatsappNumber, business?.whatsapp, business?.phone]) {
     const number = sanitizeInternationalPhone(candidate || "");
-    if (number && numberSupportsWhatsApp(number)) return number;
+    if (!number || !numberSupportsWhatsApp(number)) continue;
+    if (business?.hasWhatsApp === true) return number;
+    if (number.startsWith("234")) return number;
   }
   return "";
 }
@@ -4180,8 +4184,31 @@ function listingWhatsAppUrl(business) {
 }
 
 function listingTelUrl(business) {
-  const phone = listingPhone(business);
+  const phone = listingPhone(business) || callablePhoneNumber(business?.phone || business?.whatsapp || business?.whatsappNumber || "");
   return phone ? `tel:+${phone}` : "";
+}
+
+// One contact action per surface, so a card can never show a chat button for a
+// number that cannot chat: WhatsApp when the listing really can, otherwise the
+// royal blue call action, and a quiet note when the shop has no number at all.
+function listingContactActionHtml(business, variant = "card", { whatsappHref: presetHref = "" } = {}) {
+  const whatsappHref = presetHref || listingWhatsAppUrl(business);
+  const telHref = listingTelUrl(business);
+  const name = escapeHtml(business?.name || "this shop");
+  const compact = variant === "compact";
+  const whatsappClass = compact
+    ? "mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#109B5A] text-[12px] font-extrabold text-white"
+    : "sf-card-cta sf-card-cta--whatsapp";
+  const callClass = compact
+    ? "mt-2 flex h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#2855A1] text-[12px] font-extrabold text-white"
+    : "sf-card-cta sf-card-cta--call";
+  if (whatsappHref) {
+    return `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business?.id || "")}" data-engagement-type="whatsapp_click" class="${whatsappClass}" aria-label="Chat with ${name} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`;
+  }
+  if (telHref) {
+    return `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(business?.id || "")}" data-engagement-type="call_click" class="${callClass}" aria-label="Call ${name}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`;
+  }
+  return `<span class="${compact ? "mt-2 flex h-10 w-full items-center justify-center rounded-lg bg-slate-100 text-[12px] font-extrabold text-slate-500" : "sf-card-cta sf-card-cta--missing"}" aria-disabled="true">No contact number yet</span>`;
 }
 
 function listingMapsUrl(business) {
@@ -4973,8 +5000,6 @@ window.renderLiveDirectory = () => {
     // One verified flag for the whole card: the stored `verified` field can lag
     // behind an admin grant, while the ledger state is what buyers trust.
     const cardVerified = isVerifiedBusiness(b) || trustState === TRUST_STATES.ACTIVE_VERIFIED;
-    const telHref = listingTelUrl(b);
-    const whatsappHref = listingWhatsAppUrl(b);
     const cityLabel = businessCityLabel(b) || businessCountryLabel(b) || "Nigeria";
     const addressLabel = String(b.address || "").trim();
     // Imported shops often carry only the city as "address"; do not print it twice.
@@ -4997,12 +5022,8 @@ window.renderLiveDirectory = () => {
     const ratingRow = reviewCount > 0
       ? `<p class="mt-1.5 flex items-center gap-1 text-[14px] text-[#334155]"><svg class="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
       : "";
-    // One action per card: WhatsApp-capable numbers chat, landlines call.
-    const contactAction = whatsappHref
-      ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
-      : telHref
-        ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
-        : "";
+    // One action per card: WhatsApp-capable numbers chat, everything else calls.
+    const contactAction = listingContactActionHtml(b, "card");
     // The profile route is the shop's own page, so it keeps its live detail,
     // trust ledger and free claim link. Directory cards stay clean and open the
     // detail sheet for everything secondary.
@@ -7060,8 +7081,6 @@ window.openShopDetailModal = async (businessId) => {
     if (cleanStaleListingUrl()) window.renderLiveDirectory?.();
     return;
   }
-  const whatsappHref = listingWhatsAppUrl(business);
-  const telHref = listingTelUrl(business);
   const cityLabel = businessCityLabel(business) || businessCountryLabel(business) || "Nigeria";
   const addressLabel = String(business.address || "").trim();
   const summary = String(business.description || "").trim();
@@ -7072,11 +7091,7 @@ window.openShopDetailModal = async (businessId) => {
   // the list stays a clean text row.
   const shopPhoto = String(business.photo || business.photoUrl || "").trim();
   const storefrontPhoto = /^https:\/\/[^\s"'<>()]+$/i.test(shopPhoto) ? shopPhoto : "";
-  const contactAction = whatsappHref
-    ? `<a href="${escapeHtml(whatsappHref)}" target="_blank" rel="noopener noreferrer" data-listing-channel="whatsapp" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-cta sf-card-cta--whatsapp"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>Chat on WhatsApp</a>`
-    : telHref
-      ? `<a href="${escapeHtml(telHref)}" data-listing-channel="call" data-business-id="${escapeHtml(business.id || "")}" data-engagement-type="call_click" class="sf-card-cta sf-card-cta--call"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call Business</a>`
-      : "";
+  const contactAction = listingContactActionHtml(business, "card");
   title.textContent = business.name;
   subtitle.textContent = [business.category, cityLabel].filter(Boolean).join(" • ");
   body.innerHTML = `
@@ -7092,6 +7107,7 @@ window.openShopDetailModal = async (businessId) => {
       </p>
     </div>
     ${contactAction}
+    ${listingWhatsAppControls(business)}
     ${business.id ? `<button type="button" data-save-business="${escapeHtml(business.id)}" onclick="window.toggleSavedShop('${escapeHtml(business.id)}')" class="w-full rounded-lg border border-[#E2E8F0] py-2.5 text-xs font-extrabold text-[#1D4ED8] hover:bg-slate-50">${isShopSaved(business.id) ? "Saved · tap to remove" : "Save this shop"}</button>` : ""}
     <div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs font-semibold">
       <a href="${escapeHtml(businessProfilePath(business))}" class="text-slate-700 hover:text-emerald-700">Details</a>
@@ -7105,6 +7121,85 @@ window.openShopDetailModal = async (businessId) => {
       : ""}
   `;
 };
+
+// Buyers can report a dead chat number, admins can flip it in one tap. Both
+// paths write hasWhatsApp:false, so the card switches to "Call Business".
+function listingWhatsAppControls(business) {
+  if (!business?.id) return "";
+  const canChat = Boolean(listingWhatsAppNumber(business));
+  const id = escapeHtml(business.id);
+  if (isAdmin()) {
+    return `<button type="button" data-whatsapp-admin="${canChat ? "off" : "on"}" data-business-id="${id}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50">${canChat ? "Mark WhatsApp Not Working" : "Mark WhatsApp Working"}</button>`;
+  }
+  if (!canChat) return "";
+  return `<button type="button" data-whatsapp-report="true" data-business-id="${id}" class="w-full rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-extrabold text-amber-900 hover:bg-amber-100">Report No WhatsApp</button>`;
+}
+
+function whatsappReporterToken() {
+  try {
+    const existing = localStorage.getItem(WHATSAPP_REPORTER_KEY);
+    if (existing) return existing;
+    const token = `buyer-${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+    localStorage.setItem(WHATSAPP_REPORTER_KEY, token);
+    return token;
+  } catch (error) {
+    return "anonymous";
+  }
+}
+
+window.setShopWhatsAppWorking = async (businessId, working) => {
+  if (!businessId || !isAdmin()) return;
+  const patch = { hasWhatsApp: Boolean(working), whatsappStatus: working ? "active" : "not_working" };
+  try {
+    await updateDoc(doc(db, "businesses", businessId), {
+      ...patch,
+      whatsappStatusUpdatedAt: new Date().toISOString(),
+      whatsappStatusUpdatedBy: String(currentUser?.email || "admin").slice(0, 160)
+    });
+    syncDirectoryListing(businessId, patch);
+    showToast(
+      working ? "WhatsApp Re-enabled" : "Switched to Call Business",
+      working ? "Buyers see the green Chat on WhatsApp button again." : "Buyers now see the royal blue Call Business button.",
+      "success"
+    );
+    window.openShopDetailModal(businessId);
+  } catch (error) {
+    showToast("Could Not Update WhatsApp", error.message || "Try again in a moment.", "error");
+  }
+};
+
+window.reportShopWhatsApp = async (businessId) => {
+  if (!businessId) return;
+  try {
+    const result = await reportWhatsAppNotWorking(businessId, currentUser?.uid || whatsappReporterToken());
+    const flipped = result?.flipped === true;
+    // The reporter's own card flips immediately; the site-wide flip lands on the
+    // second distinct report, for the owner, or for an admin.
+    syncDirectoryListing(businessId, { hasWhatsApp: false, whatsappStatus: "reported_not_working" });
+    showToast(
+      flipped ? "Switched to Call Business" : "Thanks — Report Received",
+      flipped ? "This shop now shows Call Business instead of WhatsApp." : "We switch a shop to Call Business once another buyer confirms the number is dead.",
+      "success"
+    );
+    window.openShopDetailModal(businessId);
+  } catch (error) {
+    showToast("Could Not Send Report", error.message || "Try again in a moment.", "error");
+  }
+};
+
+document.addEventListener("click", (event) => {
+  const adminToggle = event.target.closest?.("[data-whatsapp-admin]");
+  if (adminToggle) {
+    event.preventDefault();
+    window.setShopWhatsAppWorking(adminToggle.dataset.businessId, adminToggle.dataset.whatsappAdmin === "on");
+    return;
+  }
+  const reportButton = event.target.closest?.("[data-whatsapp-report]");
+  if (reportButton) {
+    event.preventDefault();
+    window.reportShopWhatsApp(reportButton.dataset.businessId);
+  }
+});
 
 window.closeShopDetailModal = () => {
   document.getElementById("shop-detail-modal")?.classList.add("hidden");

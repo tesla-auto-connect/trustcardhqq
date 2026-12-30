@@ -196,10 +196,13 @@ test("card actions are one full-width button that keeps its tracking hooks", () 
   const index = read("index.html");
   assert.match(index, /\.sf-card-cta \{[\s\S]*?width: 100%;[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/);
   const card = cardSource();
-  assert.match(card, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
-  assert.match(card, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
-  assert.match(card, /sf-card-cta sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp/);
-  assert.match(card, /sf-card-cta sf-card-cta--call[\s\S]*?Call Business/);
+  assert.match(card, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  const ownerSource = read("owner.js");
+  const action = ownerSource.slice(ownerSource.indexOf("function listingContactActionHtml("), ownerSource.indexOf("// --- Module 5: seller inventory"));
+  assert.match(action, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
+  assert.match(action, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
+  assert.match(action, /sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp/);
+  assert.match(action, /sf-card-cta--call[\s\S]*?Call Business/);
   assert.doesNotMatch(card, /sf-card-cta--map|View on Map/, "map-only listings are gone");
   // Claim, support and report are one tap away inside the sheet.
   const owner = read("owner.js");

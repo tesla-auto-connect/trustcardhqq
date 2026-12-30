@@ -14,9 +14,75 @@ as $$
 $$;
 
 -- WhatsApp is a capability, not a requirement: a shop with a landline keeps its
--- row and the cards fall back to a call action. This mirrors
--- numberSupportsWhatsApp() in owner.js so the generated column and the browser
--- never disagree.
+-- row and the cards fall back to a call action. Only a mobile number for the
+-- number's own country can chat, so landlines (Lagos 01-…, Onitsha 046-…,
+-- Accra 030-…), toll-free lines (0700/0800), short codes and unknown formats
+-- are all false. This mirrors scripts/whatsapp-number.mjs, which the browser,
+-- the feed builder and the audit script share.
+create table if not exists public.mobile_number_rules (
+  cc text primary key,
+  lengths integer[] not null,
+  mobile text[] not null,
+  blocked text[] not null default '{}'
+);
+
+insert into public.mobile_number_rules (cc, lengths, mobile, blocked) values
+  ('234', '{10}', '{70,80,81,90,91}', '{700,800}'),
+  ('233', '{9}', '{20,23,24,25,26,27,28,29,50,53,54,55,56,57,59}', '{}'),
+  ('244', '{9}', '{9}', '{}'),
+  ('237', '{9}', '{5,6}', '{}'),
+  ('243', '{9}', '{8,9}', '{}'),
+  ('242', '{9}', '{0,5,6}', '{}'),
+  ('250', '{9}', '{7}', '{}'),
+  ('20', '{10}', '{10,11,12,15}', '{}'),
+  ('213', '{9}', '{5,6,7}', '{}'),
+  ('224', '{9}', '{6}', '{}'),
+  ('225', '{8,10}', '{0,5,7}', '{}'),
+  ('229', '{8,10}', '{0,9}', '{}'),
+  ('226', '{8}', '{5,6,7}', '{}'),
+  ('235', '{8}', '{6,9}', '{}'),
+  ('267', '{8}', '{7}', '{}'),
+  ('257', '{8}', '{6,7}', '{}'),
+  ('220', '{7}', '{2,3,5,6,7,9}', '{}'),
+  ('251', '{9}', '{7,9}', '{}'),
+  ('240', '{9}', '{2,3,5}', '{}'),
+  ('238', '{7}', '{5,9}', '{}'),
+  ('291', '{7}', '{7}', '{}'),
+  ('269', '{7}', '{3,4,7}', '{}'),
+  ('253', '{8}', '{7}', '{}'),
+  ('241', '{8}', '{6,7}', '{}'),
+  ('254', '{9}', '{1,7}', '{}'),
+  ('27', '{9}', '{6,7,8}', '{}'),
+  ('255', '{9}', '{6,7}', '{}'),
+  ('256', '{9}', '{3,7}', '{}'),
+  ('260', '{9}', '{5,7,9}', '{}'),
+  ('263', '{9}', '{7}', '{}'),
+  ('258', '{9}', '{8}', '{}'),
+  ('221', '{9}', '{7}', '{}'),
+  ('223', '{8}', '{6,7,8,9}', '{}'),
+  ('227', '{8}', '{8,9}', '{}'),
+  ('228', '{8}', '{7,9}', '{}'),
+  ('232', '{8}', '{2,3,4,5,6,7,8,9}', '{22}'),
+  ('231', '{8}', '{5,7,8}', '{}'),
+  ('265', '{9}', '{3,8,9}', '{}'),
+  ('264', '{9}', '{6,8}', '{}'),
+  ('266', '{8}', '{5,6}', '{}'),
+  ('268', '{8}', '{6,7}', '{}'),
+  ('261', '{9}', '{3}', '{}'),
+  ('230', '{8}', '{5}', '{}'),
+  ('222', '{8}', '{2,4}', '{}'),
+  ('245', '{9}', '{6,9}', '{}'),
+  ('239', '{7}', '{9}', '{}'),
+  ('249', '{9}', '{1,9}', '{}'),
+  ('211', '{9}', '{9}', '{}'),
+  ('216', '{8}', '{2,5,9}', '{}'),
+  ('218', '{9}', '{9}', '{}'),
+  ('212', '{9}', '{6,7}', '{}')
+on conflict (cc) do update
+  set lengths = excluded.lengths,
+      mobile = excluded.mobile,
+      blocked = excluded.blocked;
+
 create or replace function public.number_supports_whatsapp(raw text)
 returns boolean
 language sql
@@ -27,18 +93,73 @@ as $$
   ), normalised as (
     select case
       when value like '00%' then substr(value, 3)
-      when value ~ '^0[0-9]{8,10}$' then '234' || substr(value, 2)
-      when value ~ '^2340[0-9]{10}$' then '234' || substr(value, 5)
+      when value ~ '^0(70|80|81|90|91)[0-9]{8}$' then '234' || substr(value, 2)
+      when value ~ '^2340[0-9]{10,11}$' then '234' || substr(value, 5)
       else value
     end as value
     from digits
+  ), matched as (
+    select n.value as digits, r.*
+    from normalised n
+    join public.mobile_number_rules r
+      on n.value like r.cc || '%' and length(n.value) > length(r.cc)
+    order by length(r.cc) desc
+    limit 1
+  )
+  select coalesce((
+    select case
+      when length(m.digits) - length(m.cc) = any (m.lengths)
+        and exists (
+          select 1 from unnest(m.mobile) prefix
+          where substr(m.digits, length(m.cc) + 1) like prefix || '%'
+        )
+        and not exists (
+          select 1 from unnest(m.blocked) blocked
+          where substr(m.digits, length(m.cc) + 1) like blocked || '%'
+        )
+      then true
+      else false
+    end
+    from matched m
+  ), false);
+$$;
+
+-- The listing-level decision the cards, the detail sheet and the router share.
+-- A number alone is not enough: the importer only validates Nigerian mobiles,
+-- so a foreign listing chats only after its owner saves the number (which sets
+-- hasWhatsApp: true). Everything else falls back to "Call Business".
+create or replace function public.listing_has_whatsapp(doc jsonb)
+returns boolean
+language sql
+immutable
+as $$
+  with numbers as (
+    select nullif(doc->>'whatsapp', '') as whatsapp, nullif(doc->>'phone', '') as phone
+  ), digits as (
+    select regexp_replace(coalesce(whatsapp, ''), '\D', '', 'g') as whatsapp_digits,
+           regexp_replace(coalesce(phone, ''), '\D', '', 'g') as phone_digits
+    from numbers
   )
   select case
-    when value !~ '^[0-9]{8,15}$' then false
-    when value like '234%' then value ~ '^234(70|80|81|90|91)[0-9]{8}$'
-    else true
+    when lower(coalesce(doc->>'hasWhatsApp', '')) = 'false' then false
+    when lower(coalesce(doc->>'whatsappStatus', '')) in ('not_working', 'inactive', 'unverified', 'reported_not_working') then false
+    when not (public.number_supports_whatsapp(whatsapp) or public.number_supports_whatsapp(phone)) then false
+    when lower(coalesce(doc->>'hasWhatsApp', '')) = 'true' then true
+    when public.number_supports_whatsapp(whatsapp) and digits.whatsapp_digits like '234%' then true
+    when public.number_supports_whatsapp(phone) and digits.phone_digits like '234%' then true
+    else false
   end
-  from normalised;
+  from numbers, digits;
+$$;
+
+-- A dialler can reach a landline or a mobile, so the call action accepts any
+-- plausible number. Mirrors callablePhoneNumber() in scripts/whatsapp-number.mjs.
+create or replace function public.number_is_callable(raw text)
+returns boolean
+language sql
+immutable
+as $$
+  select regexp_replace(coalesce(raw, ''), '\D', '', 'g') ~ '^[0-9]{7,15}$';
 $$;
 
 create or replace function public.touch_updated_at()
@@ -70,13 +191,11 @@ create table if not exists public.businesses (
   phone text generated always as (coalesce(data->>'phone', '')) stored,
   whatsapp text generated always as (coalesce(data->>'whatsapp', '')) stored,
   -- WhatsApp is a capability, not a requirement: a landline-only shop keeps
-  -- its row and the cards fall back to "Call Business".
+  -- its row and the cards fall back to "Call Business". An explicit
+  -- `hasWhatsApp: false` or a not-working status always wins, and a stale
+  -- `hasWhatsApp: true` cannot force a chat button onto a landline.
   has_whatsapp boolean generated always as (
-    coalesce(
-      lower(data->>'hasWhatsApp') = 'true',
-      public.number_supports_whatsapp(data->>'whatsapp')
-        or public.number_supports_whatsapp(data->>'phone')
-    )
+    public.listing_has_whatsapp(data)
   ) stored,
   address text generated always as (coalesce(data->>'address', '')) stored,
   description text generated always as (coalesce(data->>'description', '')) stored,
@@ -108,13 +227,13 @@ create table if not exists public.businesses (
 -- an existing table, so these statements are what upgrades the live project.
 -- They run before the indexes because an index on a missing column aborts the
 -- whole paste.
+-- A generated column cannot change its expression in place, so the rule above
+-- is applied by dropping and re-adding it. It is derived data: the rebuild is
+-- instant and the index below is recreated in the same paste.
+alter table public.businesses drop column if exists has_whatsapp;
 alter table public.businesses
-  add column if not exists has_whatsapp boolean generated always as (
-    coalesce(
-      lower(data->>'hasWhatsApp') = 'true',
-      public.number_supports_whatsapp(data->>'whatsapp')
-        or public.number_supports_whatsapp(data->>'phone')
-    )
+  add column has_whatsapp boolean generated always as (
+    public.listing_has_whatsapp(data)
   ) stored;
 
 create index if not exists businesses_slug_idx on public.businesses (slug);
@@ -499,6 +618,69 @@ for insert with check (status = 'new');
 drop policy if exists business_reviews_public_insert on public.business_reviews;
 create policy business_reviews_public_insert on public.business_reviews
 for insert with check (rating between 1 and 5);
+
+-- "Report No WhatsApp" — buyers tell us a chat number is dead. Two distinct
+-- reporters, the shop owner or an admin flip the listing to "Call Business";
+-- the reporter's own card switches immediately through the client cache.
+create table if not exists public.whatsapp_reports (
+  id text primary key default gen_random_uuid()::text,
+  business_id text not null,
+  reporter text not null,
+  created_at timestamptz not null default now(),
+  unique (business_id, reporter)
+);
+
+alter table public.whatsapp_reports enable row level security;
+
+create or replace function public.report_whatsapp_not_working(p_business_id text, p_reporter text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  row_data jsonb;
+  reports integer;
+  is_owner boolean;
+  is_admin boolean;
+  should_flip boolean;
+begin
+  if coalesce(p_business_id, '') = '' then
+    return jsonb_build_object('flipped', false, 'reports', 0, 'reason', 'missing_business');
+  end if;
+  select data into row_data from public.businesses where id = p_business_id;
+  if row_data is null then
+    return jsonb_build_object('flipped', false, 'reports', 0, 'reason', 'unknown_business');
+  end if;
+
+  insert into public.whatsapp_reports (business_id, reporter)
+  values (p_business_id, left(coalesce(nullif(p_reporter, ''), 'anonymous'), 120))
+  on conflict (business_id, reporter) do nothing;
+
+  select count(distinct reporter) into reports
+  from public.whatsapp_reports where business_id = p_business_id;
+
+  is_owner := coalesce(row_data->>'ownerUid', '') <> ''
+    and coalesce(row_data->>'ownerUid', '') = coalesce(p_reporter, '');
+  is_admin := coalesce(auth.jwt() ->> 'email', '') = 'swiftfindhq@gmail.com';
+  should_flip := coalesce(row_data->>'hasWhatsApp', '') <> 'false'
+    and (reports >= 2 or is_owner or is_admin);
+
+  if should_flip then
+    update public.businesses
+    set data = data
+      || jsonb_build_object('hasWhatsApp', false)
+      || jsonb_build_object('whatsappStatus', 'reported_not_working')
+      || jsonb_build_object('whatsappReportedAt', now())
+    where id = p_business_id;
+  end if;
+
+  return jsonb_build_object('flipped', should_flip, 'reports', reports);
+end;
+$$;
+
+revoke all on function public.report_whatsapp_not_working(text, text) from public;
+grant execute on function public.report_whatsapp_not_working(text, text) to anon, authenticated;
 
 drop policy if exists engagement_public_insert on public.business_engagement_events;
 create policy engagement_public_insert on public.business_engagement_events

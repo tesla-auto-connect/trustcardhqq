@@ -140,6 +140,33 @@ Firebase web SDK config already embedded in `owner.js`.
 - Claims are free: `claimType: "free_verification"`, name, role, WhatsApp,
   optional CAC document URL and message go to `claim_requests`. The browser is
   never the only gate; `validClaimRequestCreate()` checks the shape.
+- WhatsApp is a capability, never an assumption. `scripts/whatsapp-number.mjs`
+  holds the only mobile-prefix table; `public.mobile_number_rules`,
+  `number_supports_whatsapp()` and `listing_has_whatsapp()` mirror it in
+  `supabase/schema.sql`, and `functions/test/whatsapp-audit.test.js` fails if the
+  JS and SQL tables drift. A number chats only when it is a mobile for its own
+  country (landlines 01-/046-/030-, toll-free 0700/0800 and short codes never
+  do) and nothing marked it dead; a foreign mobile chats only after its owner
+  saved it (`hasWhatsApp: true`), because the importer only validates Nigerian
+  mobiles. Everything else renders the royal blue `tel:` "Call Business" action.
+- `listingContactActionHtml(business, "card" | "compact", { whatsappHref })` is
+  the only contact CTA for the card, the detail sheet and the buyer-request
+  router. It emits exactly one of Chat on WhatsApp / Call Business / "No contact
+  number yet"; never add a second inline `wa.me` or `tel:` link to a surface.
+- `has_whatsapp` is generated from `listing_has_whatsapp(data)`, so an explicit
+  `data.hasWhatsApp: false` or a `data.whatsappStatus` of `not_working`,
+  `inactive`, `unverified` or `reported_not_working` always wins, and a stale
+  `hasWhatsApp: true` cannot force a chat button onto a landline. Changing the
+  expression means dropping and re-adding the generated column, then recreating
+  its index in the same paste.
+- Dead numbers: admins flip a shop with `setShopWhatsAppWorking()` (writes
+  `hasWhatsApp` + `whatsappStatus` through the `db` function). Buyers use
+  "Report No WhatsApp" → `public.report_whatsapp_not_working(p_business_id,
+  p_reporter)`, a SECURITY DEFINER RPC granted to `anon`; it records the reporter
+  in `whatsapp_reports` and flips the listing on the second distinct report, for
+  the owner, or for an admin. The reporter's own card flips immediately through
+  `syncDirectoryListing`. `scripts/audit-whatsapp-flags.mjs` (daily workflow
+  `audit-whatsapp.yml`) re-validates every row and rewrites `data.hasWhatsApp`.
 - The trust ledger (status — Active Verified / Unverified · Proceed with
   Caution / Suspended · Do Not Pay — verified-since date and badge countdown) is
   shown on the shop profile page and in the detail sheet, never on a directory

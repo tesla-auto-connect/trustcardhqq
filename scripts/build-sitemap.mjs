@@ -5,6 +5,7 @@ import { mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { whatsAppNumberForListing } from "./whatsapp-number.mjs";
 
 const require = createRequire(import.meta.url);
 const { SITE_ORIGIN, buildSitemapXml, buildStaticSeoPages } = require("../functions/sitemap.js");
@@ -245,13 +246,10 @@ function timestampMillis(value) {
   return Number.isFinite(millis) ? millis : null;
 }
 
-const WHATSAPP_MOBILE = /^234(70|80|81|90|91)[0-9]{8}$/;
-
 function publicListing(business) {
   const digits = String(business.phone || business.whatsapp || "").replace(/[^0-9]/g, "");
-  const whatsappDigits = String(business.whatsappNumber || business.whatsapp || business.phone || "").replace(/[^0-9]/g, "");
-  const hasWhatsApp = business.hasWhatsApp === true
-    || (business.hasWhatsApp !== false && WHATSAPP_MOBILE.test(whatsappDigits));
+  const whatsappDigits = whatsAppNumberForListing(business);
+  const hasWhatsApp = Boolean(whatsappDigits);
   const verified = business.isTopVerified === true || business.top_verified === true ||
     business.verified === true || business.verifiedBadge === true || business.is_verified === true;
   return {

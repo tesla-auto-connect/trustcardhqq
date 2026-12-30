@@ -100,7 +100,8 @@ test("the modal renders matched shops with a pre-filled WhatsApp link", () => {
   assert.match(index, /<div id="buyer-request-matches"[^>]*aria-live="polite"><\/div>/);
   assert.match(owner, /Hi \$\{name\}, I found you on Swift Find HQ\. I'm looking for: \$\{need\}/);
   assert.match(owner, /function renderBuyerRequestMatches\(\{ vendors = \[\], city = "", requestDetails = "" \} = \{\}\)/);
-  assert.match(owner, /class="mt-2 flex h-10 w-full items-center justify-center gap-1\.5 rounded-lg bg-\[#109B5A\]/);
+  assert.match(owner, /\$\{listingContactActionHtml\(business, "compact", \{ whatsappHref: href \}\)\}/);
+  assert.match(owner, /bg-\[#109B5A\] text-\[12px\] font-extrabold text-white/, "the compact chat button keeps the emerald fill");
 });
 
 test("matching runs before the throttle so a stale block cannot hide the shops", () => {

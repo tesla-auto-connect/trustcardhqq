@@ -324,15 +324,18 @@ function appTrustLedgerBlock(item) {
   </div>`;
 }
 
-// Mirrors listingWhatsAppNumber() in owner.js: a landline cannot receive
-// WhatsApp, so those shops get a call action instead.
+// Mirrors listingWhatsAppNumber() in owner.js: only a mobile number for the
+// number's own country chats, so landlines, toll-free lines and short codes get
+// the call action instead. See scripts/whatsapp-number.mjs for the table.
 function appWhatsAppNumber(item) {
   if (item?.hasWhatsApp === false) return "";
+  const status = String(item?.whatsappStatus || "").toLowerCase();
+  if (["not_working", "inactive", "unverified", "reported_not_working"].includes(status)) return "";
   for (const candidate of [item?.whatsappNumber, item?.whatsapp, item?.phone]) {
     const digits = String(candidate || "").replace(/\D/g, "");
     if (!digits) continue;
     if (!digits.startsWith("234")) {
-      if (digits.length >= 8) return digits;
+      if (item?.hasWhatsApp === true && digits.length >= 8) return digits;
       continue;
     }
     if (/^234(70|80|81|90|91)\d{8}$/.test(digits)) return digits;

@@ -316,6 +316,20 @@ export async function setDoc(ref, data, options = {}) {
   }]);
 }
 
+// "Report No WhatsApp" is a SECURITY DEFINER RPC: it records the reporter and
+// flips the listing to "Call Business" on the second distinct report, for the
+// owner, or for an admin. The browser never gets write access to the flag.
+export async function reportWhatsAppNotWorking(businessId, reporter = "") {
+  const id = String(businessId || "").trim();
+  if (!id) throw new Error("A shop is required to report a WhatsApp number.");
+  const { data, error } = await supabase.rpc("report_whatsapp_not_working", {
+    p_business_id: id,
+    p_reporter: String(reporter || "anonymous").slice(0, 120)
+  });
+  if (error) throw new Error(error.message || "Could not record the report.");
+  return data || { flipped: false, reports: 0 };
+}
+
 export async function updateDoc(ref, data) {
   if (!ref || ref.type !== "doc") throw new Error("updateDoc expects a document reference.");
   await writeOps([{

@@ -36,7 +36,7 @@ test("buyer lead totals come from the aggregate RPC", () => {
 
 test("the admin overview renders the database totals and falls back to the slice", () => {
   const owner = read("owner.js");
-  assert.match(owner, /fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider \} from "\/supabase\/db\.js\?v=\d+";/);
+  assert.match(owner, /setSupabaseAuthTokenProvider,[^}]*\} from "\/supabase\/db\.js\?v=\d+";/);
   assert.match(owner, /let adminPlatformTotals = null;/);
   assert.match(owner, /const ADMIN_TOTALS_TTL_MS = 60 \* 1000;/);
   assert.match(owner, /async function loadAdminPlatformTotals\(\{ force = false \} = \{\}\) \{/);
