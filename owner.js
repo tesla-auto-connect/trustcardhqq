@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "25";
+const SW_ASSET_VERSION = "26";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1758,6 +1758,9 @@ function ensureBuyerRequestCities() {
     select.appendChild(option);
   });
   select.dataset.populated = "true";
+  // A deep link such as /onitsha resolves before the options exist, so the
+  // route has to be re-applied once they do.
+  window.syncLocationFilterFromRoute?.();
 }
 
 function updateBuyerRequestCityLabel() {
