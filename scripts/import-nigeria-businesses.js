@@ -2,10 +2,12 @@
 /*
  * Free OpenStreetMap importer for Swift Find.
  *
- * Pulls phone-bearing Nigerian businesses from the Overpass API, keeps every
- * standard Nigerian number (mobile or landline), flags whether the number can
- * receive WhatsApp, enriches existing unclaimed listings that have no phone,
- * and creates new deduplicated listings.
+ * Pulls Nigerian businesses from the Overpass API, keeps every standard
+ * Nigerian number (mobile or landline), flags whether the number can receive
+ * WhatsApp, enriches existing unclaimed listings that have no phone, and
+ * creates new deduplicated listings. A `broad` market hub (Onitsha, Nnewi) also
+ * keeps the named POIs that have no number yet — the card links to the map and
+ * the owner can claim the row — while a narrow hub stays phone-only.
  *
  * Usage:
  *   node scripts/import-nigeria-businesses.js --dry-run
@@ -57,7 +59,12 @@ const NON_COMMERCIAL_VALUES = new Set([
   "parking_space", "parking_entrance", "charging_station", "vending_machine",
   "money_transfer", "grave_yard", "cemetery", "place_of_worship", "police",
   "fire_station", "prison", "public_building", "community_centre",
-  "social_facility", "social_centre", "vacant", "no", "yes"
+  "social_facility", "social_centre", "vacant", "no", "yes",
+  // Public infrastructure: nobody claims a cash machine, a school or a bus stop,
+  // and the phone-less pass would otherwise tag them from the key fallback.
+  "atm", "school", "university", "college", "kindergarten", "library",
+  "townhall", "courthouse", "bus_station", "bus_stop", "taxi", "ferry_terminal",
+  "mortuary", "crematorium", "water_tower", "wastewater_plant", "power_substation"
 ]);
 // Wildcard matches fall back to a category by key so `office=lawyer` or
 // `healthcare=physiotherapist` still produces a useful card. Every value here
@@ -265,6 +272,15 @@ const CATEGORY_BY_TAG = {
   "office:travel_agent": "Logistics, Dispatch & Haulage",
   "office:advertising_agency": "Printing Press & Branding",
   "office:employment_agency": "Markets & Trading",
+  "office:lawyer": "Markets & Trading",
+  "office:government": "",
+  "office:administrative": "",
+  "office:diplomatic": "",
+  "office:ngo": "",
+  "office:association": "",
+  "office:political_party": "",
+  "office:educational_institution": "",
+  "office:research": "",
   "craft:plumber": "Building Materials & Plumbing",
   "craft:electrician": "Electricals & Solar Installation",
   "craft:hvac": "AC & Refrigerator Technician",
@@ -376,6 +392,9 @@ function categoryForTags(tags) {
     const value = String(tags[key] || "").trim().toLowerCase();
     if (!value || NON_COMMERCIAL_VALUES.has(value)) continue;
     const category = CATEGORY_BY_TAG[`${key}:${value}`];
+    // An explicit empty string marks a value we know is not a listing, so the
+    // key fallback below cannot turn a government office into a bank.
+    if (category === "") continue;
     if (category) return category;
     // A broad hub keeps `shop=second_hand` or `office=lawyer` instead of
     // dropping it, because the buyer still needs the shop's number.
@@ -406,6 +425,15 @@ function coordinatesFor(element) {
   return { lat: NaN, lon: NaN };
 }
 
+// A broad market hub also takes the POIs that have no number on OSM yet, so an
+// empty-looking city can still be filled shop by shop and claimed for free. The
+// card falls back to "View on Map / Claim Shop" and the row never enters the
+// WhatsApp outreach queue. Narrow hubs stay phone-only.
+function allowsMissingPhone(area, options = {}) {
+  if (typeof options.phoneOptional === "boolean") return options.phoneOptional;
+  return Boolean(area && area.broad);
+}
+
 function buildQuery(area) {
   const [south, west, north, east] = area.bbox;
   const bbox = `(${south},${west},${north},${east})`;
@@ -424,6 +452,11 @@ function buildQuery(area) {
       const filter = area.broad ? "" : valueFilter[key] || "";
       lines.push(`  nwr["${key}"${filter}]["${phoneTag}"]${bbox};`);
     }
+  }
+  // The unphoned pass re-reads the same elements the phone pass already matched;
+  // Overpass dedupes the union, so a shop is never counted twice.
+  if (allowsMissingPhone(area)) {
+    for (const key of keys) lines.push(`  nwr["${key}"]${bbox};`);
   }
   return `[out:json][timeout:170];
 (
@@ -466,7 +499,7 @@ async function fetchOverpass(query, area, options) {
   throw lastError || new Error("Overpass request failed");
 }
 
-function buildCandidate(element, area) {
+function buildCandidate(element, area, options = {}) {
   const tags = element.tags || {};
   const name = pickTag(tags, "name", "operator", "brand").replace(/\s+/g, " ").trim();
   if (!name || name.length < 2 || name.length > 120) return null;
@@ -475,7 +508,7 @@ function buildCandidate(element, area) {
 
   const rawPhone = pickTag(tags, ...PHONE_TAGS);
   const phone = sanitizeNigerianNumber(rawPhone);
-  if (!phone) return null;
+  if (!phone && !allowsMissingPhone(area, options)) return null;
 
   const { lat, lon } = coordinatesFor(element);
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
@@ -503,6 +536,8 @@ function buildCandidate(element, area) {
     address: address.slice(0, 200),
     phone,
     ...whatsappFields(phone),
+    phoneStatus: phone ? "verified" : "missing",
+    phoneSource: phone ? "osm" : "none",
     hours: pickTag(tags, "opening_hours").slice(0, 80),
     mapUrl: `https://www.google.com/maps/search/?api=1&query=${
       encodeURIComponent([name, address, city, area.state, "Nigeria"].filter(Boolean).join(", "))
@@ -576,12 +611,15 @@ function uniqueSlug(base, index) {
   return slug;
 }
 
+// Identity first, then the map point, then the loose name/city pair: two
+// "Access Bank" branches in one city are different shops, while the same shop
+// re-mapped as a node and a way lands on the same rounded coordinate.
 function findExisting(candidate, index) {
   const matches = [
     index.byId.get(candidate.docId),
     index.byOsmKey.get(candidate.sourceKey || candidate.osmKey),
-    index.byNameCity.get(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`),
-    index.byNameCoord.get(coordinateKey(candidate.name, candidate.lat, candidate.lon))
+    index.byNameCoord.get(coordinateKey(candidate.name, candidate.lat, candidate.lon)),
+    index.byNameCity.get(`${normalizeKey(candidate.name)}|${normalizeKey(candidate.city)}`)
   ].filter(Boolean);
   if (matches.length) return matches[0];
   const byName = index.byName.get(normalizeKey(candidate.name)) || [];
@@ -740,7 +778,9 @@ async function persistCandidate(candidate, area, options, index, store) {
   const existing = findExisting(candidate, index);
   if (existing) {
     const hasPhone = existingPhone(existing.data);
-    if (hasPhone || existing.data.claimed === true || existing.data.ownerUid) {
+    // Nothing to enrich when the row already has a number, is owned, or the new
+    // candidate brings no number either.
+    if (hasPhone || existing.data.claimed === true || existing.data.ownerUid || !candidate.phone) {
       return { duplicates: 1 };
     }
     const verifiedAt = new Date().toISOString();
@@ -881,13 +921,15 @@ async function main() {
     let skipped = 0;
     let duplicates = 0;
 
+    let withoutPhone = 0;
     for (const element of elements) {
-      const candidate = buildCandidate(element, area);
+      const candidate = buildCandidate(element, area, options);
       if (!candidate) {
         skipped += 1;
         continue;
       }
       candidates += 1;
+      if (!candidate.phone) withoutPhone += 1;
       const coordKey = coordinateKey(candidate.name, candidate.lat, candidate.lon);
       if (seenOsm.has(candidate.osmKey) || (coordKey && seenCoords.has(coordKey))) {
         duplicates += 1;
@@ -907,7 +949,7 @@ async function main() {
       duplicates += result.duplicates || 0;
     }
 
-    console.log(`${area.area}: fetched ${elements.length}, valid phone ${candidates}, created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
+    console.log(`${area.area}: fetched ${elements.length}, candidates ${candidates} (${candidates - withoutPhone} with phone, ${withoutPhone} map-only), created ${created}, enriched ${enriched}, duplicate ${duplicates}, filtered ${skipped}`);
     totalFetched += elements.length;
     totalCandidates += candidates;
     totalCreated += created;

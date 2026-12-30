@@ -169,27 +169,39 @@ Firebase web SDK config already embedded in `owner.js`.
   `adminFreeBadgeActivation()` in the rules covers the same badge-only key set.
 - Product writes require a verified `seller_kyc/{uid}` and a business owned by
   the seller. Stock/renewal updates may only touch `in_stock` / `expires_at`.
-- WhatsApp is a capability, not a requirement. Every imported business with a
-  name and a valid number is listed; `listingWhatsAppNumber()` in `owner.js`
-  decides the card action — a WhatsApp-capable number gets "Chat on WhatsApp",
-  a landline-only shop gets "Call Business" via `listingTelUrl()`. The
-  importer records `hasWhatsApp` / `whatsappNumber`, and
-  `businesses.has_whatsapp` is a generated column that falls back to the
-  number pattern, so old rows work too. Never gate the directory on a mobile
-  number and never send a landline to `wa.me`. The crowdsourced
-  "Add Phone / WhatsApp" modal has been removed. The importer still refuses to
-  write a row without a valid Nigerian number, so the slate map CTA is the
-  fallback for a stored number that no longer validates, never the normal path.
+- WhatsApp is a capability, not a requirement. `listingWhatsAppNumber()` in
+  `owner.js` decides the card action — a WhatsApp-capable number gets "Chat on
+  WhatsApp", a landline-only shop gets "Call Business" via `listingTelUrl()`,
+  and a row with no number at all gets the slate `sf-card-cta--map` "View on
+  Map / Claim Shop" link to `listingMapsUrl()`. The importer records
+  `hasWhatsApp` / `whatsappNumber`, and `businesses.has_whatsapp` is a generated
+  column that falls back to the number pattern, so old rows work too. Never gate
+  the directory on a mobile number and never send a landline to `wa.me`. The
+  crowdsourced "Add Phone / WhatsApp" modal has been removed.
+- A listing needs a name, a category and coordinates. A number is required in a
+  narrow hub and optional in a `broad` market hub, where the importer also
+  imports the named POIs that have none (`phoneStatus: "missing"`,
+  `phoneSource: "none"`, `phone: ""`). Those rows are real map entries buyers
+  and owners can claim, they never enter the WhatsApp outreach queue (the queue
+  prints "No phone on file"), and their only card action is the map link. Values
+  that are not claimable businesses stay out of the directory entirely:
+  `NON_COMMERCIAL_VALUES` drops amenities such as `atm`, `school`, `townhall`
+  and `bus_stop`, and a `""` entry in `CATEGORY_BY_TAG` (government, NGO,
+  association offices) marks a value the key fallback must not remap.
 - The importer discovers Anambra's market cities by tag, not by a value
   allowlist. `Onitsha` (bbox `[6.06, 6.72, 6.20, 6.86]`) and `Nnewi`
   (`[5.92, 6.82, 6.08, 7.01]`) are `broad: true`, so `buildQuery()` asks for
   `nwr["<key>"]["phone"|"contact:phone"|"mobile"|"contact:mobile"|"whatsapp"|
-  "contact:whatsapp"]` on every key in `COMMERCIAL_TAG_KEYS`; narrow hubs keep the
-  shared value allowlists so one bbox cannot flood the list. `neighbourhoodForCoords()`
-  resolves the narrowest matching district first, and an explicit `addr:suburb` /
-  `addr:neighbourhood` tag wins over the bbox. `buildIndex()` dedupes by
-  `name|city` and by rounded coordinate (`coordinateKey`), and `main()` keeps a
-  per-run `seenCoords` set so two shops at one map point never both insert.
+  "contact:whatsapp"]` on every key in `COMMERCIAL_TAG_KEYS`, then adds one
+  `nwr["<key>"]` pass per key for the unphoned POIs; narrow hubs keep the
+  shared value allowlists and the phone requirement so one bbox cannot flood the
+  list. `neighbourhoodForCoords()` resolves the narrowest matching district
+  first, and an explicit `addr:suburb` / `addr:neighbourhood` tag wins over the
+  bbox. `findExisting()` checks doc id, then OSM identity, then the rounded
+  coordinate (`coordinateKey`, ~100 m), then `name|city`, so two branches of one
+  bank both land while a shop re-mapped as a node and a way does not;
+  `main()` keeps a per-run `seenCoords` set so two shops at one map point never
+  both insert.
 - A badge write is not finished until the buyer sees it. `adminGrantVerifiedBadge()`
   writes the full set the cards read (`isTopVerified`/`top_verified`, `verified`,
   `verifiedBadge`, `tier1Verified`, the `verifiedSince`/`verifiedUntil` trio,

@@ -6,7 +6,9 @@ const {
   AREAS,
   GOOGLE_PLACE_QUERIES,
   buildCandidate,
-  buildGoogleCandidate
+  buildGoogleCandidate,
+  buildQuery,
+  categoryForTags
 } = require("../../scripts/import-nigeria-businesses");
 
 const NEW_HUBS = [
@@ -23,7 +25,7 @@ test("OSM importer covers the expanded commercial hubs", () => {
   }
 });
 
-test("OSM candidates need a name, category, location and standard phone number", () => {
+test("OSM candidates need a name, category, location and a standard number unless the hub is a broad market city", () => {
   const area = AREAS.find(item => item.area === "Onitsha");
   const base = {
     type: "node",
@@ -32,13 +34,35 @@ test("OSM candidates need a name, category, location and standard phone number",
     lon: 6.8,
     tags: { name: "Phone Hub Onitsha", shop: "mobile_phone" }
   };
-  assert.equal(buildCandidate(base, area), null, "a listing without any phone is still skipped");
+  const mapOnly = buildCandidate(base, area);
+  assert.ok(mapOnly, "a broad hub keeps the named POI even without a number");
+  assert.equal(mapOnly.phone, "");
+  assert.equal(mapOnly.phoneStatus, "missing");
+  assert.equal(mapOnly.phoneSource, "none");
+  assert.equal(mapOnly.hasWhatsApp, false);
+  assert.match(mapOnly.mapUrl, /google\.com\/maps/);
+  assert.equal(buildCandidate(base, area, { phoneOptional: false }), null, "the flag can force phone-only");
+  const narrow = AREAS.find(item => item.area === "Lekki");
+  assert.equal(buildCandidate(base, narrow), null, "a narrow hub still requires a number");
   const candidate = buildCandidate({ ...base, tags: { ...base.tags, phone: "0803 123 4567" } }, area);
   assert.equal(candidate.phone, "2348031234567");
   assert.equal(candidate.whatsapp, "2348031234567");
   assert.equal(candidate.whatsappNumber, "2348031234567");
   assert.equal(candidate.hasWhatsApp, true);
   assert.equal(candidate.source, "osm");
+});
+
+test("a broad market hub queries its POIs with and without a phone, a narrow hub only with one", () => {
+  const onitsha = buildQuery(AREAS.find(item => item.area === "Onitsha"));
+  const nnewi = buildQuery(AREAS.find(item => item.area === "Nnewi"));
+  const lekki = buildQuery(AREAS.find(item => item.area === "Lekki"));
+  for (const query of [onitsha, nnewi]) {
+    assert.match(query, /nwr\["shop"\]\(/, "the phone-less shop pass is missing");
+    assert.match(query, /nwr\["office"\]\(/, "the phone-less office pass is missing");
+    assert.match(query, /nwr\["healthcare"\]\(/, "the phone-less clinic pass is missing");
+    assert.match(query, /nwr\["shop"\]\["phone"\]\(/, "the phone pass is missing");
+  }
+  assert.doesNotMatch(lekki, /nwr\["shop"\]\(/, "a narrow hub must stay phone-only");
 });
 
 test("a landline-only shop is imported with the flag set, not filtered out", () => {
@@ -263,7 +287,12 @@ test("every OSM tag the importer maps lands in a category the directory can filt
   const categories = new Function(`${owner.slice(listStart, listEnd)}; return CATEGORIES;`)();
   const known = new Set(categories);
   for (const [tag, category] of Object.entries(CATEGORY_BY_TAG)) {
+    // "" is the explicit exclusion for values that are not listings at all.
+    if (category === "") continue;
     assert.ok(known.has(category), `${tag} maps to "${category}", which the directory cannot filter`);
+  }
+  for (const tags of [{ amenity: "atm" }, { amenity: "school" }, { office: "government" }, { amenity: "place_of_worship" }]) {
+    assert.equal(categoryForTags({ name: "X", ...tags }), "", `${JSON.stringify(tags)} must not become a listing`);
   }
   for (const tag of [...SHOP_TAGS.map(tag => `shop:${tag}`), ...AMENITY_TAGS.map(tag => `amenity:${tag}`), ...TOURISM_TAGS.map(tag => `tourism:${tag}`)]) {
     assert.ok(CATEGORY_BY_TAG[tag], `${tag} is queried but never mapped to a category`);
