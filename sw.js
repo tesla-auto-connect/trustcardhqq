@@ -2,7 +2,7 @@
 // asks for a versioned URL. Deriving the cache name from that version means one
 // bump in owner.js (SW_ASSET_VERSION) invalidates the worker, the precache and
 // every stale shell file in one step.
-const SW_VERSION = new URL(self.location.href).searchParams.get("v") || "35";
+const SW_VERSION = new URL(self.location.href).searchParams.get("v") || "37";
 const CACHE_NAME = `swiftfind-shell-v${SW_VERSION}`;
 const CORE_ASSETS = [
   "/",

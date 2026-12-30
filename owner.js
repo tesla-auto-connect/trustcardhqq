@@ -235,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "35";
+const SW_ASSET_VERSION = "37";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1534,6 +1534,30 @@ function restoreSpaFallbackPath() {
   }
 }
 
+// Deep links arrive two ways: GitHub Pages answers a clean path with 404.html,
+// which hands it back as ?route=, and people type or paste mixed case. Both
+// settle here on the canonical path before the route is parsed. /shop/<slug> was
+// the pre-2025 profile URL and keeps working as an alias for /business/<slug>.
+function normalizeDirectoryPath() {
+  const { pathname, search, hash } = window.location;
+  const segments = pathname.split("/").filter(Boolean);
+  let next = pathname;
+  if (segments[0]?.toLowerCase() === "shop") {
+    const slug = (segments[1] || "").toLowerCase();
+    const params = new URLSearchParams(search);
+    const hasId = Boolean(params.get("id") || params.get("biz") || params.get("shop") || params.get("business"));
+    next = slug ? `/business/${slug}` : hasId ? "/business" : "/";
+  } else if (pathname !== pathname.toLowerCase()) {
+    next = pathname.toLowerCase();
+  }
+  if (next === pathname) return;
+  try {
+    window.history.replaceState(null, "", `${next}${search}${hash}`);
+  } catch (error) {
+    console.warn("Could not settle the deep link:", error);
+  }
+}
+
 async function lookupDirectoryBusinessBySlug(slug) {
   const cleanSlug = String(slug || "").trim().toLowerCase();
   if (!cleanSlug) return null;
@@ -1548,7 +1572,7 @@ async function lookupDirectoryBusinessBySlug(slug) {
   return null;
 }
 function parseDirectoryRoute() {
-  const segments = window.location.pathname.split("/").filter(Boolean);
+  const segments = window.location.pathname.split("/").filter(Boolean).map(segment => segment.toLowerCase());
   const params = new URLSearchParams(window.location.search);
   const route = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "" };
 
@@ -1557,7 +1581,7 @@ function parseDirectoryRoute() {
     route.businessId = params.get("id") || "";
     return route;
   }
-  if (segments[0] === "business") {
+  if (segments[0] === "business" || segments[0] === "shop") {
     route.businessSlug = (segments[1] || "").toLowerCase();
     route.businessId = params.get("biz") || params.get("id") || params.get("shop") || params.get("business") || "";
     route.legacyBusinessId = !route.businessSlug && Boolean(route.businessId);
@@ -2317,6 +2341,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
 
 function initializeDirectoryRouting() {
   restoreSpaFallbackPath();
+  normalizeDirectoryPath();
   populateHubOptions();
   populateCountryOptions();
   applyDirectoryRoute(parseDirectoryRoute());

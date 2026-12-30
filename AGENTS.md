@@ -295,6 +295,22 @@ Firebase web SDK config already embedded in `owner.js`.
   `owner.js` change, and keep the `modulepreload` link in step. The `firebase.json`
   `Cache-Control: no-cache` rules for `.js`/`.html` only affect the Firebase host
   (`swiftfind-cacc3.web.app`); Pages ignores that config.
+- GitHub Pages has no rewrite rules, so `404.html` at the repo root is the SPA's
+  only deep-link entry point: it bounces `pathname + search + hash` back as
+  `/?route=<encoded>`, and `restoreSpaFallbackPath()` in `owner.js` rewrites the
+  address bar with `history.replaceState` before `parseDirectoryRoute()` runs.
+  Every unknown path is therefore a real 404 status with a working page, which is
+  why every sitemap URL must also exist as a file (`<route>.html` or
+  `<route>/index.html`); `functions/test/spa-routing.test.js` fails the build if
+  one does not.
+- `normalizeDirectoryPath()` runs right after `restoreSpaFallbackPath()` and
+  settles a deep link on its canonical path: `/shop/<slug>` (the pre-2025 profile
+  URL, no file on disk) becomes `/business/<slug>`, and a typed `/Nnewi` becomes
+  `/nnewi`. `parseDirectoryRoute()` lowercases segments and treats `shop` as an
+  alias of `business`, so both spellings open the same profile.
+- The share and support buttons in `index.html` carry no `href` until `owner.js`
+  sets one (`share-live-shop`, `support-modal-whatsapp`, `support-modal-email`);
+  a bare `href="#"` would jump to the top of the page on click.
 - `sw.js` is network-first for the shell: any navigation and every
   `NETWORK_FIRST_EXTENSIONS` request (`.js`, `.mjs`, `.css`, `.html`, `.json`,
   `.webmanifest`) goes to the network first and only falls back to the cache

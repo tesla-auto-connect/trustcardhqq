@@ -5,11 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex">
   <title>Swift Find</title>
+  <noscript><meta http-equiv="refresh" content="0; url=/"></noscript>
   <script>
-    // GitHub Pages has no rewrite rules: bounce deep links back into the SPA
-    // shell, which restores the original path before routing.
+    // GitHub Pages has no rewrite rules: it answers every clean deep link with
+    // this file and a 404 status. Bounce the whole path back into the SPA shell,
+    // which restores it with history.replaceState before routing.
     (function () {
-      var target = window.location.pathname + window.location.search;
+      var target = window.location.pathname + window.location.search + window.location.hash;
       window.location.replace("/?route=" + encodeURIComponent(target));
     })();
   </script>
