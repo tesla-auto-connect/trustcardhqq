@@ -19,8 +19,14 @@ test("directory search parses the query with the search_vector config", () => {
   assert.doesNotMatch(db, /type: "websearch"/);
 });
 
-test("changing the database layer busts the service worker cache", () => {
+test("the service worker is versioned so a stale CDN copy cannot pin the shell", () => {
+  const owner = read("owner.js");
+  assert.match(owner, /const SW_ASSET_VERSION = "\d+";/);
+  assert.match(owner, /register\(`\/sw\.js\?v=\$\{SW_ASSET_VERSION\}`/);
+  assert.match(owner, /updateViaCache: "none"/);
+
   const sw = read("sw.js");
-  assert.match(sw, /const CACHE_NAME = "swiftfind-shell-v\d+";/);
+  assert.match(sw, /searchParams\.get\("v"\)/);
+  assert.match(sw, /const CACHE_NAME = `swiftfind-shell-v\$\{SW_VERSION\}`;/);
   assert.match(sw, /"\/supabase\/db\.js"/);
 });

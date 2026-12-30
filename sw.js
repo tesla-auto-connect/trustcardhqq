@@ -1,4 +1,8 @@
-const CACHE_NAME = "swiftfind-shell-v14";
+// GitHub Pages serves /sw.js from its CDN cache for hours, so the registration
+// asks for a versioned URL. Deriving the cache name from that version means one
+// bump in owner.js invalidates both the worker and the precached shell.
+const SW_VERSION = new URL(self.location.href).searchParams.get("v") || "0";
+const CACHE_NAME = `swiftfind-shell-v${SW_VERSION}`;
 const CORE_ASSETS = [
   "/",
   "/index.html",

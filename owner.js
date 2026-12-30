@@ -193,6 +193,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
+const SW_ASSET_VERSION = "14";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -6048,8 +6049,9 @@ document.addEventListener("keydown", (event) => {
 
 if ("serviceWorker" in navigator) {
   window.addEventListener("load", () => {
-    // GitHub Pages caches sw.js for hours; skip that cache so a fixed shell ships.
-    navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" })
+    // The versioned URL sidesteps the CDN copy of sw.js; updateViaCache keeps the
+    // browser from reusing its HTTP cache when it checks for a newer worker.
+    navigator.serviceWorker.register(`/sw.js?v=${SW_ASSET_VERSION}`, { scope: "/", updateViaCache: "none" })
       .catch((error) => console.warn("SwiftFind service worker registration failed:", error));
   });
 }
