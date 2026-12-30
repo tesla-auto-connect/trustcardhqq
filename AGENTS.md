@@ -221,6 +221,33 @@ Firebase web SDK config already embedded in `owner.js`.
   `#filter-category` select, so `ensureCategoryFilterOption()` must add the
   `group:` option first — a `<select>` silently resets to `""` for a value with no
   option, which made every chip a no-op.
+- One brand mark serves the header, the sign-in card and the footer:
+  `<symbol id="brand-pin-check">` in the `index.html` sprite draws an emerald pin
+  (`fill="currentColor"`) with a `#FBBF24` check, used through
+  `<use href="#brand-pin-check">`. `.sf-brand-mark` is the 32px header tile and
+  the wordmark is "Swift Find HQ". Below ~380px the header row wraps so the
+  `My Dashboard` and `+ List Business` pills never overflow: at 360px the brand
+  keeps line one and `#nav-actions` right-aligns on line two.
+- `#view-auth` is a floating white card (`.sf-auth-card`) centred in a
+  `min-h-[62vh]` wrapper, the same pin logo on top, `#auth-title` reading
+  "Sign in to Swift Find HQ" and bold Terms of Service / Privacy Policy links
+  that open the legal modals. `isSignupMode` starts `false` so the card opens in
+  sign-in mode; `+ List Business` calls `openAuth(true)` for the sign-up copy.
+  Email and password stay the only providers.
+- The footer (`<footer class="sf-footer">`, `#0F172A`) holds the brand line, an
+  `#footer-explore-toggle` (`aria-expanded`/`aria-controls`) that reveals the
+  city and category navs in `#footer-explore-panel`, a two-column grid of
+  `.sf-footer-link`s (font-weight 700 on white) and `#footer-country-flags`.
+  Flags are painted with CSS gradients from `FOOTER_FLAG_ART` + `flagGradient()`
+  and never emoji: Windows and headless Linux render regional-indicator pairs as
+  empty boxes. `renderFooterCountryFlags()` runs during init and reads
+  `FOOTER_FLAG_PRIORITY` / `FOOTER_FLAG_ART`, so both consts are declared at the
+  top of `owner.js` beside `directoryLocationRows` — leaving them in the footer
+  block puts them in their TDZ and kills the whole init (no nav buttons, no
+  flags). `filterDirectoryByCountry()` writes `#filter-country`, clears state and
+  hub, then calls `handleDirectoryFilterChange()`, so a flag tap is the same
+  route as the location picker (`/country/<slug>`), and
+  `syncFooterCountryFlags()` marks the active badge with `aria-pressed`.
 - Directory cards are marketplace cards: `aspect-[16/10]` banner (owner photo or
   `businessLogoSrc`, else the category gradient with `.sf-banner-pattern` and the
   white `sf-emblem-badge`), a frosted status pill, name, category pill, city and

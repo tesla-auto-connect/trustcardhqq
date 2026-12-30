@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=63">
+    <link rel="modulepreload" href="/owner.js?v=65">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -78,17 +78,99 @@
     }
     .sf-brand-mark {
       display: inline-flex;
-      height: 30px;
-      width: 30px;
+      height: 32px;
+      width: 32px;
       align-items: center;
       justify-content: center;
-      border-radius: 10px;
-      background-image: linear-gradient(135deg, #34d399, #059669);
-      color: #04121f;
-      font-size: 13px;
+      border-radius: 11px;
+      background: rgba(16, 185, 129, 0.14);
+      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.4);
+    }
+    .sf-brand-mark svg { filter: drop-shadow(0 1px 1px rgba(2, 44, 34, 0.35)); }
+    .sf-auth-card {
+      border-radius: 26px;
+      background: #fff;
+      box-shadow: 0 30px 70px -34px rgba(10, 17, 40, 0.55), 0 2px 8px rgba(10, 17, 40, 0.06);
+    }
+    .sf-auth-mark {
+      display: inline-flex;
+      height: 56px;
+      width: 56px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 18px;
+      background: rgba(16, 185, 129, 0.12);
+      box-shadow: inset 0 0 0 1px rgba(16, 185, 129, 0.3);
+    }
+    .sf-auth-input {
+      border-radius: 14px;
+      border: 1px solid #d8dee9;
+      background: #fff;
+      transition: border-color .15s ease, box-shadow .15s ease;
+    }
+    .sf-auth-input:focus {
+      outline: none;
+      border-color: #059669;
+      box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18);
+    }
+    .sf-footer { background: #0F172A; }
+    .sf-footer-link {
+      font-weight: 700;
+      color: #fff;
+      transition: color .15s ease;
+    }
+    .sf-footer-link:hover { color: #6EE7B7; }
+    .sf-flag-row {
+      display: flex;
+      gap: 0.5rem;
+      overflow-x: auto;
+      padding: 0.1rem 0.1rem 0.35rem;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.3) transparent;
+    }
+    @media (max-width: 640px) {
+      .sf-flag-row { scrollbar-width: none; }
+      .sf-flag-row::-webkit-scrollbar { display: none; }
+    }
+    .sf-flag-badge {
+      position: relative;
+      display: flex;
+      flex: 0 0 auto;
+      height: 60px;
+      width: 60px;
+      flex-direction: column;
+      justify-content: flex-end;
+      overflow: hidden;
+      border-radius: 17px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.07);
+      color: #fff;
+      transition: border-color .15s ease, transform .15s ease, box-shadow .15s ease;
+    }
+    /* Painted flags, not emoji: Windows and headless Linux have no flag glyphs. */
+    .sf-flag-art {
+      position: absolute;
+      inset: 0;
+      background-image: var(--flag-bg, linear-gradient(135deg, #1f2937, #0f172a));
+    }
+    .sf-flag-code {
+      position: relative;
+      width: 100%;
+      padding: 2px 0 3px;
+      background: rgba(15, 23, 42, 0.9);
+      font-size: 9px;
       font-weight: 800;
-      letter-spacing: -0.02em;
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+      letter-spacing: 0.08em;
+      text-align: center;
+    }
+    .sf-flag-badge:hover {
+      transform: translateY(-1px);
+      border-color: rgba(16, 185, 129, 0.6);
+      box-shadow: 0 6px 16px -10px rgba(0, 0, 0, 0.9);
+    }
+    .sf-flag-badge[aria-pressed="true"] {
+      border-color: #10b981;
+      box-shadow: 0 0 0 2px #10b981;
     }
     .sf-search-shell {
       border-radius: 16px;
@@ -269,17 +351,18 @@
     <symbol id="emblem-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2.4v2.8M12 18.8v2.8M2.4 12h2.8M18.8 12h2.8M5.2 5.2 7.2 7.2M16.8 16.8l2 2M18.8 5.2l-2 2M7.2 16.8l-2 2"/></symbol>
     <symbol id="emblem-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.2 19 6v6c0 4.4-3 7.4-7 8.8-4-1.4-7-4.4-7-8.8V6l7-2.8Z"/><path d="M9 12.1l2 2 4-4"/></symbol>
     <symbol id="emblem-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
+    <symbol id="brand-pin-check" viewBox="0 0 24 24" fill="none"><path d="M12 2.2a6.85 6.85 0 0 0-6.85 6.85c0 5.02 5.94 11.7 6.19 11.98a.9.9 0 0 0 1.32 0c.25-.28 6.19-6.96 6.19-11.98A6.85 6.85 0 0 0 12 2.2Z" fill="currentColor"/><path d="M8.85 9.15l2.15 2.15 4.15-4.15" stroke="#FBBF24" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   </svg>
 
   <!-- SEARCH-FIRST MARKETPLACE HEADER -->
   <header class="sf-app-header sticky top-0 z-40 text-white">
     <div class="mx-auto w-full max-w-6xl px-4 sm:px-6">
-      <div class="flex items-center gap-2 py-3">
+      <div class="flex flex-wrap items-center gap-2 py-3">
         <a href="/" onclick="event.preventDefault(); showView('home');" class="flex shrink-0 items-center gap-2 rounded-lg">
-          <span class="sf-brand-mark" aria-hidden="true">SF</span>
-          <span class="whitespace-nowrap text-base font-extrabold tracking-tight sm:text-xl">Swift Find</span>
+          <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[22px] w-[22px] text-emerald-500" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
+          <span class="whitespace-nowrap text-[14px] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</span>
         </a>
-        <nav id="nav-actions" class="ml-auto flex items-center gap-1.5 sm:gap-2" aria-label="Account and listing actions"></nav>
+        <nav id="nav-actions" class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Account and listing actions"></nav>
       </div>
 
       <form class="sf-search-shell flex flex-col gap-1 p-1.5 sm:flex-row sm:items-stretch" role="search" onsubmit="event.preventDefault(); handleDirectorySearchSubmit();">
@@ -417,24 +500,40 @@
   </main>
 
   <!-- VIEW 2: SIGN UP / LOG IN SCREEN -->
-  <section id="view-auth" class="hidden max-w-md mx-auto px-4 py-10">
-    <div class="bg-white rounded-2xl border border-slate-200 shadow-md p-6">
-      <h2 class="text-2xl font-extrabold text-center text-slate-900 mb-1" id="auth-title">Create Business Account</h2>
-      <p class="text-xs text-center text-slate-500 mb-5">Save your login so you can claim your shop, edit details and add products.</p>
+  <section id="view-auth" class="hidden px-4 py-8">
+    <div class="mx-auto flex min-h-[62vh] w-full max-w-md items-center justify-center">
+      <div class="sf-auth-card w-full p-6 sm:p-7">
+        <div class="flex flex-col items-center text-center">
+          <span class="sf-auth-mark" aria-hidden="true"><svg class="h-9 w-9 text-emerald-600" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
+          <h2 class="mt-3 text-xl font-extrabold leading-tight text-[#0A1128]" id="auth-title">Sign in to Swift Find HQ</h2>
+          <p class="mt-1 text-xs text-slate-500" id="auth-subtitle">Claim your shop, edit details and add products from one free account.</p>
+        </div>
 
-      <form onsubmit="handleEmailAuth(event)" class="space-y-4 mt-6">
-        <input id="auth-email" type="email" required placeholder="Your email address" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <input id="auth-password" type="password" required minlength="6" placeholder="Password (min 6 characters)" class="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm" />
-        <p id="login-error-msg" class="hidden text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2 text-center"></p>
-          <button id="forgot-password-btn" type="button" onclick="sendPasswordReset()" class="hidden -mt-2 text-left text-xs font-semibold text-blue-600 hover:text-blue-800">Forgot Password?</button>
-          <p id="password-reset-feedback" role="status" aria-live="polite" class="hidden text-xs font-semibold rounded-lg px-3 py-2 text-center"></p>
-        <button type="submit" id="auth-submit-btn" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 rounded-xl">Create Free Account & Continue</button>
-      </form>
+        <form onsubmit="handleEmailAuth(event)" class="mt-5 space-y-3">
+          <label for="auth-email" class="sr-only">Email address</label>
+          <input id="auth-email" type="email" required autocomplete="email" placeholder="Your email address" class="sf-auth-input w-full px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400" />
+          <label for="auth-password" class="sr-only">Password</label>
+          <input id="auth-password" type="password" required minlength="6" autocomplete="current-password" placeholder="Password (min 6 characters)" class="sf-auth-input w-full px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400" />
+          <p id="login-error-msg" class="hidden rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-600"></p>
+          <button id="forgot-password-btn" type="button" onclick="sendPasswordReset()" class="hidden -mt-1 text-left text-xs font-bold text-emerald-700 hover:text-emerald-900">Forgot password?</button>
+          <p id="password-reset-feedback" role="status" aria-live="polite" class="hidden rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
+          <button type="submit" id="auth-submit-btn" class="w-full rounded-xl bg-[#059669] py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700">Log In</button>
+        </form>
 
-      <p class="text-center text-xs text-slate-500 mt-5">
-        <span id="auth-toggle-text">Already have an account?</span>
-        <button type="button" onclick="toggleAuthMode()" id="auth-toggle-btn" class="text-blue-600 font-bold ml-1">Log In</button>
-      </p>
+        <p class="mt-4 text-center text-xs text-slate-500">
+          <span id="auth-toggle-text">Don't have an account?</span>
+          <button type="button" onclick="toggleAuthMode()" id="auth-toggle-btn" class="ml-1 font-bold text-[#059669] hover:text-emerald-800">Sign Up</button>
+        </p>
+
+        <div class="mt-5 border-t border-slate-100 pt-4 text-center">
+          <p class="text-[11px] text-slate-500">By continuing you agree to our</p>
+          <p class="mt-1 flex items-center justify-center gap-2 text-[11px]">
+            <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="font-bold text-[#0A1128] underline decoration-emerald-400 decoration-2 underline-offset-2 hover:text-emerald-700">Terms of Service</a>
+            <span class="text-slate-300" aria-hidden="true">•</span>
+            <a href="javascript:void(0)" onclick="openLegalModal('privacyModal')" class="font-bold text-[#0A1128] underline decoration-emerald-400 decoration-2 underline-offset-2 hover:text-emerald-700">Privacy Policy</a>
+          </p>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -941,69 +1040,99 @@
 </section>
   
 <!-- FOOTER -->
-<footer class="border-t border-slate-200 bg-white py-8 px-4 text-center text-xs text-slate-500">
-  <p class="font-semibold text-slate-700 mb-2">&copy; 2026 SwiftFind HQ — Connecting Africa to Trusted Local Services</p>
-  <nav aria-label="Browse cities" class="mb-3">
-    <p class="font-bold text-slate-700 mb-1">Browse by city</p>
-    <div class="flex flex-wrap justify-center gap-x-3 gap-y-1">
-      <a href="/lagos" class="text-emerald-600 hover:underline">Lagos</a>
-      <a href="/abuja" class="text-emerald-600 hover:underline">Abuja</a>
-      <a href="/onitsha" class="text-emerald-600 hover:underline">Onitsha</a>
-      <a href="/nnewi" class="text-emerald-600 hover:underline">Nnewi</a>
-      <a href="/awka" class="text-emerald-600 hover:underline">Awka</a>
-      <a href="/enugu" class="text-emerald-600 hover:underline">Enugu</a>
-      <a href="/country/nigeria" class="text-emerald-600 hover:underline">Africa</a>
+<footer class="sf-footer px-4 pb-20 pt-8 text-slate-300 sm:px-6">
+  <div class="mx-auto w-full max-w-6xl space-y-5">
+
+    <div class="flex flex-col items-center gap-2 text-center sm:flex-row sm:items-center sm:justify-between sm:text-left">
+      <div class="flex items-center gap-2">
+        <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[22px] w-[22px] text-emerald-500" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
+        <div>
+          <p class="text-sm font-extrabold text-white">Swift Find HQ</p>
+          <p class="text-[11px] text-slate-400">Connecting Africa to trusted local services</p>
+        </div>
+      </div>
+      <p class="text-[11px] text-slate-400">&copy; 2026 SwiftFind HQ · All listings and verification are free</p>
+    </div>
+
+    <!-- EXPANDABLE CITY + CATEGORY LINKS -->
+    <div class="rounded-2xl border border-white/10 bg-white/5">
+      <button type="button" id="footer-explore-toggle" aria-expanded="false" aria-controls="footer-explore-panel" onclick="toggleFooterExplore()" class="flex w-full items-center justify-between gap-3 px-4 py-3 text-left text-xs font-extrabold text-white">
+        <span>Explore Cities &amp; Categories</span>
+        <svg id="footer-explore-chevron" class="h-4 w-4 shrink-0 text-emerald-300 transition-transform duration-200" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg>
+      </button>
+      <div id="footer-explore-panel" class="hidden border-t border-white/10 px-4 py-4">
+        <nav aria-label="Browse cities" class="mb-4">
+    <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400 mb-2">Browse by city</p>
+    <div class="flex flex-wrap gap-x-3 gap-y-1.5">
+      <a href="/lagos" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Lagos</a>
+      <a href="/abuja" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Abuja</a>
+      <a href="/onitsha" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Onitsha</a>
+      <a href="/nnewi" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Nnewi</a>
+      <a href="/awka" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Awka</a>
+      <a href="/enugu" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Enugu</a>
+      <a href="/country/nigeria" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Africa</a>
     </div>
   </nav>
-  <nav aria-label="Browse categories" class="mb-3">
-    <p class="font-bold text-slate-700 mb-1">Browse categories</p>
-    <div class="flex flex-wrap justify-center gap-x-3 gap-y-1">
-      <a href="/category/auto-spare-parts-accessories" class="text-emerald-600 hover:underline">Auto Spare Parts &amp; Accessories</a>
-      <a href="/category/auto-mechanic-rewire" class="text-emerald-600 hover:underline">Auto Mechanic &amp; Rewire</a>
-      <a href="/category/electricals-solar-installation" class="text-emerald-600 hover:underline">Electricals &amp; Solar Installation</a>
-      <a href="/category/building-materials-plumbing" class="text-emerald-600 hover:underline">Building Materials &amp; Plumbing</a>
-      <a href="/category/phone-laptop-repairs" class="text-emerald-600 hover:underline">Phone &amp; Laptop Repairs</a>
-      <a href="/category/electronics-gadgets" class="text-emerald-600 hover:underline">Electronics &amp; Gadgets</a>
-      <a href="/category/fashion-designer-tailor" class="text-emerald-600 hover:underline">Fashion Designer &amp; Tailor</a>
-      <a href="/category/hair-salon-barbing" class="text-emerald-600 hover:underline">Hair Salon &amp; Barbing</a>
-      <a href="/category/catering-event-planning" class="text-emerald-600 hover:underline">Catering &amp; Event Planning</a>
-      <a href="/category/restaurants-food" class="text-emerald-600 hover:underline">Restaurants &amp; Food</a>
-      <a href="/category/welding-metal-fabrication" class="text-emerald-600 hover:underline">Welding &amp; Metal Fabrication</a>
-      <a href="/category/carpentry-furniture-making" class="text-emerald-600 hover:underline">Carpentry &amp; Furniture Making</a>
-      <a href="/category/aluminum-glass-works" class="text-emerald-600 hover:underline">Aluminum &amp; Glass Works</a>
-      <a href="/category/pop-interior-decoration" class="text-emerald-600 hover:underline">POP &amp; Interior Decoration</a>
-      <a href="/category/logistics-dispatch-haulage" class="text-emerald-600 hover:underline">Logistics, Dispatch &amp; Haulage</a>
-      <a href="/category/generator-repair-servicing" class="text-emerald-600 hover:underline">Generator Repair &amp; Servicing</a>
-      <a href="/category/ac-refrigerator-technician" class="text-emerald-600 hover:underline">AC &amp; Refrigerator Technician</a>
-      <a href="/category/printing-press-branding" class="text-emerald-600 hover:underline">Printing Press &amp; Branding</a>
-      <a href="/category/pos-mobile-money-agent" class="text-emerald-600 hover:underline">POS &amp; Mobile Money Agent</a>
-      <a href="/category/pharmacy-patent-medicine" class="text-emerald-600 hover:underline">Pharmacy &amp; Patent Medicine</a>
-      <a href="/category/supermarket-provisions" class="text-emerald-600 hover:underline">Supermarket &amp; Provisions</a>
-      <a href="/category/agro-allied-poultry" class="text-emerald-600 hover:underline">Agro-Allied &amp; Poultry</a>
-      <a href="/category/real-estate-property-agent" class="text-emerald-600 hover:underline">Real Estate &amp; Property Agent</a>
-      <a href="/category/graphic-design-web-development" class="text-emerald-600 hover:underline">Graphic Design &amp; Web Development</a>
-      <a href="/category/photography-videography" class="text-emerald-600 hover:underline">Photography &amp; Videography</a>
-      <a href="/category/makeup-artist-gele" class="text-emerald-600 hover:underline">Makeup Artist &amp; Gele</a>
-      <a href="/category/shoe-making-leather-works" class="text-emerald-600 hover:underline">Shoe Making &amp; Leather Works</a>
-      <a href="/category/laundry-dry-cleaning" class="text-emerald-600 hover:underline">Laundry &amp; Dry Cleaning</a>
-      <a href="/category/car-wash-detailing" class="text-emerald-600 hover:underline">Car Wash &amp; Detailing</a>
-      <a href="/category/vulcanizer-tire-alignment" class="text-emerald-600 hover:underline">Vulcanizer &amp; Tire Alignment</a>
-      <a href="/category/solar-inverter-sales" class="text-emerald-600 hover:underline">Solar &amp; Inverter Sales</a>
-      <a href="/category/security-cctv-installation" class="text-emerald-600 hover:underline">Security &amp; CCTV Installation</a>
-      <a href="/category/borehole-drilling-water-treatment" class="text-emerald-600 hover:underline">Borehole Drilling &amp; Water Treatment</a>
-      <a href="/category/tiles-marble-installation" class="text-emerald-600 hover:underline">Tiles &amp; Marble Installation</a>
+        <nav aria-label="Browse categories" class="mb-4">
+    <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400 mb-2">Browse categories</p>
+    <div class="flex flex-wrap gap-x-3 gap-y-1.5">
+      <a href="/category/auto-spare-parts-accessories" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Auto Spare Parts &amp; Accessories</a>
+      <a href="/category/auto-mechanic-rewire" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Auto Mechanic &amp; Rewire</a>
+      <a href="/category/electricals-solar-installation" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Electricals &amp; Solar Installation</a>
+      <a href="/category/building-materials-plumbing" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Building Materials &amp; Plumbing</a>
+      <a href="/category/phone-laptop-repairs" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Phone &amp; Laptop Repairs</a>
+      <a href="/category/electronics-gadgets" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Electronics &amp; Gadgets</a>
+      <a href="/category/fashion-designer-tailor" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Fashion Designer &amp; Tailor</a>
+      <a href="/category/hair-salon-barbing" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Hair Salon &amp; Barbing</a>
+      <a href="/category/catering-event-planning" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Catering &amp; Event Planning</a>
+      <a href="/category/restaurants-food" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Restaurants &amp; Food</a>
+      <a href="/category/welding-metal-fabrication" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Welding &amp; Metal Fabrication</a>
+      <a href="/category/carpentry-furniture-making" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Carpentry &amp; Furniture Making</a>
+      <a href="/category/aluminum-glass-works" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Aluminum &amp; Glass Works</a>
+      <a href="/category/pop-interior-decoration" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">POP &amp; Interior Decoration</a>
+      <a href="/category/logistics-dispatch-haulage" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Logistics, Dispatch &amp; Haulage</a>
+      <a href="/category/generator-repair-servicing" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Generator Repair &amp; Servicing</a>
+      <a href="/category/ac-refrigerator-technician" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">AC &amp; Refrigerator Technician</a>
+      <a href="/category/printing-press-branding" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Printing Press &amp; Branding</a>
+      <a href="/category/pos-mobile-money-agent" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">POS &amp; Mobile Money Agent</a>
+      <a href="/category/pharmacy-patent-medicine" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Pharmacy &amp; Patent Medicine</a>
+      <a href="/category/supermarket-provisions" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Supermarket &amp; Provisions</a>
+      <a href="/category/agro-allied-poultry" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Agro-Allied &amp; Poultry</a>
+      <a href="/category/real-estate-property-agent" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Real Estate &amp; Property Agent</a>
+      <a href="/category/graphic-design-web-development" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Graphic Design &amp; Web Development</a>
+      <a href="/category/photography-videography" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Photography &amp; Videography</a>
+      <a href="/category/makeup-artist-gele" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Makeup Artist &amp; Gele</a>
+      <a href="/category/shoe-making-leather-works" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Shoe Making &amp; Leather Works</a>
+      <a href="/category/laundry-dry-cleaning" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Laundry &amp; Dry Cleaning</a>
+      <a href="/category/car-wash-detailing" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Car Wash &amp; Detailing</a>
+      <a href="/category/vulcanizer-tire-alignment" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Vulcanizer &amp; Tire Alignment</a>
+      <a href="/category/solar-inverter-sales" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Solar &amp; Inverter Sales</a>
+      <a href="/category/security-cctv-installation" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Security &amp; CCTV Installation</a>
+      <a href="/category/borehole-drilling-water-treatment" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Borehole Drilling &amp; Water Treatment</a>
+      <a href="/category/tiles-marble-installation" class="text-[11px] font-semibold text-emerald-300 transition hover:text-white">Tiles &amp; Marble Installation</a>
     </div>
   </nav>
-  <div class="flex flex-wrap justify-center items-center gap-3">
-    <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="text-emerald-600 hover:underline font-semibold">Terms of Service</a>
-    <span>•</span>
-    <a href="javascript:void(0)" onclick="openLegalModal('privacyModal')" class="text-emerald-600 hover:underline font-semibold">Privacy Policy</a>
-    <span>•</span>
-    <a href="https://wa.me/2348128745721" target="_blank" class="text-emerald-600 hover:underline font-semibold">WhatsApp Support</a>
-    <span>•</span>
-    <a href="mailto:support@swiftfindhq.com.ng" class="text-emerald-600 hover:underline font-semibold">Email Us</a>
-    <span>•</span>
-    <a href="javascript:void(0)" onclick="openGuideManual('about')" class="text-emerald-600 hover:underline font-semibold">Guide Manual</a>
+      </div>
+    </div>
+
+    <!-- BOLD TWO-COLUMN LINKS -->
+    <nav aria-label="Swift Find HQ links" class="grid max-w-2xl grid-cols-2 gap-x-6 gap-y-2.5 text-[13px]">
+      <a href="javascript:void(0)" onclick="openGuideManual('about')" class="sf-footer-link">About Swift Find</a>
+      <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="sf-footer-link">Terms of Service</a>
+      <a href="javascript:void(0)" onclick="openLegalModal('privacyModal')" class="sf-footer-link">Privacy Policy</a>
+      <a href="https://wa.me/2348128745721" target="_blank" rel="noopener" class="sf-footer-link">WhatsApp Support</a>
+      <a href="mailto:support@swiftfindhq.com.ng" class="sf-footer-link">Email Us</a>
+      <a href="javascript:void(0)" onclick="openGuideManual('buyers')" class="sf-footer-link">Guide Manual</a>
+      <a href="javascript:void(0)" onclick="startAddBusinessFlow()" class="sf-footer-link">List Your Business</a>
+      <a href="javascript:void(0)" onclick="startClaimListingFromFooter()" class="sf-footer-link">Claim a Listing</a>
+    </nav>
+
+    <!-- COUNTRY FLAG BADGES -->
+    <div>
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-slate-400">Browse by country</p>
+      <div id="footer-country-flags" class="sf-flag-row mt-2" role="group" aria-label="Filter listings by African country"></div>
+    </div>
+
   </div>
 </footer>
 
@@ -1366,7 +1495,7 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=63"></script>
+<script type="module" src="/owner.js?v=65"></script>
   
   
 </body>

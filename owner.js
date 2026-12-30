@@ -177,13 +177,43 @@ const CATEGORY_ROUTE_ALIASES = Object.freeze({
   "photographers": "Photography & Videography"
 });
 
-let isSignupMode = true;
+// The sign-in card opens in sign-in mode; + List Business switches to sign-up.
+let isSignupMode = false;
 let currentUser = null;
 setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
 let firebaseBusinesses = [];
 // Mirror of the current server page, declared up here because the header's
 // location picker is populated during init, before the paging block runs.
 let directoryLocationRows = [];
+// The footer flag row is painted during init, before this file reaches the
+// footer block, so the priority list has to be declared up here.
+const FOOTER_FLAG_PRIORITY = ["NG", "GH", "KE", "CI", "UG", "TZ", "ZA", "CM", "RW", "EG", "DZ", "AO", "CD", "BJ", "SN", "ET", "MA"];
+// Flags are painted with gradients: flag emoji are missing on Windows and on
+// many Linux builds, where the badge would otherwise show empty boxes.
+const FOOTER_FLAG_ART = {
+  NG: "90deg, #008751 0 33.4%, #ffffff 33.4% 66.6%, #008751 66.6% 100%",
+  GH: "180deg, #ce1126 0 33.4%, #fcd116 33.4% 66.6%, #006b3f 66.6% 100%",
+  KE: "180deg, #000000 0 30%, #ffffff 30% 36%, #bb0000 36% 66%, #ffffff 66% 72%, #006600 72% 100%",
+  CI: "90deg, #f77f00 0 33.4%, #ffffff 33.4% 66.6%, #009e60 66.6% 100%",
+  UG: "180deg, #000000 0 20%, #fcdc04 20% 40%, #d90000 40% 60%, #000000 60% 80%, #fcdc04 80% 100%",
+  TZ: "135deg, #1eb53a 0 33%, #fcd116 33% 40%, #000000 40% 60%, #fcd116 60% 67%, #00a3dd 67% 100%",
+  ZA: "135deg, #007a4d 0 30%, #ffffff 30% 34%, #de3831 34% 46%, #002395 46% 54%, #de3831 54% 66%, #ffffff 66% 70%, #007a4d 70% 100%",
+  CM: "90deg, #007a5e 0 33.4%, #ce1126 33.4% 66.6%, #fcd116 66.6% 100%",
+  RW: "180deg, #00a1de 0 50%, #fad201 50% 75%, #20603d 75% 100%",
+  EG: "180deg, #ce1126 0 33.4%, #ffffff 33.4% 66.6%, #000000 66.6% 100%",
+  DZ: "90deg, #006233 0 50%, #ffffff 50% 100%",
+  AO: "180deg, #ce1126 0 50%, #000000 50% 100%",
+  CD: "135deg, #007fff 0 55%, #f7d618 55% 70%, #ce1021 70% 100%",
+  BJ: "90deg, #008751 0 40%, #fcd116 40% 70%, #e8112d 70% 100%",
+  SN: "90deg, #00853f 0 33.4%, #fdef42 33.4% 66.6%, #e31b23 66.6% 100%",
+  ET: "180deg, #078930 0 33.4%, #fcdd09 33.4% 66.6%, #da121a 66.6% 100%",
+  MA: "135deg, #c1272d 0 60%, #006233 60% 100%",
+  TN: "135deg, #e70013 0 60%, #ffffff 60% 100%",
+  ZM: "180deg, #198a00 0 55%, #ef7d00 55% 72%, #de2010 72% 100%",
+  ZW: "180deg, #006400 0 30%, #ffd200 30% 40%, #d40000 40% 60%, #000000 60% 70%, #006400 70% 100%",
+  MZ: "135deg, #007168 0 40%, #ffffff 40% 44%, #000000 44% 50%, #ffffff 50% 54%, #d21034 54% 100%"
+};
+
 let uploadedPhotoBase64 = "";
 let uploadedLogoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
@@ -197,7 +227,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "17";
+const SW_ASSET_VERSION = "18";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1435,6 +1465,7 @@ function applyDirectoryRoute(route) {
   }
   renderCategoryStrip();
   window.syncLocationFilterFromRoute?.();
+  window.syncFooterCountryFlags?.();
   highlightedShopId = route.businessId || "";
   updateBuyerRequestBanner();
 }
@@ -1924,6 +1955,7 @@ function initializeDirectoryRouting() {
   applyDirectoryRoute(parseDirectoryRoute());
   renderCategoryStrip();
   populateLocationOptions();
+  renderFooterCountryFlags();
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
   document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
@@ -2320,8 +2352,8 @@ function initializeFirebaseAuth() {
         stopAdminControlCenter();
       }
       if (!nav) return;
-      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 sm:inline-flex">Guide</button>';
-      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#059669] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-emerald-600 sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
+      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 lg:inline-flex">Guide</button>';
+      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#059669] px-2 py-1.5 text-[10px] font-extrabold text-white shadow-sm transition hover:bg-emerald-600 sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
       if (user) {
         nav.innerHTML = `${guideButton}<button type="button" onclick="showView(\'dashboard\')" class="shrink-0 whitespace-nowrap rounded-full border border-white/25 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>${listButton}`;
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
@@ -2402,6 +2434,74 @@ window.switchGuideTab = (tab) => {
 
 window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
 
+window.toggleFooterExplore = () => {
+  const panel = document.getElementById("footer-explore-panel");
+  const toggle = document.getElementById("footer-explore-toggle");
+  const chevron = document.getElementById("footer-explore-chevron");
+  if (!panel || !toggle) return;
+  const open = panel.classList.toggle("hidden") === false;
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  if (chevron) chevron.style.transform = open ? "rotate(180deg)" : "";
+};
+
+function footerFlagCountries() {
+  const byCode = new Map(AFRICA_COUNTRIES.map(country => [country.iso2, country]));
+  const priority = FOOTER_FLAG_PRIORITY.map(code => byCode.get(code)).filter(Boolean);
+  return [...priority, ...AFRICA_COUNTRIES.filter(country => !FOOTER_FLAG_PRIORITY.includes(country.iso2))];
+}
+
+function flagGradient(iso2) {
+  const code = String(iso2 || "").toUpperCase();
+  if (FOOTER_FLAG_ART[code]) return `linear-gradient(${FOOTER_FLAG_ART[code]})`;
+  const hue = stableHash(code) % 360;
+  return `linear-gradient(135deg, hsl(${hue} 58% 42%), hsl(${(hue + 38) % 360} 60% 30%))`;
+}
+
+function renderFooterCountryFlags() {
+  const row = document.getElementById("footer-country-flags");
+  if (!row || row.dataset.rendered === "true") return;
+  row.dataset.rendered = "true";
+  row.innerHTML = footerFlagCountries().map(country => `
+    <button type="button" class="sf-flag-badge" data-country-flag="${escapeHtml(country.name)}" onclick="filterDirectoryByCountry(this.dataset.countryFlag)" aria-pressed="false" aria-label="Show businesses in ${escapeHtml(country.name)}" title="${escapeHtml(country.name)}" style="--flag-bg: ${flagGradient(country.iso2)}">
+      <span class="sf-flag-art" aria-hidden="true"></span>
+      <span class="sf-flag-code">${escapeHtml(country.iso2)}</span>
+    </button>`).join("");
+  window.syncFooterCountryFlags?.();
+}
+
+window.syncFooterCountryFlags = () => {
+  const row = document.getElementById("footer-country-flags");
+  if (!row) return;
+  const active = (currentDirectoryRoute.country || "").toLowerCase();
+  row.querySelectorAll("[data-country-flag]").forEach(badge => {
+    badge.setAttribute("aria-pressed", active && badge.dataset.countryFlag.toLowerCase() === active ? "true" : "false");
+  });
+};
+
+window.filterDirectoryByCountry = (name) => {
+  const country = String(name || "").trim();
+  if (!country) return;
+  window.showView?.("home");
+  window.switchMarketplaceView?.("directory");
+  const stateSelect = document.getElementById("filter-state");
+  const hubSelect = document.getElementById("filter-hub");
+  const countrySelect = document.getElementById("filter-country");
+  if (stateSelect) stateSelect.value = "";
+  if (hubSelect) hubSelect.value = "";
+  if (countrySelect) countrySelect.value = country;
+  window.handleDirectoryFilterChange?.();
+  document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
+
+window.startClaimListingFromFooter = () => {
+  window.showView?.("home");
+  window.switchMarketplaceView?.("directory");
+  const input = document.getElementById("search-input");
+  input?.scrollIntoView({ behavior: "smooth", block: "center" });
+  input?.focus();
+  window.showToast?.("Claim your listing free", "Search your business name, open the card and tap Claim this listing.", "success");
+};
+
 window.openAuth = (signup = true) => {
   isSignupMode = signup;
   const title = document.getElementById("auth-title");
@@ -2411,7 +2511,13 @@ window.openAuth = (signup = true) => {
   const resetButton = document.getElementById("forgot-password-btn");
   const resetFeedback = document.getElementById("password-reset-feedback");
 
-  if (title) title.textContent = signup ? "Create Business Account" : "Welcome Back";
+  const subtitle = document.getElementById("auth-subtitle");
+  if (title) title.textContent = signup ? "Create your Swift Find HQ account" : "Sign in to Swift Find HQ";
+  if (subtitle) {
+    subtitle.textContent = signup
+      ? "Save your login so you can claim your shop, edit details and add products."
+      : "Claim your shop, edit details and add products from one free account.";
+  }
   if (submitBtn) submitBtn.textContent = signup ? "Create Free Account" : "Log In";
   if (toggleText) toggleText.textContent = signup ? "Already have an account?" : "Don't have an account?";
   if (toggleBtn) toggleBtn.textContent = signup ? "Log In" : "Sign Up";
@@ -4358,7 +4464,12 @@ window.renderLiveDirectory = () => {
   if (loadMoreButton) loadMoreButton.classList.toggle("hidden", !(hasMoreBusinesses || filtered.length > visibleBusinesses.length));
 
   if (!filtered.length) {
-    grid.innerHTML = '<div class="col-span-full text-center py-12 text-slate-500 text-sm">No phone-verified businesses match your filter yet.</div>';
+    const scope = [currentDirectoryRoute.city, currentDirectoryRoute.country].filter(Boolean).join(", ");
+    grid.innerHTML = `<div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white px-4 py-10 text-center">
+      <p class="text-sm font-extrabold text-[#0A1128]">${scope ? `No verified shops in ${escapeHtml(scope)} yet` : "No phone-verified businesses match your filter yet"}</p>
+      <p class="mx-0 mt-1 text-xs text-slate-500">Only shops with a working WhatsApp number appear in the directory. Know one? Add it free.</p>
+      <button type="button" onclick="startAddBusinessFlow()" class="sf-card-pill mx-auto mt-3 bg-[#059669] px-4 text-white">Add a Business Free</button>
+    </div>`;
     return;
   }
 

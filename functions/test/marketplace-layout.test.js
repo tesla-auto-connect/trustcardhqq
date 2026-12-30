@@ -46,8 +46,9 @@ test("the header keeps the navy brand and the emerald list button", () => {
   const index = read("index.html");
   const owner = read("owner.js");
   assert.match(index, /\.sf-app-header \{[\s\S]*?background: #0A1128;/);
-  assert.match(index, /sf-brand-mark[\s\S]*?>SF</);
-  assert.match(index, /whitespace-nowrap text-base font-extrabold tracking-tight sm:text-xl">Swift Find</);
+  assert.match(index, /<symbol id="brand-pin-check"[\s\S]*?fill="currentColor"[\s\S]*?stroke="#FBBF24"/);
+  assert.match(index, /sf-brand-mark[\s\S]*?<use href="#brand-pin-check"><\/use>/);
+  assert.match(index, /text-\[14px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
   assert.match(owner, /const listButton = '<button type="button" onclick="startAddBusinessFlow\(\)"[^']*rounded-full bg-\[#059669\]/);
   assert.match(owner, />My Dashboard<\/button>\$\{listButton\}/);
 });
