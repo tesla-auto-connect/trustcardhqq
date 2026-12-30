@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider, reportWhatsAppNotWorking } from "/supabase/db.js?v=10";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider, reportWhatsAppNotWorking, consumeLeadCredit, logMissedLead, fetchFunnelMetrics, insertLeadEvent } from "/supabase/db.js?v=11";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
@@ -235,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "37";
+const SW_ASSET_VERSION = "38";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -324,6 +324,20 @@ const BUYER_REQUEST_STOPWORDS = new Set([
   "out", "off", "per", "via", "very", "just", "also", "still", "good", "best", "cheap"
 ]);
 const REFERRALS_PER_REWARD = 15;
+// Plans. Listing, claiming and the Tier 1 badge stay free forever; "Top Verified"
+// is the paid priority tier: first in search, first in the urgent-broadcast
+// router, and unlimited broadcast leads instead of three a month.
+const PLAN_TIERS = Object.freeze({ FREE: "free", TOP_VERIFIED: "top_verified", ENTERPRISE: "enterprise" });
+const FREE_MONTHLY_LEAD_CREDITS = 3;
+const PAID_PLAN_LEAD_CREDITS = 50;
+const PLAN_PRICING = Object.freeze({
+  top_verified: Object.freeze({ label: "★ Top Verified", monthly: 5000, annual: 50000 }),
+  enterprise: Object.freeze({ label: "Enterprise", monthly: 25000, annual: 250000 })
+});
+// Checkout stays off until a Paystack key is configured and this flag is turned
+// on. Until then the plan card tells the owner to ask an admin, which is also
+// how a bank transfer is activated.
+const PAYMENTS_ENABLED = false;
 const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
 // Trust card layout, in canvas pixels. The pending stamp is tilted, so it needs
 // a 136px footprint: centre it in the gap between the status pill and the first
@@ -1410,9 +1424,36 @@ function trackProfileView(businessId) {
   }
 }
 
+// Every WhatsApp/Call tap leaves a lead row with the buyer's query, so the
+// dashboard can show what buyers actually asked for and a vendor can quote the
+// ref printed in the pre-filled message.
+function recordLeadEvent(businessId, leadType, { buyerQuery = "", source = "directory" } = {}) {
+  if (!businessId || String(businessId).startsWith("static:") ||
+    !ENGAGEMENT_TYPES.includes(leadType)) return;
+  const business = findDirectoryBusiness(businessId) || {};
+  insertLeadEvent({
+    businessId,
+    leadType,
+    buyerQuery: String(buyerQuery || "").slice(0, 500),
+    city: businessCityLabel(business),
+    category: String(business.category || ""),
+    source,
+    trackingRef: leadTrackingRef(business),
+    createdAt: new Date().toISOString()
+  }).catch(error => console.warn("Could not record the lead event:", error?.message || error));
+}
+
+function currentBuyerQuery() {
+  const input = document.getElementById("search-input");
+  const value = String(input?.value || "").trim();
+  if (value) return value;
+  return String(currentDirectoryRoute.category || currentDirectoryRoute.city || "").trim();
+}
+
 function trackContactClick(businessId, type) {
   if (!businessId || !["whatsapp_click", "call_click"].includes(type)) return;
   postEngagement(businessId, type, getEngagementSessionKey(businessId));
+  recordLeadEvent(businessId, type, { buyerQuery: currentBuyerQuery(), source: "directory_card" });
   const cached = firebaseBusinesses.find(b => b.id === businessId);
   if (cached) {
     cached.lead_clicks = Number(cached.lead_clicks ?? cached.leadClicks ?? 0) + 1;
@@ -2075,9 +2116,26 @@ window.submitBuyerRequest = async (event) => {
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp()
     };
+    // A broadcast alert costs the shop one credit. Paid plans carry enough that
+    // it never bites; a free shop that is out of credits still shows in the
+    // buyer's results, but the alert is skipped and the gap is recorded as a
+    // missed lead — that record is the upsell.
+    const credits = await Promise.all(vendors.map(vendor =>
+      consumeLeadCredit(vendor.id, { city, category, buyerQuery: requestDetails })
+        .catch(error => {
+          console.warn("Could not spend a lead credit:", error?.message || error);
+          return { charged: true, balance: null };
+        })
+    ));
+    const alerted = vendors.filter((vendor, index) => credits[index]?.charged !== false);
+    const skipped = vendors.filter((vendor, index) => credits[index]?.charged === false);
+    requestPayload.alertsQueued = alerted.length;
+    requestPayload.creditsCharged = alerted.length;
+    requestPayload.skippedForCredits = skipped.length;
+
     const batch = writeBatch(db);
     batch.set(doc(db, "buyer_requests", requestId), requestPayload);
-    vendors.forEach(vendor => {
+    alerted.forEach(vendor => {
       const notificationId = safeRecordId(`buyer_lead_${requestId}_${vendor.id}`);
       batch.set(doc(db, "vendor_notifications", notificationId), {
         businessId: vendor.id,
@@ -2096,6 +2154,10 @@ window.submitBuyerRequest = async (event) => {
       });
     });
     await batch.commit();
+    skipped.forEach(vendor => {
+      logMissedLead(vendor.id, { city, category, buyerQuery: requestDetails })
+        .catch(error => console.warn("Could not record the missed lead:", error?.message || error));
+    });
     try {
       localStorage.setItem("swiftfind_buyer_phone", buyerPhone);
       localStorage.setItem(BUYER_REQUEST_THROTTLE_KEY, String(Date.now()));
@@ -2103,8 +2165,9 @@ window.submitBuyerRequest = async (event) => {
     } catch (err) {
       console.warn("Could not save the buyer request throttle:", err);
     }
-    const verifiedCount = vendors.filter(vendor => isLeadEligibleVendor(vendor)).length;
-    setFeedback(`Sent to ${vendors.length} WhatsApp ${shopWord} in ${city}${verifiedCount ? ` (${verifiedCount} ★ Top Verified)` : ""}. Tap Chat on WhatsApp below.`, "success");
+    const verifiedCount = alerted.filter(vendor => isLeadEligibleVendor(vendor)).length;
+    const sentWord = alerted.length === 1 ? "shop" : "shops";
+    setFeedback(`Sent to ${alerted.length} WhatsApp ${sentWord} in ${city}${verifiedCount ? ` (${verifiedCount} ★ Top Verified)` : ""}. Tap Chat on WhatsApp below.`, "success");
   } catch (error) {
     console.warn("Could not queue the buyer request:", error);
     setFeedback("We could not alert the shops automatically, but the WhatsApp links below still work.", "warning");
@@ -3068,6 +3131,61 @@ function renderOwnerVerificationLevel(listing) {
   }
 }
 
+// The plan strip in the dashboard: what the shop is on, how many broadcast
+// leads are left this month, and the one upgrade that removes the cap.
+function renderOwnerPlanCard(listing) {
+  const tier = businessPlanTier(listing);
+  const credits = businessLeadCredits(listing);
+  const badge = document.getElementById("owner-plan-badge");
+  if (badge) {
+    badge.textContent = planLabelFor(tier);
+    badge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${
+      tier === PLAN_TIERS.FREE ? "bg-slate-900 text-white" : "bg-amber-500 text-slate-900"
+    }`;
+  }
+  const summary = document.getElementById("owner-plan-summary");
+  if (summary) {
+    summary.textContent = tier === PLAN_TIERS.FREE
+      ? `Free plan · ${credits ?? FREE_MONTHLY_LEAD_CREDITS} of ${FREE_MONTHLY_LEAD_CREDITS} urgent broadcast leads left this month.`
+      : `${planLabelFor(tier)} · unlimited urgent buyer broadcasts${credits === null ? "" : ` (${credits} credits)`}.`;
+  }
+  const renewal = document.getElementById("owner-plan-renewal");
+  if (renewal) {
+    const label = planRenewalLabel(listing);
+    renewal.textContent = tier === PLAN_TIERS.FREE
+      ? "Your listing, claiming and Tier 1 verification stay free."
+      : label ? `Plan ${label}. Renewing keeps your priority placement.` : "";
+  }
+  const missed = document.getElementById("owner-plan-missed");
+  const missedCount = Number(listing?.missedLeadsCount ?? listing?.missed_leads_count ?? 0);
+  if (missed) {
+    missed.classList.toggle("hidden", !missedCount);
+    if (missedCount) {
+      missed.textContent = `${missedCount} buyer${missedCount === 1 ? "" : "s"} asked in your city while your broadcast credits were empty. Upgrade or top up to receive them next time.`;
+    }
+  }
+  const price = document.getElementById("owner-plan-price");
+  if (price) price.textContent = `₦${PLAN_PRICING.top_verified.monthly.toLocaleString("en-NG")}/month`;
+  const upgrade = document.getElementById("owner-plan-upgrade");
+  if (upgrade) {
+    const paid = tier !== PLAN_TIERS.FREE;
+    upgrade.textContent = paid ? "Renew ★ Top Verified" : "Upgrade to ★ Top Verified";
+    upgrade.classList.toggle("hidden", paid && !planRenewalLabel(listing));
+  }
+}
+
+window.startPlanUpgrade = () => {
+  const price = `₦${PLAN_PRICING.top_verified.monthly.toLocaleString("en-NG")}/month`;
+  if (!PAYMENTS_ENABLED) {
+    showToast(
+      "★ Top Verified · activation",
+      `Card checkout is not switched on yet. Message the admin on WhatsApp and the plan is activated for you at ${price} — your free listing and Tier 1 badge never change.`
+    );
+    return;
+  }
+  showToast("★ Top Verified", "Opening secure checkout…");
+};
+
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
   const ownerRef = await resolveOwnerBusinessRef();
@@ -3088,6 +3206,7 @@ async function loadUserDashboard() {
     setDashboardMetric("owner-whatsapp-clicks-count", listing.whatsapp_clicks ?? listing.whatsappClicks);
     setDashboardMetric("owner-call-clicks-count", listing.call_clicks ?? listing.callClicks);
     renderOwnerVerificationLevel(listing);
+    renderOwnerPlanCard(listing);
     const ledgerPanel = document.getElementById("owner-trust-ledger");
     if (ledgerPanel) ledgerPanel.innerHTML = renderTrustLedger(listing);
     if (referralCountEl) referralCountEl.textContent = String(referrals);
@@ -3116,7 +3235,10 @@ async function loadUserDashboard() {
   setDashboardMetric("owner-inquiries-count", initialListing?.buyer_inquiries ?? initialListing?.buyerInquiries ?? initialListing?.inquiriesCount);
   setDashboardMetric("owner-whatsapp-clicks-count", initialListing?.whatsapp_clicks ?? initialListing?.whatsappClicks);
   setDashboardMetric("owner-call-clicks-count", initialListing?.call_clicks ?? initialListing?.callClicks);
-  if (initialListing) renderOwnerVerificationLevel(initialListing);
+  if (initialListing) {
+    renderOwnerVerificationLevel(initialListing);
+    renderOwnerPlanCard(initialListing);
+  }
   const verificationLinkButton = document.getElementById("copy-verification-link");
   if (verificationLinkButton) verificationLinkButton.classList.toggle("hidden", !dashboardListingId);
 
@@ -4204,7 +4326,7 @@ function listingHasWhatsApp(business) {
 function listingWhatsAppUrl(business) {
   const phone = listingWhatsAppNumber(business);
   if (!phone) return "";
-  const message = `Hi ${business.name}, I found your shop on Swift Find and would like to make an inquiry.`;
+  const message = `Hi ${business.name}, I found your shop on Swift Find and would like to make an inquiry. (ref ${leadTrackingRef(business)})`;
   return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
 }
 
@@ -4252,6 +4374,40 @@ function listingMapsUrl(business) {
 function openExternalUrl(url) {
   if (!url) return;
   window.open(url, "_blank", "noopener");
+}
+
+function businessPlanTier(business) {
+  const tier = String(business?.planTier || business?.plan_tier || PLAN_TIERS.FREE).toLowerCase();
+  return Object.values(PLAN_TIERS).includes(tier) ? tier : PLAN_TIERS.FREE;
+}
+
+function planLabelFor(tier) {
+  if (tier === PLAN_TIERS.TOP_VERIFIED) return PLAN_PRICING.top_verified.label;
+  if (tier === PLAN_TIERS.ENTERPRISE) return PLAN_PRICING.enterprise.label;
+  return "Free";
+}
+
+function businessLeadCredits(business) {
+  const value = business?.leadCreditsBalance ?? business?.lead_credits_balance;
+  const credits = Number(value);
+  return Number.isFinite(credits) ? Math.max(0, Math.trunc(credits)) : null;
+}
+
+// The short code a buyer's pre-filled WhatsApp message carries, so a vendor can
+// match an incoming chat to the lead row the directory logged.
+function leadTrackingRef(business) {
+  const seed = String(business?.id || business?.slug || business?.name || "shop");
+  return `SF-${stableHash(seed).toString(36).toUpperCase().slice(0, 5).padStart(5, "0")}`;
+}
+
+function planRenewalLabel(business, now = Date.now()) {
+  const expiry = ledgerMillis(
+    business?.subscriptionExpiresAtMs ?? business?.subscription_expires_at ?? business?.verifiedUntil
+  );
+  if (!Number.isFinite(expiry)) return "";
+  if (expiry <= now) return "lapsed";
+  const days = Math.ceil((expiry - now) / (24 * 60 * 60 * 1000));
+  return days <= 1 ? "renews in under a day" : `renews in ${days} days`;
 }
 
 function isTopVerifiedActive(business, now = Date.now()) {
@@ -4523,7 +4679,49 @@ function renderAdminOverview() {
   setText("admin-stat-pending-outreach", pendingOutreach.toLocaleString("en-NG"));
   setText("admin-stat-buyer-leads", buyerLeads.toLocaleString("en-NG"));
   setText("admin-stat-buyer-requests", buyerRequests.toLocaleString("en-NG"));
+  renderAdminFunnel();
   if (!totals) loadAdminPlatformTotals();
+}
+
+// Free -> Verified -> Leads -> Paid -> MRR. The numbers come from
+// platform_funnel_metrics() so they cover all 1,500+ rows, not the loaded page.
+let adminFunnelMetrics = null;
+let adminFunnelFetchedAt = 0;
+let adminFunnelInFlight = false;
+
+async function loadAdminFunnelMetrics({ force = false } = {}) {
+  if (adminFunnelInFlight) return;
+  if (!force && adminFunnelMetrics && Date.now() - adminFunnelFetchedAt < ADMIN_TOTALS_TTL_MS) return;
+  adminFunnelInFlight = true;
+  try {
+    adminFunnelMetrics = await fetchFunnelMetrics();
+    adminFunnelFetchedAt = Date.now();
+    renderAdminFunnel();
+  } catch (error) {
+    console.warn("Could not load the conversion funnel:", error);
+  } finally {
+    adminFunnelInFlight = false;
+  }
+}
+
+function renderAdminFunnel() {
+  const metrics = adminFunnelMetrics;
+  if (!metrics) {
+    loadAdminFunnelMetrics();
+    return;
+  }
+  const setText = (id, value) => {
+    const element = document.getElementById(id);
+    if (element) element.textContent = String(value);
+  };
+  const count = key => Number(metrics[key] || 0);
+  setText("admin-funnel-signups", count("claimed_shops").toLocaleString("en-NG"));
+  setText("admin-funnel-verified", count("tier1_verified").toLocaleString("en-NG"));
+  setText("admin-funnel-leads", count("leads_30d").toLocaleString("en-NG"));
+  setText("admin-funnel-missed", count("missed_leads_30d").toLocaleString("en-NG"));
+  setText("admin-funnel-paid", count("paid_top_verified").toLocaleString("en-NG"));
+  setText("admin-funnel-top", count("top_verified").toLocaleString("en-NG"));
+  setText("admin-funnel-mrr", `₦${count("mrr_ngn").toLocaleString("en-NG")}`);
 }
 
 function renderAdminControlCenter() {

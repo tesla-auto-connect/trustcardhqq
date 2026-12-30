@@ -32,7 +32,9 @@ const names = [
   "listingWhatsAppNumber",
   "listingHasWhatsApp",
   "listingTelUrl",
-  "listingWhatsAppUrl"
+  "listingWhatsAppUrl",
+  "stableHash",
+  "leadTrackingRef"
 ];
 const whatsappModule = require(path.join(repoRoot, "scripts", "whatsapp-number.mjs"));
 const helpers = new Function(

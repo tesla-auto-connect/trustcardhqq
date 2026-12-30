@@ -2,7 +2,7 @@
 // asks for a versioned URL. Deriving the cache name from that version means one
 // bump in owner.js (SW_ASSET_VERSION) invalidates the worker, the precache and
 // every stale shell file in one step.
-const SW_VERSION = new URL(self.location.href).searchParams.get("v") || "37";
+const SW_VERSION = new URL(self.location.href).searchParams.get("v") || "38";
 const CACHE_NAME = `swiftfind-shell-v${SW_VERSION}`;
 const CORE_ASSETS = [
   "/",
@@ -13,7 +13,7 @@ const CORE_ASSETS = [
   "/data/listings.json",
   "/supabase/config.js",
   "/supabase/client.js",
-  "/supabase/db.js?v=10",
+  "/supabase/db.js?v=11",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-512-maskable.png",

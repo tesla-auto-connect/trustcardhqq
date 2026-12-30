@@ -94,6 +94,28 @@ Firebase web SDK config already embedded in `owner.js`.
   `firebase-firestore` or call `getFirestore()`. Public catalogue reads go
   straight to PostgREST; privileged reads and all writes go through the `db`
   Edge Function, which verifies the Firebase ID token.
+- Plans and leads (added 2026-12-30, same paste-able `schema.sql`):
+  `businesses` carries `plan_tier`, `subscription_expires_at`,
+  `lead_credits_balance` (3 free broadcast leads a month) and
+  `missed_leads_count`; `subscriptions`, `lead_events`, `missed_leads` and
+  `payment_events` hold the billing and attribution rows. `consume_lead_credit()`
+  spends a broadcast credit atomically, `log_missed_lead()` records a buyer the
+  shop could not be alerted about (one row per shop per day, and only when the
+  balance really is 0), `grant_plan()` turns a paid plan on and is idempotent on
+  the payment reference, `downgrade_expired_plans()` drops the plan but keeps
+  the free listing and Tier 1 badge, `queue_renewal_reminders()` queues the
+  7/3/1-day WhatsApp reminders, `reset_monthly_lead_credits()` refills free
+  shops, and `platform_funnel_metrics()` feeds the admin funnel. pg_cron runs
+  the three jobs daily at 04:15, 04:45 and monthly on the 1st; a Postgres
+  without pg_cron skips the schedules instead of failing the paste.
+- `lead_events` is written straight to PostgREST (`insertLeadEvent()` in
+  `supabase/db.js`), not through the Edge Function, so a buyer tap never depends
+  on a function deploy. The insert policy only accepts the four known lead types
+  and a non-empty `business_id`.
+- The buyer router charges a credit **before** it queues the broadcast: a shop
+  with no credits still shows in the buyer's results, it just gets no alert, and
+  the miss is logged for the upsell. `submitBuyerRequest()` in `owner.js` is the
+  only place that may call `consumeLeadCredit()`.
 - `supabase/schema.sql` keeps each record's full document in `data jsonb` and
   exposes generated columns for the hot filters (`country`, `city`, `category`,
   `slug`, `is_top_verified`, `owner_uid`, `outreach_status`, ratings, phone).
@@ -127,9 +149,20 @@ Firebase web SDK config already embedded in `owner.js`.
 - Firebase Auth stays. `setSupabaseAuthTokenProvider(() => currentUser.getIdToken())`
   feeds the Edge Function. Do not replace it with Supabase Auth without also
   migrating every account and the admin email check.
-- There is no billing, checkout, escrow, payout or paid placement anywhere in
-  the app. Do not reintroduce a payment SDK, price, fee, payment reference or
-  payment collection. The directory, claiming and the Verified badge are free.
+- The directory, claiming and Tier 1 verification are free and must stay free:
+  no payment may ever gate a listing, a claim or the badge. Since 2026-12-30
+  there is an optional paid plan on top (`plan_tier` = `free` / `top_verified` /
+  `enterprise`) that buys priority placement, unlimited urgent broadcasts and a
+  Tier 2 audit. That replaces the earlier "no price anywhere" rule: prices and
+  plan copy now live in `PLAN_PRICING` and `renderOwnerPlanCard()` in
+  `owner.js`. Never make a badge, a listing or a claim depend on a payment, and
+  never let a client write `planTier` / `leadCreditsBalance` — the columns are
+  service-role only and `businesses_sync_plan_state()` mirrors them into `data`.
+- Checkout is off until a payment key is configured: `PAYMENTS_ENABLED` in
+  `owner.js` is `false` and `startPlanUpgrade()` then tells the owner to ask an
+  admin. Turning it on means adding the Paystack webhook function, setting
+  `PAYSTACK_SECRET_KEY`, and calling `grant_plan()` from that webhook — the RPC
+  already dedupes on the payment reference.
 - The Verified badge is free and admin-approved. `adminGrantVerifiedBadge()` in
   `owner.js` writes the full badge set and is authorised by
   `adminFreeBadgeActivation()` / `isAdmin()` in `firestore.rules`. No payment

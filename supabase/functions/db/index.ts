@@ -24,13 +24,21 @@ const TABLES = new Set([
   "seller_kyc", "kyc_submissions", "nin_registry", "business_contact_claims",
   "business_engagement_events", "buyer_inquiry_events", "buyer_requests",
   "vendor_notifications", "platform_metrics", "claim_otp_requests",
-  "claim_verifications", "buyer_request_rate_limits"
+  "claim_verifications", "buyer_request_rate_limits",
+  "lead_events", "missed_leads", "subscriptions", "payment_events"
 ]);
 
 const PUBLIC_INSERT = new Set([
   "buyer_requests", "vendor_notifications", "listing_reports", "business_reviews",
-  "business_engagement_events", "buyer_inquiry_events"
+  "business_engagement_events", "buyer_inquiry_events", "lead_events"
 ]);
+
+// A lead row is a fact about a buyer, not a claim about a shop: it may only
+// carry the fields the directory itself already knows.
+const LEAD_EVENT_FIELDS = new Set([
+  "businessId", "leadType", "buyerQuery", "city", "category", "source", "trackingRef"
+]);
+const LEAD_EVENT_TYPES = new Set(["whatsapp_click", "call_click", "broadcast_lead", "profile_view"]);
 
 const FIELD_MAP: Record<string, Record<string, string>> = {
   businesses: {
@@ -67,7 +75,11 @@ const FIELD_MAP: Record<string, Record<string, string>> = {
   platform_metrics: { createdAt: "created_at", updatedAt: "updated_at" },
   claim_otp_requests: { businessId: "business_id", phone: "phone", status: "status", createdAt: "created_at" },
   claim_verifications: { businessId: "business_id", claimantUid: "claimant_uid", status: "status", createdAt: "created_at" },
-  buyer_request_rate_limits: { createdAt: "created_at" }
+  buyer_request_rate_limits: { createdAt: "created_at" },
+  lead_events: { businessId: "business_id", leadType: "lead_type", buyerQuery: "buyer_query", city: "city", category: "category", source: "source", trackingRef: "tracking_ref", chargedCredit: "charged_credit", createdAt: "created_at" },
+  missed_leads: { businessId: "business_id", city: "city", category: "category", buyerQuery: "buyer_query", reason: "reason", status: "status", createdAt: "created_at", updatedAt: "updated_at" },
+  subscriptions: { businessId: "business_id", ownerUid: "owner_uid", planTier: "plan_tier", status: "status", provider: "provider", providerReference: "provider_reference", amount: "amount", currency: "currency", createdAt: "created_at", updatedAt: "updated_at" },
+  payment_events: { provider: "provider", eventType: "event_type", reference: "reference", status: "status", amount: "amount", createdAt: "created_at" }
 };
 
 const PUBLIC_COUNTERS = new Set([
@@ -98,6 +110,13 @@ const OWNER_BADGE_EXPIRY_FIELDS = new Set([
 const REFERRAL_COUNTER_FIELDS = new Set([
   "referralCount", "verifiedReferrals", "claimableReferrals"
 ]);
+
+function isLeadEvent(payload: Record<string, unknown>) {
+  const keys = Object.keys(payload || {});
+  return String(payload?.businessId || "").trim() !== "" &&
+    LEAD_EVENT_TYPES.has(String(payload?.leadType || "")) &&
+    keys.every(key => LEAD_EVENT_FIELDS.has(key));
+}
 
 function isPublicCounterPatch(payload: Record<string, unknown>) {
   const keys = Object.keys(payload || {});
@@ -227,6 +246,8 @@ function canReadRow(table: string, id: string, row: any, user: FirebaseUser | nu
       return id === user.uid || payload.uid === user.uid;
     case "business_contact_claims":
       return payload.claimantUid === user.uid;
+    case "subscriptions":
+      return payload.ownerUid === user.uid;
     default:
       return false;
   }
@@ -238,6 +259,7 @@ function authorizedReadQuery(table: string, user: FirebaseUser | null) {
   if (table === "claim_requests") return { column: "claimant_uid", value: user.uid };
   if (table === "seller_kyc" || table === "kyc_submissions") return { column: "id", value: user.uid };
   if (table === "business_contact_claims") return { column: "claimant_uid", value: user.uid };
+  if (table === "subscriptions") return { column: "owner_uid", value: user.uid };
   throw new Error("This collection is admin-only.");
 }
 
@@ -289,6 +311,9 @@ function assertUserWrite(table: string, op: WriteOp, existing: any, user: Fireba
     if (table === "business_reviews") {
       const rating = Number(payload.rating);
       if (!Number.isFinite(rating) || rating < 1 || rating > 5) throw new Error("Rating must be 1-5.");
+    }
+    if (table === "lead_events" && !isLeadEvent(payload)) {
+      throw new Error("A lead event needs a shop, a known type and nothing else.");
     }
     return;
   }
@@ -364,7 +389,9 @@ function assertUserWrite(table: string, op: WriteOp, existing: any, user: Fireba
     case "buyer_inquiry_events":
     case "buyer_requests":
     case "vendor_notifications":
+    case "lead_events":
       if (op.type !== "set") throw new Error("Event rows are append-only.");
+      if (!isLeadEvent(payload)) throw new Error("A lead event needs a shop, a known type and nothing else.");
       return;
     default:
       throw new Error("This collection is admin-only.");

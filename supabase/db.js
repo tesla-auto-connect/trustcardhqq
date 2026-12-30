@@ -330,6 +330,53 @@ export async function reportWhatsAppNotWorking(businessId, reporter = "") {
   return data || { flipped: false, reports: 0 };
 }
 
+// Lead rows are written straight to PostgREST: the insert policy on
+// `lead_events` already limits a row to a known type and a real shop, and a
+// buyer tap must never wait on the Edge Function being reachable.
+export async function insertLeadEvent(event) {
+  const data = event && typeof event === "object" ? event : {};
+  if (!data.businessId) return;
+  const { error } = await supabase.from("lead_events").insert({ id: newId(), data });
+  if (error) throw new Error(error.message || "Could not record the lead event.");
+}
+
+// Spend one free urgent-broadcast credit. The RPC decides atomically, so two
+// buyers asking at the same time can never push a balance below zero.
+export async function consumeLeadCredit(businessId, { city = "", category = "", buyerQuery = "" } = {}) {
+  const id = String(businessId || "").trim();
+  if (!id) return { charged: false, reason: "missing_business", balance: 0 };
+  const { data, error } = await supabase.rpc("consume_lead_credit", {
+    p_business_id: id,
+    p_city: String(city || "").slice(0, 120),
+    p_category: String(category || "").slice(0, 120),
+    p_buyer_query: String(buyerQuery || "").slice(0, 500)
+  });
+  if (error) throw new Error(error.message || "Could not spend a lead credit.");
+  return data || { charged: false, balance: 0 };
+}
+
+// A shop that is out of credits still appears in the buyer's results; what it
+// loses is the alert. Recording that gap is what the upsell is built on.
+export async function logMissedLead(businessId, { city = "", category = "", buyerQuery = "" } = {}) {
+  const id = String(businessId || "").trim();
+  if (!id) return { logged: false, reason: "missing_business" };
+  const { data, error } = await supabase.rpc("log_missed_lead", {
+    p_business_id: id,
+    p_city: String(city || "").slice(0, 120),
+    p_category: String(category || "").slice(0, 120),
+    p_buyer_query: String(buyerQuery || "").slice(0, 500)
+  });
+  if (error) throw new Error(error.message || "Could not record the missed lead.");
+  return data || { logged: false };
+}
+
+// Free signups -> Tier 1 -> leads -> paid upgrades -> MRR, counted in Postgres.
+export async function fetchFunnelMetrics() {
+  const { data, error } = await supabase.rpc("platform_funnel_metrics");
+  if (error) throw error;
+  return data || {};
+}
+
 export async function updateDoc(ref, data) {
   if (!ref || ref.type !== "doc") throw new Error("updateDoc expects a document reference.");
   await writeOps([{

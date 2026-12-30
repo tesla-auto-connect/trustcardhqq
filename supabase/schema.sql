@@ -721,3 +721,591 @@ grant insert on public.claim_requests, public.buyer_requests, public.vendor_noti
   public.buyer_inquiry_events to anon, authenticated;
 grant all on all tables in schema public to service_role;
 grant all on all sequences in schema public to service_role;
+
+-- ---------------------------------------------------------------------------
+-- Plans, lead attribution and automated verification (2026-12-30)
+-- ---------------------------------------------------------------------------
+-- The directory, claiming and the Tier 1 badge stay free. These columns and
+-- tables add the paid "Top Verified" tier, per-shop lead credits, attributed
+-- lead events and the automation the founder no longer has to do by hand.
+--
+-- The plan columns are real columns, not generated ones: `data` is the read
+-- model the browser already consumes, so `businesses_sync_plan_state()` mirrors
+-- the columns into `data` on every write. A client patch that tries to set
+-- `planTier` in `data` is overwritten by the column value on the next write,
+-- and only the service role can change the columns.
+
+alter table public.businesses
+  add column if not exists plan_tier text not null default 'free';
+alter table public.businesses
+  add column if not exists subscription_expires_at timestamptz;
+alter table public.businesses
+  add column if not exists lead_credits_balance integer not null default 3;
+alter table public.businesses
+  add column if not exists lead_credits_reset_at timestamptz;
+alter table public.businesses
+  add column if not exists missed_leads_count integer not null default 0;
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint where conname = 'businesses_plan_tier_check'
+  ) then
+    alter table public.businesses
+      add constraint businesses_plan_tier_check
+      check (plan_tier in ('free', 'top_verified', 'enterprise'));
+  end if;
+end $$;
+
+create index if not exists businesses_plan_tier_idx on public.businesses (plan_tier);
+create index if not exists businesses_subscription_expires_idx
+  on public.businesses (subscription_expires_at);
+create index if not exists businesses_lead_credits_idx
+  on public.businesses (lead_credits_balance);
+
+-- Column -> document mirror. `data` stays the single shape the browser reads,
+-- while the columns stay the tamper-proof source the cron jobs and the payment
+-- webhook act on.
+create or replace function public.businesses_sync_plan_state()
+returns trigger
+language plpgsql
+as $$
+begin
+  new.data := coalesce(new.data, '{}'::jsonb) || jsonb_build_object(
+    'planTier', new.plan_tier,
+    'leadCreditsBalance', new.lead_credits_balance,
+    'missedLeadsCount', new.missed_leads_count,
+    'subscriptionExpiresAtMs', case
+      when new.subscription_expires_at is null then null
+      else (extract(epoch from new.subscription_expires_at) * 1000)::bigint
+    end
+  );
+  return new;
+end;
+$$;
+
+drop trigger if exists businesses_sync_plan_state on public.businesses;
+create trigger businesses_sync_plan_state
+before insert or update on public.businesses
+for each row execute function public.businesses_sync_plan_state();
+
+-- One row per lead a buyer sends a shop. `charged_credit` is true when the lead
+-- consumed one of the shop's free broadcast credits.
+create table if not exists public.lead_events (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  business_id text generated always as (coalesce(data->>'businessId', '')) stored,
+  lead_type text generated always as (coalesce(data->>'leadType', '')) stored,
+  buyer_query text generated always as (coalesce(data->>'buyerQuery', '')) stored,
+  city text generated always as (coalesce(data->>'city', '')) stored,
+  category text generated always as (coalesce(data->>'category', '')) stored,
+  source text generated always as (coalesce(data->>'source', '')) stored,
+  tracking_ref text generated always as (coalesce(data->>'trackingRef', '')) stored,
+  charged_credit boolean generated always as (
+    coalesce(nullif(data->>'chargedCredit', '')::boolean, false)
+  ) stored
+);
+create index if not exists lead_events_business_id_idx on public.lead_events (business_id);
+create index if not exists lead_events_created_at_idx on public.lead_events (created_at desc);
+create index if not exists lead_events_type_idx on public.lead_events (lead_type);
+create index if not exists lead_events_city_idx on public.lead_events (city);
+
+-- A buyer request a shop could not be shown because it had no credits left.
+-- The dashboard shows the count; the row carries the query for the upsell.
+create table if not exists public.missed_leads (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  business_id text generated always as (coalesce(data->>'businessId', '')) stored,
+  city text generated always as (coalesce(data->>'city', '')) stored,
+  category text generated always as (coalesce(data->>'category', '')) stored,
+  buyer_query text generated always as (coalesce(data->>'buyerQuery', '')) stored,
+  reason text generated always as (coalesce(data->>'reason', 'no_credits')) stored,
+  status text generated always as (coalesce(data->>'status', 'new')) stored,
+  notified_at timestamptz
+);
+create index if not exists missed_leads_business_id_idx on public.missed_leads (business_id);
+create index if not exists missed_leads_status_idx on public.missed_leads (status);
+create index if not exists missed_leads_created_at_idx on public.missed_leads (created_at desc);
+
+create table if not exists public.subscriptions (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  business_id text generated always as (coalesce(data->>'businessId', '')) stored,
+  owner_uid text generated always as (coalesce(data->>'ownerUid', '')) stored,
+  plan_tier text generated always as (coalesce(data->>'planTier', '')) stored,
+  status text generated always as (coalesce(data->>'status', '')) stored,
+  provider text generated always as (coalesce(data->>'provider', '')) stored,
+  provider_reference text generated always as (coalesce(data->>'providerReference', '')) stored,
+  billing_interval text generated always as (coalesce(data->>'interval', 'monthly')) stored,
+  amount numeric(12, 2) generated always as (
+    coalesce(nullif(data->>'amount', '')::numeric, 0)
+  ) stored,
+  currency text generated always as (coalesce(data->>'currency', 'NGN')) stored,
+  current_period_end_ms bigint generated always as (
+    coalesce(nullif(data->>'currentPeriodEndMs', '')::bigint, 0)
+  ) stored
+);
+create index if not exists subscriptions_business_id_idx on public.subscriptions (business_id);
+create index if not exists subscriptions_owner_uid_idx on public.subscriptions (owner_uid);
+create index if not exists subscriptions_status_idx on public.subscriptions (status);
+create index if not exists subscriptions_reference_idx on public.subscriptions (provider_reference);
+
+-- Every provider webhook, keyed by the provider's own event id so a retry can
+-- never double-charge a plan.
+create table if not exists public.payment_events (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  provider text generated always as (coalesce(data->>'provider', '')) stored,
+  event_type text generated always as (coalesce(data->>'eventType', '')) stored,
+  reference text generated always as (coalesce(data->>'reference', '')) stored,
+  status text generated always as (coalesce(data->>'status', '')) stored,
+  amount numeric(12, 2) generated always as (
+    coalesce(nullif(data->>'amount', '')::numeric, 0)
+  ) stored
+);
+create index if not exists payment_events_reference_idx on public.payment_events (reference);
+create index if not exists payment_events_created_at_idx on public.payment_events (created_at desc);
+
+alter table public.lead_events enable row level security;
+alter table public.missed_leads enable row level security;
+alter table public.subscriptions enable row level security;
+alter table public.payment_events enable row level security;
+
+drop policy if exists lead_events_public_insert on public.lead_events;
+create policy lead_events_public_insert on public.lead_events
+for insert with check (
+  lead_type in ('whatsapp_click', 'call_click', 'broadcast_lead', 'profile_view')
+  and business_id <> ''
+);
+
+-- Spend one free broadcast credit. Called by the buyer-request router when it
+-- hands a lead to a shop; the shop's own dashboard never needs it.
+create or replace function public.consume_lead_credit(
+  p_business_id text,
+  p_city text default '',
+  p_category text default '',
+  p_buyer_query text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_remaining integer;
+  v_plan text;
+begin
+  if coalesce(p_business_id, '') = '' then
+    return jsonb_build_object('charged', false, 'reason', 'missing_business', 'balance', 0);
+  end if;
+
+  update public.businesses
+  set lead_credits_balance = lead_credits_balance - 1,
+      updated_at = now()
+  where id = p_business_id
+    and lead_credits_balance > 0
+    and plan_tier <> 'enterprise'
+  returning lead_credits_balance into v_remaining;
+
+  if v_remaining is null then
+    select plan_tier into v_plan from public.businesses where id = p_business_id;
+    return jsonb_build_object(
+      'charged', false,
+      'reason', case when v_plan is null then 'unknown_business' else 'no_credits' end,
+      'balance', 0
+    );
+  end if;
+
+  insert into public.lead_events (id, data)
+  values (
+    'lead_' || replace(gen_random_uuid()::text, '-', ''),
+    jsonb_build_object(
+      'businessId', p_business_id,
+      'leadType', 'broadcast_lead',
+      'city', coalesce(p_city, ''),
+      'category', coalesce(p_category, ''),
+      'buyerQuery', left(coalesce(p_buyer_query, ''), 500),
+      'source', 'buyer_request',
+      'chargedCredit', true
+    )
+  );
+
+  return jsonb_build_object('charged', true, 'balance', v_remaining);
+end;
+$$;
+
+-- Record a buyer request a shop could not receive. Only shops that are really
+-- out of credits get a row, one per shop and day, so a noisy client cannot
+-- inflate the upsell counter.
+create or replace function public.log_missed_lead(
+  p_business_id text,
+  p_city text default '',
+  p_category text default '',
+  p_buyer_query text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.businesses;
+  v_id text;
+  v_exists boolean;
+begin
+  if coalesce(p_business_id, '') = '' then
+    return jsonb_build_object('logged', false, 'reason', 'missing_business');
+  end if;
+  select * into v_row from public.businesses where id = p_business_id;
+  if not found then
+    return jsonb_build_object('logged', false, 'reason', 'unknown_business');
+  end if;
+  if v_row.lead_credits_balance > 0 then
+    return jsonb_build_object('logged', false, 'reason', 'has_credits');
+  end if;
+
+  v_id := 'missed_' || md5(p_business_id || '|' || current_date::text);
+  v_exists := exists (select 1 from public.missed_leads where id = v_id);
+
+  insert into public.missed_leads (id, data)
+  values (
+    v_id,
+    jsonb_build_object(
+      'businessId', p_business_id,
+      'city', coalesce(p_city, ''),
+      'category', coalesce(p_category, ''),
+      'buyerQuery', left(coalesce(p_buyer_query, ''), 500),
+      'reason', 'no_credits',
+      'status', 'new'
+    )
+  )
+  on conflict (id) do update
+  set data = public.missed_leads.data || jsonb_build_object(
+        'buyerQuery', excluded.data->>'buyerQuery',
+        'city', excluded.data->>'city',
+        'category', excluded.data->>'category'
+      ),
+      updated_at = now()
+  where public.missed_leads.data->>'status' = 'new';
+
+  -- One counter bump per shop and day, no matter how many buyers ask.
+  if not v_exists then
+    update public.businesses
+    set missed_leads_count = missed_leads_count + 1,
+        updated_at = now()
+    where id = p_business_id;
+  end if;
+
+  return jsonb_build_object('logged', true, 'id', v_id, 'duplicate', v_exists);
+end;
+$$;
+
+-- Turn a paid plan on. The webhook calls this through the service role; an
+-- admin can call it by hand for a bank transfer. `p_reference` makes it
+-- idempotent: the same payment can never extend a plan twice.
+create or replace function public.grant_plan(
+  p_business_id text,
+  p_tier text default 'top_verified',
+  p_days integer default 30,
+  p_provider text default '',
+  p_reference text default '',
+  p_amount numeric default 0,
+  p_interval text default 'monthly',
+  p_owner_uid text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_tier text;
+  v_days integer;
+  v_expiry timestamptz;
+  v_row public.businesses;
+  v_until_ms bigint;
+begin
+  v_tier := case when p_tier in ('free', 'top_verified', 'enterprise') then p_tier else 'top_verified' end;
+  v_days := greatest(1, least(coalesce(p_days, 30), 3660));
+
+  select * into v_row from public.businesses where id = p_business_id;
+  if not found then
+    return jsonb_build_object('ok', false, 'reason', 'unknown_business');
+  end if;
+  if coalesce(p_reference, '') <> ''
+     and exists (select 1 from public.payment_events where id = p_reference) then
+    return jsonb_build_object('ok', true, 'duplicate', true, 'tier', v_row.plan_tier);
+  end if;
+
+  v_expiry := greatest(coalesce(v_row.subscription_expires_at, now()), now())
+    + make_interval(days => v_days);
+  v_until_ms := (extract(epoch from v_expiry) * 1000)::bigint;
+
+  update public.businesses
+  set plan_tier = v_tier,
+      subscription_expires_at = v_expiry,
+      lead_credits_balance = case
+        when v_tier = 'free' then lead_credits_balance
+        else greatest(lead_credits_balance, 50)
+      end,
+      updated_at = now(),
+      data = data || jsonb_build_object(
+        'isTopVerified', v_tier <> 'free',
+        'top_verified', v_tier <> 'free',
+        'verified', true,
+        'verifiedBadge', v_tier <> 'free',
+        'tier1Verified', true,
+        'verification_level', case
+          when v_tier = 'free' then coalesce(data->>'verification_level', 'standard')
+          else 'tier1'
+        end,
+        'trust_status', 'verified',
+        'verifiedUntil', v_until_ms,
+        'verifiedSince', coalesce(nullif(data->>'verifiedSince', ''), now()::text),
+        'verificationSource', coalesce(nullif(data->>'verificationSource', ''), 'paid_plan'),
+        'planTier', v_tier
+      )
+  where id = p_business_id;
+
+  insert into public.subscriptions (id, data)
+  values (
+    'sub_' || md5(p_business_id || '|' || coalesce(p_reference, '') || '|' || now()::text),
+    jsonb_build_object(
+      'businessId', p_business_id,
+      'ownerUid', coalesce(nullif(p_owner_uid, ''), v_row.owner_uid),
+      'planTier', v_tier,
+      'status', 'active',
+      'provider', coalesce(p_provider, 'manual'),
+      'providerReference', coalesce(p_reference, ''),
+      'interval', coalesce(nullif(p_interval, ''), 'monthly'),
+      'amount', coalesce(p_amount, 0),
+      'currency', 'NGN',
+      'currentPeriodEndMs', v_until_ms
+    )
+  );
+
+  if coalesce(p_reference, '') <> '' then
+    insert into public.payment_events (id, data)
+    values (
+      p_reference,
+      jsonb_build_object(
+        'provider', coalesce(p_provider, 'manual'),
+        'eventType', 'plan_granted',
+        'reference', p_reference,
+        'status', 'success',
+        'amount', coalesce(p_amount, 0),
+        'businessId', p_business_id,
+        'planTier', v_tier
+      )
+    )
+    on conflict (id) do nothing;
+  end if;
+
+  return jsonb_build_object('ok', true, 'tier', v_tier, 'expiresAtMs', v_until_ms);
+end;
+$$;
+
+-- Expire paid plans without touching the free listing. Runs daily.
+create or replace function public.downgrade_expired_plans()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer := 0;
+begin
+  with expired as (
+    update public.businesses
+    set plan_tier = 'free',
+        updated_at = now(),
+        data = data || jsonb_build_object(
+          'isTopVerified', false,
+          'top_verified', false,
+          'verifiedBadge', false,
+          'planTier', 'free',
+          'trust_status', case
+            when coalesce(data->>'suspended', '') = 'true' then 'suspended'
+            else 'unverified'
+          end,
+          'planExpiredAt', now()::text
+        )
+    where plan_tier <> 'free'
+      and subscription_expires_at is not null
+      and subscription_expires_at < now()
+    returning id
+  )
+  select count(*) into v_count from expired;
+
+  -- `status` is generated from `data`, so only the document is written.
+  update public.subscriptions
+  set updated_at = now(),
+      data = data || jsonb_build_object('status', 'expired')
+  where status = 'active'
+    and current_period_end_ms > 0
+    and to_timestamp(current_period_end_ms / 1000.0) < now();
+
+  return v_count;
+end;
+$$;
+
+-- Queue the WhatsApp renewal reminders the founder used to send by hand: 7, 3
+-- and 1 day before a badge or a paid plan lapses. Deterministic ids keep the
+-- daily run idempotent.
+create or replace function public.queue_renewal_reminders()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer := 0;
+  v_days integer;
+  v_row record;
+begin
+  foreach v_days in array array[7, 3, 1] loop
+    for v_row in
+      select b.id, b.name, b.phone, b.whatsapp, b.plan_tier,
+             b.subscription_expires_at
+      from public.businesses b
+      where b.subscription_expires_at is not null
+        and b.subscription_expires_at::date = (current_date + v_days)
+        and coalesce(b.phone, '') <> ''
+    loop
+      insert into public.vendor_notifications (id, data)
+      values (
+        'renewal_' || md5(v_row.id || '|' || v_days::text || '|' || current_date::text),
+        jsonb_build_object(
+          'businessId', v_row.id,
+          'businessName', v_row.name,
+          'type', 'badge_renewal',
+          'status', 'queued',
+          'daysRemaining', v_days,
+          'planTier', v_row.plan_tier,
+          'expiresAtMs', (extract(epoch from v_row.subscription_expires_at) * 1000)::bigint,
+          'message', format(
+            'Hello %s, your SwiftFind %s expires in %s day(s). Your free listing stays live — renew to keep ★ Top Verified priority placement and unlimited urgent buyer broadcasts.',
+            v_row.name, case when v_row.plan_tier = 'free' then 'verified badge' else 'Top Verified plan' end, v_days
+          )
+        )
+      )
+      on conflict (id) do nothing;
+      if found then
+        v_count := v_count + 1;
+      end if;
+    end loop;
+  end loop;
+  return v_count;
+end;
+$$;
+
+-- Free shops get their three broadcast credits back at the start of each month.
+create or replace function public.reset_monthly_lead_credits()
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_count integer := 0;
+begin
+  update public.businesses
+  set lead_credits_balance = 3,
+      lead_credits_reset_at = now(),
+      updated_at = now()
+  where plan_tier = 'free'
+    and (lead_credits_reset_at is null or lead_credits_reset_at < date_trunc('month', now()));
+  get diagnostics v_count = row_count;
+  return v_count;
+end;
+$$;
+
+-- The founder's funnel, in one call: free signups -> Tier 1 verified -> leads
+-- received -> paid upgrades -> MRR.
+create or replace function public.platform_funnel_metrics()
+returns jsonb
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'total_listings', (select count(*) from public.businesses),
+    'claimed_shops', (select count(*) from public.businesses where claimed or owner_uid <> ''),
+    'tier1_verified', (select count(*) from public.businesses
+      where verification_level = 'tier1' or verified),
+    'top_verified', (select count(*) from public.businesses
+      where is_top_verified and (subscription_expires_at is null or subscription_expires_at > now())),
+    'paid_top_verified', (select count(*) from public.businesses where plan_tier = 'top_verified'),
+    'enterprise', (select count(*) from public.businesses where plan_tier = 'enterprise'),
+    'leads_30d', (select count(*) from public.lead_events
+      where created_at > now() - interval '30 days'
+        and lead_type in ('whatsapp_click', 'call_click', 'broadcast_lead')),
+    'broadcast_leads_30d', (select count(*) from public.lead_events
+      where created_at > now() - interval '30 days' and lead_type = 'broadcast_lead'),
+    'missed_leads_30d', (select count(*) from public.missed_leads
+      where created_at > now() - interval '30 days'),
+    'active_subscriptions', (select count(*) from public.subscriptions where status = 'active'),
+    'mrr_ngn', coalesce((
+      select sum(case when billing_interval = 'annual' then amount / 12 else amount end)
+      from public.subscriptions where status = 'active'
+    ), 0),
+    'claim_requests_pending', (select count(*) from public.claim_requests
+      where coalesce(data->>'status', 'pending') = 'pending')
+  );
+$$;
+
+revoke all on function public.consume_lead_credit(text, text, text, text) from public;
+revoke all on function public.log_missed_lead(text, text, text, text) from public;
+revoke all on function public.grant_plan(text, text, integer, text, text, numeric, text, text) from public;
+revoke all on function public.downgrade_expired_plans() from public;
+revoke all on function public.queue_renewal_reminders() from public;
+revoke all on function public.reset_monthly_lead_credits() from public;
+grant execute on function public.consume_lead_credit(text, text, text, text) to anon, authenticated;
+grant execute on function public.log_missed_lead(text, text, text, text) to anon, authenticated;
+grant execute on function public.platform_funnel_metrics() to anon, authenticated;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['lead_events', 'missed_leads', 'subscriptions', 'payment_events'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_admin_all', t);
+    execute format(
+      'create policy %I on public.%I for all using (public.is_admin()) with check (public.is_admin())',
+      t || '_admin_all', t
+    );
+  end loop;
+end;
+$$;
+
+grant insert on public.lead_events to anon, authenticated;
+
+-- Daily automation. Supabase ships pg_cron; when it is missing (a plain
+-- Postgres used for tests) the schedule is skipped instead of failing the paste.
+do $$
+begin
+  begin
+    create extension if not exists pg_cron;
+  exception when others then
+    raise notice 'pg_cron unavailable, skipping schedules: %', sqlerrm;
+  end;
+
+  if exists (select 1 from pg_extension where extname = 'pg_cron') then
+    perform cron.schedule('swiftfind-renewal-reminders', '15 4 * * *',
+      'select public.queue_renewal_reminders()');
+    perform cron.schedule('swiftfind-expire-plans', '45 4 * * *',
+      'select public.downgrade_expired_plans()');
+    perform cron.schedule('swiftfind-monthly-credits', '5 0 1 * *',
+      'select public.reset_monthly_lead_credits()');
+  end if;
+exception when others then
+  raise notice 'pg_cron scheduling skipped: %', sqlerrm;
+end;
+$$;
