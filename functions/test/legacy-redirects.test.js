@@ -57,3 +57,33 @@ test("the stub builder escapes its target and keeps the query string", async () 
   assert.match(home, /<meta http-equiv="refresh" content="0; url=https:\/\/swiftfindhq\.com\.ng\/"/);
   assert.match(home, /location\.replace\("https:\/\/swiftfindhq\.com\.ng\/" \+ location\.search \+ location\.hash\)/);
 });
+
+test("every stub directory has an entry point instead of a 301 to a 404", () => {
+  const routes = Object.keys(JSON.parse(read("data/legacy-redirects.json")).routes || {});
+  const liveRoutes = new Set(JSON.parse(read(".seo-pages.json")));
+  const parents = new Set(
+    routes.map((route) => path.posix.dirname(route.slice(1))).filter((parent) => parent && parent !== ".")
+  );
+  assert.ok(parents.size > 50, `expected stub directories, got ${parents.size}`);
+  for (const parent of parents) {
+    const file = path.join(repoRoot, parent, "index.html");
+    assert.ok(fs.existsSync(file), `${parent}/ needs an index.html`);
+    const html = fs.readFileSync(file, "utf8");
+    const route = liveRoutes.has(`/${parent}`) ? `/${parent}` : "/";
+    assert.ok(
+      html.includes(`location.replace("/?route=" + encodeURIComponent(target)`),
+      `${parent}/index.html must hand the route back to the app`
+    );
+    assert.ok(html.includes(`var target = ${JSON.stringify(route)}`), `${parent}/ index must restore ${route}`);
+    assert.ok(html.includes('content="noindex,follow"'), `${parent}/ index must stay out of the index`);
+    assert.ok(html.length < 1400, `${parent}/ index should stay lightweight`);
+  }
+});
+
+test("the directory entry stub escapes its route", async () => {
+  const module = await import(pathToFileURL(path.join(repoRoot, "scripts", "build-legacy-redirects.mjs")).href);
+  const hostile = module.spaBounceHtml(`/a"><script>alert(1)</script>`);
+  assert.ok(!hostile.includes("<script>alert(1)</script>"), "the route must be escaped");
+  assert.match(hostile, /&quot;/);
+  assert.match(module.spaBounceHtml("/lagos"), /var target = "\/lagos"/);
+});

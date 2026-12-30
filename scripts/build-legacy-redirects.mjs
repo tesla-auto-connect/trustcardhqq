@@ -49,6 +49,36 @@ export function redirectStubHtml(target) {
 `;
 }
 
+// A city directory that holds flat `<slug>.html` stubs makes GitHub Pages answer
+// `/lagos` with a 301 to `/lagos/`, and that directory has no index, so the link
+// lands on a 404. These parent stubs hand the route back to the SPA instead.
+export function spaBounceHtml(routePath) {
+  const target = routePath.startsWith("/") ? routePath : `/${routePath}`;
+  const scriptTarget = JSON.stringify(target).replace(/</g, "\\u003c");
+  const refreshUrl = `/?route=${encodeURIComponent(target)}`;
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SwiftFind HQ</title>
+  <link rel="canonical" href="${escapeHtml(ORIGIN + target)}" />
+  <meta name="robots" content="noindex,follow" />
+  <meta http-equiv="refresh" content="0; url=${escapeHtml(refreshUrl)}" />
+  <script>
+    (function () {
+      var target = ${scriptTarget} + window.location.search;
+      window.location.replace("/?route=" + encodeURIComponent(target) + window.location.hash);
+    })();
+  </script>
+</head>
+<body>
+  <p>Loading SwiftFind HQ… <a href="${escapeHtml(ORIGIN + target)}">Continue</a></p>
+</body>
+</html>
+`;
+}
+
 async function readJson(file, fallback) {
   try {
     return JSON.parse(await readFile(file, "utf8"));
@@ -61,6 +91,7 @@ async function main() {
   const manifest = await readJson(MANIFEST_PATH, { routes: {} });
   const routes = manifest.routes || {};
   const liveRoutes = new Set(await readJson(SEO_MANIFEST_PATH, []));
+  const parents = new Set();
   let written = 0;
   let skipped = 0;
   let redirected = 0;
@@ -78,9 +109,15 @@ async function main() {
     const targetFile = path.join(repoRoot, `${relative}.html`);
     await mkdir(path.dirname(targetFile), { recursive: true });
     await writeFile(targetFile, redirectStubHtml(safeTarget), "utf8");
+    const parent = path.posix.dirname(relative);
+    if (parent && parent !== ".") parents.add(parent);
     written += 1;
   }
-  console.log(`Wrote ${written} redirect stubs (${redirected} to a matching page, ${written - redirected} to the directory, ${skipped} skipped because the page is live again).`);
+  for (const parent of parents) {
+    const route = liveRoutes.has(`/${parent}`) ? `/${parent}` : "/";
+    await writeFile(path.join(repoRoot, parent, "index.html"), spaBounceHtml(route), "utf8");
+  }
+  console.log(`Wrote ${written} redirect stubs (${redirected} to a matching page, ${written - redirected} to the directory, ${skipped} skipped because the page is live again) and ${parents.size} directory entry points.`);
 }
 
 const invokedDirectly = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);

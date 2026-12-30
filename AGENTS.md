@@ -188,6 +188,25 @@ Firebase web SDK config already embedded in `owner.js`.
   `owner.js` change, and keep the `modulepreload` link in step. The `firebase.json`
   `Cache-Control: no-cache` rules for `.js`/`.html` only affect the Firebase host
   (`swiftfind-cacc3.web.app`); Pages ignores that config.
+- Pages' CDN answers a plain `/sw.js` or `/supabase/db.js` from its own cache for
+  up to four hours, so a code change under the same URL can stay invisible long
+  after the deploy. Ship the database layer under a versioned URL
+  (`import ... from "/supabase/db.js?v=N"` in `owner.js`) and register the worker
+  as `/sw.js?v=${SW_ASSET_VERSION}`; `sw.js` derives `CACHE_NAME` from that
+  version, so one bump in `owner.js` replaces the worker, its precache entry and
+  `index.html`'s `owner.js?v=N` together. `functions/test/directory-search.test.js`
+  asserts the import and the precache list name the same `db.js` URL.
+- `businesses.search_vector` is built with `to_tsvector('simple', ...)`, so
+  PostgREST has to parse the query with the same config:
+  `textSearch("search_vector", q, { type: "wfts", config: "simple" })`. Passing a
+  config that does not exist (for example `type: "websearch"`) fails with 42704
+  and the directory silently renders its empty state for every search.
+- `scripts/build-legacy-redirects.mjs` writes one flat stub per pruned route
+  (`lagos/pharmacy-patent-medicine.html`) plus a bounce `index.html` in every
+  directory it touches. Without that entry point Pages answers `/lagos` with a
+  301 to `/lagos/` and then a 404, because the directory holds only stub files.
+  The bounce hands the route to the SPA as `/?route=/lagos`, which
+  `restoreSpaFallbackPath()` turns back into a path.
 - Directory listings are cached in `localStorage` as JSON, so a Firestore
   Timestamp comes back as `{ seconds, nanoseconds }`. `ledgerMillis()` in
   `owner.js` and `app.js` understands that shape; anything that compares
