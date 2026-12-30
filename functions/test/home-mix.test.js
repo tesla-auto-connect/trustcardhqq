@@ -107,7 +107,7 @@ test("the mix degrades cleanly when Nigeria or the rest of Africa runs out", () 
 test("only the unscoped homepage feed is mixed; a country, city or search stays exact", () => {
   const db = read("supabase/db.js");
   const page = db.slice(db.indexOf("export async function fetchBusinessPage"), db.indexOf("export async function fetchBusinessPage") + 2000);
-  assert.match(page, /if \(!String\(search\)\.trim\(\) && !country && !city && !state && !category && !categoryList\.length\) \{/);
+  assert.match(page, /if \(!String\(search\)\.trim\(\) && !keyword && !country && !city && !state && !category && !categoryList\.length\) \{/);
   assert.match(page, /return fetchMixedBusinessPage\(\{ offset, pageSize \}\);/);
   const mixed = db.slice(db.indexOf("async function fetchMixedBusinessPage"), db.indexOf("// Exact database-wide counters"));
   assert.match(mixed, /countBusinessRows\(builder => withContactNumber\(builder\.eq\("country", HOME_MIX_COUNTRY\)\)\)/);

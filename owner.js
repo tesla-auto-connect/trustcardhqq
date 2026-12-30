@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=8";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=9";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "31";
+const SW_ASSET_VERSION = "32";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1288,10 +1288,11 @@ async function matchBuyerRequestVendors({ city, category = "", requestDetails = 
       return [];
     }
   };
-  // The full-text pass can surface a matching shop that sits beyond the first
-  // page of the city, so it runs alongside the plain city page.
+  // A keyword pass can surface a matching shop that sits beyond the first page
+  // of the city, so it runs alongside the plain city page.
+  const keywordNeed = buyerRequestKeywordTerms(need).slice(0, 3).join(" ");
   const [keywordRows, cityRows] = await Promise.all([
-    need ? loadRows({ search: need }) : Promise.resolve([]),
+    keywordNeed ? loadRows({ keyword: keywordNeed }) : Promise.resolve([]),
     loadRows({})
   ]);
   return rankBuyerRequestVendors({ keywordRows, cityRows, city, category, requestDetails: need });

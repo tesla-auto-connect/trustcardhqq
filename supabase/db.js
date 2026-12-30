@@ -540,9 +540,20 @@ function cityFilterPattern(city) {
   return String(city || "").replace(/[%,()*"\\]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", categories = [], offset = 0, pageSize = 24 } = {}) {
+// A buyer types "wedding cake delivered", the shop is called "KNL cakes": the
+// simple dictionary keeps "cakes" and "cake" apart, so a keyword pass ORs the
+// terms across the columns a buyer can recognise instead of full-text search.
+function keywordFilterExpression(keyword) {
+  const terms = (String(keyword || "").toLowerCase().match(/[a-z0-9]{4,}/g) || []).slice(0, 3);
+  if (!terms[0]) return "";
+  return terms
+    .flatMap(term => ["name", "category", "description"].map(column => `${column}.ilike.%${term}%`))
+    .join(",");
+}
+
+export async function fetchBusinessPage({ search = "", keyword = "", country = "", city = "", state = "", category = "", categories = [], offset = 0, pageSize = 24 } = {}) {
   const categoryList = (Array.isArray(categories) ? categories : []).map(String).filter(Boolean);
-  if (!String(search).trim() && !country && !city && !state && !category && !categoryList.length) {
+  if (!String(search).trim() && !keyword && !country && !city && !state && !category && !categoryList.length) {
     return fetchMixedBusinessPage({ offset, pageSize });
   }
   let builder = withContactNumber(
@@ -556,6 +567,8 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
   }
   if (category) builder = builder.eq("category", category);
   if (categoryList.length) builder = builder.in("category", categoryList);
+  const keywordFilter = keywordFilterExpression(keyword);
+  if (keywordFilter) builder = builder.or(keywordFilter);
   if (search) {
     const safe = String(search).replace(/[%,()]/g, " ").trim();
     // search_vector is built with to_tsvector('simple', ...) in schema.sql, so the
