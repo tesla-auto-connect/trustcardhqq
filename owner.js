@@ -235,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "34";
+const SW_ASSET_VERSION = "35";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -4774,6 +4774,8 @@ function syncDirectoryListing(businessId, data, { render = true } = {}) {
   });
   firebaseBusinesses = merge(firebaseBusinesses);
   additionalBusinesses = merge(additionalBusinesses);
+  // A card rendered from the offline feed still has to flip without a reload.
+  staticDirectoryFeed = merge(staticDirectoryFeed);
   if (sharedBusiness?.id === businessId) {
     sharedBusiness = { ...sharedBusiness, ...data, id: businessId };
     touched = true;
@@ -7128,7 +7130,7 @@ function listingWhatsAppControls(business) {
   if (!business?.id) return "";
   const canChat = Boolean(listingWhatsAppNumber(business));
   const id = escapeHtml(business.id);
-  if (isAdmin()) {
+  if (isAuthorizedAdmin(currentUser)) {
     return `<button type="button" data-whatsapp-admin="${canChat ? "off" : "on"}" data-business-id="${id}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-50">${canChat ? "Mark WhatsApp Not Working" : "Mark WhatsApp Working"}</button>`;
   }
   if (!canChat) return "";
@@ -7148,7 +7150,7 @@ function whatsappReporterToken() {
 }
 
 window.setShopWhatsAppWorking = async (businessId, working) => {
-  if (!businessId || !isAdmin()) return;
+  if (!businessId || !isAuthorizedAdmin(currentUser)) return;
   const patch = { hasWhatsApp: Boolean(working), whatsappStatus: working ? "active" : "not_working" };
   try {
     await updateDoc(doc(db, "businesses", businessId), {
@@ -7173,8 +7175,8 @@ window.reportShopWhatsApp = async (businessId) => {
   try {
     const result = await reportWhatsAppNotWorking(businessId, currentUser?.uid || whatsappReporterToken());
     const flipped = result?.flipped === true;
-    // The reporter's own card flips immediately; the site-wide flip lands on the
-    // second distinct report, for the owner, or for an admin.
+    // The reporter's own sheet flips at once; the stored flag (and so every card)
+    // changes on the second distinct report, for the owner, or for an admin.
     syncDirectoryListing(businessId, { hasWhatsApp: false, whatsappStatus: "reported_not_working" });
     showToast(
       flipped ? "Switched to Call Business" : "Thanks — Report Received",

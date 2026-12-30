@@ -127,6 +127,8 @@ test("the browser writes and reads the flag through one audited path", () => {
   assert.match(owner, /whatsappStatus: working \? "active" : "not_working"/);
   assert.match(owner, /data-whatsapp-admin="\$\{canChat \? "off" : "on"\}"/);
   assert.match(owner, /data-whatsapp-report="true"/);
+  assert.doesNotMatch(owner, /isAdmin\(/, "owner.js guards admin work with isAuthorizedAdmin(currentUser)");
+  assert.match(owner, /if \(isAuthorizedAdmin\(currentUser\)\) \{\s*return `<button type="button" data-whatsapp-admin/);
   assert.match(dbLayer, /export async function reportWhatsAppNotWorking\(businessId, reporter = ""\)/);
   assert.match(dbLayer, /supabase\.rpc\("report_whatsapp_not_working"/);
 });

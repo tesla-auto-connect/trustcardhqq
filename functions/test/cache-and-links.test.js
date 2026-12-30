@@ -17,7 +17,8 @@ function ownerSlice(startMarker, endMarker) {
 
 test("the service worker is versioned, network-first for the shell and takes over at once", () => {
   const sw = read("sw.js");
-  assert.match(sw, /const SW_VERSION = new URL\(self\.location\.href\)\.searchParams\.get\("v"\) \|\| "34";/, "the unversioned fallback matches the current asset version");
+  const assetVersion = /const SW_ASSET_VERSION = "(\d+)";/.exec(read("owner.js"))[1];
+  assert.match(sw, new RegExp(`const SW_VERSION = new URL\\(self\\.location\\.href\\)\\.searchParams\\.get\\("v"\\) \\|\\| "${assetVersion}";`), "the unversioned fallback matches the current asset version");
   assert.match(sw, /const CACHE_NAME = `swiftfind-shell-v\$\{SW_VERSION\}`;/);
   assert.match(sw, /self\.skipWaiting\(\)/, "a new worker activates without waiting for every tab to close");
   assert.match(sw, /self\.clients\.claim\(\)/, "the new worker claims the open tabs");

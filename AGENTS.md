@@ -164,8 +164,9 @@ Firebase web SDK config already embedded in `owner.js`.
   "Report No WhatsApp" → `public.report_whatsapp_not_working(p_business_id,
   p_reporter)`, a SECURITY DEFINER RPC granted to `anon`; it records the reporter
   in `whatsapp_reports` and flips the listing on the second distinct report, for
-  the owner, or for an admin. The reporter's own card flips immediately through
-  `syncDirectoryListing`. `scripts/audit-whatsapp-flags.mjs` (daily workflow
+  the owner, or for an admin. The reporter's own sheet flips at once through
+  `syncDirectoryListing`; the cards follow the stored flag on their next read,
+  because a card rendered in server mode shows the Supabase row, not the guess. `scripts/audit-whatsapp-flags.mjs` (daily workflow
   `audit-whatsapp.yml`) re-validates every row and rewrites `data.hasWhatsApp`.
 - The trust ledger (status — Active Verified / Unverified · Proceed with
   Caution / Suspended · Do Not Pay — verified-since date and badge countdown) is
