@@ -376,6 +376,27 @@ Firebase web SDK config already embedded in `owner.js`.
   pruned slug that regains listings (or a city that gains landing pages) cannot
   sit in both the sitemap and the stub manifest. The sitemap workflow runs it
   right after `build-sitemap.mjs` for that reason.
+- `scripts/build-sitemap.mjs` reads the publishable key, so it can be re-run any
+  time to prove the committed `sitemap.xml` / `data/listings.json` match live
+  Supabase: a clean run must leave both files byte-identical except
+  `generatedAt`. Anything else means the deployed artifacts are stale.
+- `scripts/migrate-to-supabase.js` upserts with `resolution=merge-duplicates`, so
+  re-running it against a `data/listings.json` that was already generated from
+  Supabase replaces each `data` document with the public feed — which drops
+  `outreachStatus` and `createdAt`, resetting `outreach_status` to `uncontacted`
+  and rewriting `created_at`. It is a one-time bootstrap: check
+  `select count(*) from public.businesses` before running it again.
+- DDL and verification go over the pooler with `SUPABASE_DB_PASSWORD`
+  (psycopg2/psql at `aws-0-eu-west-1.pooler.supabase.com:5432`, user
+  `postgres.<project-ref>`). The `sb_secret_…` key kept in a local `.env` is not
+  registered with the project and every PostgREST call with it returns 401
+  `Unregistered API key`; privileged writes must come from the GitHub Actions
+  secret or the Edge Function environment.
+- `supabase/schema.sql` is fully idempotent (`create table/index if not exists`,
+  `create or replace function`, `drop policy if exists` before each
+  `create policy`), so re-running it on the live database is the supported way to
+  confirm all 17 tables, 28 policies, generated columns and the `apply_db_ops` /
+  `platform_buyer_totals` RPCs are present.
 - The vendor share kit (`copyWhatsAppTrustPitch`, `downloadVerifiedStatusCard`,
   `downloadBusinessTrustCard`) builds the WhatsApp bio and the 1080×1920 Trust
   Card in-browser with canvas + `/vendor/qrcode.js`; `businessVerificationUrl`
