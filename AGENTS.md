@@ -211,6 +211,21 @@ Firebase web SDK config already embedded in `owner.js`.
   Timestamp comes back as `{ seconds, nanoseconds }`. `ledgerMillis()` in
   `owner.js` and `app.js` understands that shape; anything that compares
   `verifiedUntil` directly will read a live badge as expired.
+- `renderBusinessEmblem()` in `owner.js` is the only avatar renderer: cards pass
+  `{ size: "md" }` and the `/business/<slug>` profile passes `"lg"`. Without a
+  logo it stacks a white sprite icon (`#emblem-*` in `index.html`) over the
+  business initials on a gradient from `EMBLEM_TONES`; the tone is
+  `hash(category) + hash(name)`, so a shop keeps its colour and neighbours
+  differ. Every entry in `CATEGORIES` needs an icon in `CATEGORY_EMBLEM_ICONS`
+  and loose imported labels fall back through `EMBLEM_ICON_RULES`;
+  `functions/test/business-emblem.test.js` fails when a category has no sprite
+  symbol or a palette colour drops below 4.5:1 against white.
+- A business logo lives in the `logo` field, which the gateway already allows
+  owners to write (`OWNER_PROFILE_FIELDS`). Owners upload a square 256px WebP
+  data URL or paste an https link in My Dashboard; `businessLogoSrc()` renders
+  only `https://` links and raster `data:image/...` payloads, so `javascript:`,
+  plain `http:` and SVG data URLs never reach an `img src`. No Supabase Storage
+  bucket is involved, so publishing a logo never needs a function redeploy.
 - The gold badge, amber ring and claim button on a directory card share one
   `cardVerified` flag, and `app.js` uses `appVerifiedLevel()`/`appTrustState()`
   mirroring `businessVerificationLevel()`, so no verified shop can render

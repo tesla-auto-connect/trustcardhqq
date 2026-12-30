@@ -34,8 +34,7 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
 
 test("the card header shows initials, name, verified badge and category pill", () => {
   const card = cardSource();
-  assert.match(card, /businessAvatarTone\(b\.name\)/);
-  assert.match(card, /businessInitials\(b\.name\)/);
+  assert.match(card, /renderBusinessEmblem\(b, \{ size: isProfileRoute \? "lg" : "md" \}\)/);
   assert.match(card, /<h3 class="text-base font-extrabold[^"]*"><a href="\$\{profileHref\}"/);
   assert.match(card, /gold-badge[\s\S]*?use href="#icon-verified"[\s\S]*?verificationTypeBadgeLabel\(b\)/);
   assert.match(card, /uppercase tracking-wide text-slate-600">\$\{escapeHtml\(b\.category\)\}/);
@@ -79,19 +78,32 @@ test("the cards still track WhatsApp and call engagement", () => {
   assert.match(handler, /listingWhatsAppUrl\(business\)/);
 });
 
-test("initials and avatar tones come from the real helpers", () => {
+test("initials and emblem tones come from the real helpers", () => {
   const owner = read("owner.js");
-  const start = owner.indexOf("const AVATAR_TONES");
-  const end = owner.indexOf("\n}\n", owner.indexOf("function businessAvatarTone")) + 2;
-  assert.ok(start > 0 && end > start, "the avatar helpers moved; update this test");
-  const helpers = new Function(`${owner.slice(start, end)}\nreturn { businessInitials, businessAvatarTone, AVATAR_TONES };`)();
+  const start = owner.indexOf("const EMBLEM_TONES");
+  const emblemStart = owner.indexOf("function renderBusinessEmblem");
+  const end = owner.indexOf("\n}\n", emblemStart) + 3;
+  assert.ok(start > 0 && end > start, "the emblem helpers moved; update this test");
+  const helpers = new Function(`
+    const escapeHtml = value => String(value ?? "").replace(/[<>&'"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&#39;", '"': "&quot;" }[c]));
+    ${owner.slice(start, end)}
+    return { businessInitials, businessEmblemTone, renderBusinessEmblem, emblemIconName, EMBLEM_TONES };
+  `)();
 
   assert.equal(helpers.businessInitials("ShopRite Lagos"), "SL");
   assert.equal(helpers.businessInitials("Kola"), "K");
   assert.equal(helpers.businessInitials("   "), "?");
   assert.equal(helpers.businessInitials("7 Stars Motors"), "7S");
-  assert.ok(helpers.AVATAR_TONES.includes(helpers.businessAvatarTone("ShopRite Lagos")));
-  assert.equal(helpers.businessAvatarTone("ShopRite Lagos"), helpers.businessAvatarTone("ShopRite Lagos"));
-  const tones = new Set(["ShopRite", "Spar", "Kola", "Ada", "Bola", "Chidi"].map(helpers.businessAvatarTone));
-  assert.ok(tones.size > 1, "avatar tones should vary between shops");
+  const tone = helpers.businessEmblemTone({ name: "ShopRite Lagos", category: "Supermarket & Provisions" });
+  assert.ok(helpers.EMBLEM_TONES.includes(tone));
+  assert.deepEqual(
+    tone,
+    helpers.businessEmblemTone({ name: "ShopRite Lagos", category: "Supermarket & Provisions" })
+  );
+  const tones = new Set(
+    ["ShopRite", "Spar", "Kola", "Ada", "Bola", "Chidi"].map(name => helpers.businessEmblemTone({ name }))
+  );
+  assert.ok(tones.size > 1, "emblem tones should vary between shops");
+  assert.equal(helpers.emblemIconName("Pharmacy & Patent Medicine"), "cross");
+  assert.equal(helpers.emblemIconName("Something Unknown"), "storefront");
 });

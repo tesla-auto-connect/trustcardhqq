@@ -182,6 +182,7 @@ let currentUser = null;
 setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
 let firebaseBusinesses = [];
 let uploadedPhotoBase64 = "";
+let uploadedLogoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
 let lastVisibleBusinessDoc = null;
 let lastLegacyBusinessDoc = null;
@@ -193,7 +194,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "15";
+const SW_ASSET_VERSION = "16";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -298,14 +299,97 @@ function verificationTypeBadgeLabel(business) {
   return verificationTypeOf(business) === VERIFICATION_TYPES.CAC ? "CAC Verified" : "Shop Verified";
 }
 
-const AVATAR_TONES = [
-  "bg-blue-100 text-blue-800",
-  "bg-emerald-100 text-emerald-800",
-  "bg-amber-100 text-amber-900",
-  "bg-violet-100 text-violet-800",
-  "bg-rose-100 text-rose-800",
-  "bg-cyan-100 text-cyan-900"
+// Brand emblems carry the colour, so neighbouring cards never share a tone.
+const EMBLEM_TONES = [
+  { from: "#c2410c", to: "#9a3412" },
+  { from: "#047857", to: "#065f46" },
+  { from: "#4338ca", to: "#3730a3" },
+  { from: "#0f766e", to: "#115e59" },
+  { from: "#b45309", to: "#92400e" },
+  { from: "#7e22ce", to: "#6b21a8" },
+  { from: "#be123c", to: "#9f1239" },
+  { from: "#1d4ed8", to: "#1e3a8a" },
+  { from: "#4d7c0f", to: "#3f6212" },
+  { from: "#0e7490", to: "#155e75" }
 ];
+
+const CATEGORY_EMBLEM_ICONS = {
+  "Restaurants & Food": "utensils",
+  "Catering & Event Planning": "utensils",
+  "Supermarket & Provisions": "basket",
+  "Pharmacy & Patent Medicine": "cross",
+  "Auto Mechanic & Rewire": "wrench",
+  "Auto Spare Parts & Accessories": "cog",
+  "Electricals & Solar Installation": "bolt",
+  "Generator Repair & Servicing": "bolt",
+  "Solar & Inverter Sales": "sun",
+  "Building Materials & Plumbing": "droplet",
+  "Borehole Drilling & Water Treatment": "droplet",
+  "Phone & Laptop Repairs": "device",
+  "Electronics & Gadgets": "chip",
+  "Fashion Designer & Tailor": "needle",
+  "Hair Salon & Barbing": "scissors",
+  "Welding & Metal Fabrication": "flame",
+  "Carpentry & Furniture Making": "hammer",
+  "Aluminum & Glass Works": "frame",
+  "POP & Interior Decoration": "roller",
+  "Tiles & Marble Installation": "grid",
+  "Logistics, Dispatch & Haulage": "truck",
+  "AC & Refrigerator Technician": "snowflake",
+  "Printing Press & Branding": "printer",
+  "POS & Mobile Money Agent": "cash",
+  "Agro-Allied & Poultry": "leaf",
+  "Real Estate & Property Agent": "home",
+  "Graphic Design & Web Development": "code",
+  "Photography & Videography": "camera",
+  "Makeup Artist & Gele": "brush",
+  "Shoe Making & Leather Works": "shoe",
+  "Laundry & Dry Cleaning": "shirt",
+  "Car Wash & Detailing": "car",
+  "Vulcanizer & Tire Alignment": "tire",
+  "Security & CCTV Installation": "shield"
+};
+
+// Imported listings carry looser category strings than the dashboard dropdown.
+const EMBLEM_ICON_RULES = [
+  [/pharmac|patent|chemist|clinic|health|medical/i, "cross"],
+  [/restaurant|food|buka|eatery|kitchen|cater/i, "utensils"],
+  [/supermarket|provision|grocery|market|store/i, "basket"],
+  [/mechanic|auto\s*repair|panel\s*beat/i, "wrench"],
+  [/spare\s*part|accessor/i, "cog"],
+  [/vulcan|tyre|tire/i, "tire"],
+  [/car\s*wash|detailing/i, "car"],
+  [/solar|inverter/i, "sun"],
+  [/electrical|generator|electric/i, "bolt"],
+  [/plumb|borehole|water|pipe/i, "droplet"],
+  [/phone|laptop|device|repair/i, "device"],
+  [/electronic|gadget/i, "chip"],
+  [/tailor|fashion|sew/i, "needle"],
+  [/hair|salon|barb|groom/i, "scissors"],
+  [/weld|metal|fabricat/i, "flame"],
+  [/carpent|furniture|wood/i, "hammer"],
+  [/alumin|glass/i, "frame"],
+  [/interior|paint|pop\b|decor/i, "roller"],
+  [/tile|marble/i, "grid"],
+  [/logistic|dispatch|haul|transport/i, "truck"],
+  [/refrigerat|air\s*condition|ac\b|cool/i, "snowflake"],
+  [/print|branding/i, "printer"],
+  [/pos\b|mobile\s*money|agent\s*bank/i, "cash"],
+  [/agro|poultry|farm/i, "leaf"],
+  [/real\s*estate|property|propert/i, "home"],
+  [/web|design|graphic|software/i, "code"],
+  [/photo|video|camera/i, "camera"],
+  [/makeup|make-up|gele|beauty/i, "brush"],
+  [/shoe|leather|bag/i, "shoe"],
+  [/laundry|dry\s*clean|wash\s*and\s*iron/i, "shirt"],
+  [/security|cctv|camera\s*install/i, "shield"]
+];
+
+const EMBLEM_SIZES = {
+  sm: { box: "h-9 w-9 rounded-xl", icon: "h-3.5 w-3.5", text: "text-[9px]" },
+  md: { box: "h-11 w-11 rounded-2xl", icon: "h-4 w-4", text: "text-[10px]" },
+  lg: { box: "h-16 w-16 rounded-[1.25rem]", icon: "h-6 w-6", text: "text-sm" }
+};
 
 function businessInitials(name) {
   const words = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -313,11 +397,48 @@ function businessInitials(name) {
   return /[a-z0-9]/i.test(letters) ? letters.toUpperCase() : "?";
 }
 
-// Stable colour per shop so the grid never looks flat but a card keeps its tone.
-function businessAvatarTone(name) {
+function stableHash(value) {
   let hash = 0;
-  for (const character of String(name || "")) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
-  return AVATAR_TONES[hash % AVATAR_TONES.length];
+  for (const character of String(value || "")) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  return hash;
+}
+
+// Same shop always lands on the same emblem, and a category spreads its shops
+// across the palette instead of stacking one colour in the grid.
+function emblemIconName(category) {
+  const label = String(category || "").trim();
+  if (CATEGORY_EMBLEM_ICONS[label]) return CATEGORY_EMBLEM_ICONS[label];
+  const rule = EMBLEM_ICON_RULES.find(([pattern]) => pattern.test(label));
+  return rule ? rule[1] : "storefront";
+}
+
+function businessEmblemTone(business) {
+  const category = String(business?.category || "");
+  const name = String(business?.name || "");
+  return EMBLEM_TONES[(stableHash(category) + stableHash(name)) % EMBLEM_TONES.length];
+}
+
+// Owners may upload (data URL) or paste a logo. Anything but https or a real
+// image payload would land in an `img src`, so it is dropped.
+function businessLogoSrc(business) {
+  const raw = String(business?.logo || business?.logoUrl || "").trim();
+  if (!raw || raw.length > 400000) return "";
+  if (/^https:\/\/[^\s"'<>()]+$/i.test(raw)) return raw;
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[a-z0-9+/=]+$/i.test(raw)) return raw;
+  return "";
+}
+
+function renderBusinessEmblem(business, options = {}) {
+  const size = EMBLEM_SIZES[options.size] || EMBLEM_SIZES.md;
+  const name = String(business?.name || "");
+  const className = options.className ? ` ${options.className}` : "";
+  const logo = businessLogoSrc(business);
+  if (logo) {
+    return `<span class="relative flex ${size.box} shrink-0 overflow-hidden bg-white ring-1 ring-slate-200${className}" aria-hidden="true"><img src="${escapeHtml(logo)}" alt="" class="h-full w-full object-cover" loading="lazy" decoding="async" /></span>`;
+  }
+  const tone = businessEmblemTone(business);
+  const icon = emblemIconName(business?.category);
+  return `<span class="relative flex ${size.box} shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden text-white shadow-sm${className}" style="background-image:linear-gradient(145deg, ${tone.from}, ${tone.to})" aria-hidden="true"><svg class="${size.icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${icon}"></use></svg><span class="${size.text} font-extrabold uppercase leading-none tracking-wide">${escapeHtml(businessInitials(name))}</span></span>`;
 }
 
 function hasValidWhatsApp(business) {
@@ -2309,6 +2430,10 @@ async function loadUserDashboard() {
         const input = document.getElementById(elementId);
         if (input) input.value = b[field] || "";
       });
+    uploadedLogoBase64 = businessLogoSrc(b);
+    const logoUrlInput = document.getElementById("biz-logo-url");
+    if (logoUrlInput) logoUrlInput.value = /^https:\/\//i.test(uploadedLogoBase64) ? uploadedLogoBase64 : "";
+    refreshBrandEmblemPreview();
     if (b.photo) {
       uploadedPhotoBase64 = b.photo;
       const img = document.getElementById("photo-preview");
@@ -2665,6 +2790,89 @@ window.incrementBusinessInquiry = async (businessId) => {
   }).catch(error => console.warn("Could not record buyer inquiry:", error.message));
 };
 
+const LOGO_MAX_FILE_BYTES = 2 * 1024 * 1024;
+const LOGO_SIZE_PX = 256;
+
+function setLogoNote(message) {
+  const note = document.getElementById("biz-logo-note");
+  if (note) note.textContent = message;
+}
+
+window.refreshBrandEmblemPreview = () => {
+  const host = document.getElementById("biz-logo-preview");
+  if (!host) return;
+  const name = document.getElementById("biz-name")?.value.trim() || "";
+  const category = document.getElementById("biz-category")?.value || "";
+  host.innerHTML = renderBusinessEmblem(
+    { name: name || "Your Business", category, logo: uploadedLogoBase64 },
+    { size: "lg" }
+  );
+};
+
+// Logos render at 44px on a card and 64px on the profile, so a square 256px
+// crop keeps them sharp without bloating the row.
+window.handleLogoUpload = (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!/^image\/(png|jpe?g|webp)$/i.test(file.type)) {
+    event.target.value = "";
+    setLogoNote("Use a PNG, JPG or WebP image.");
+    return;
+  }
+  if (file.size > LOGO_MAX_FILE_BYTES) {
+    event.target.value = "";
+    setLogoNote("That file is over 2 MB. Please pick a smaller image.");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = (loadEvent) => {
+    const image = new Image();
+    image.onload = () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = LOGO_SIZE_PX;
+      const context = canvas.getContext("2d");
+      const scale = Math.max(LOGO_SIZE_PX / image.width, LOGO_SIZE_PX / image.height);
+      const width = image.width * scale;
+      const height = image.height * scale;
+      context.drawImage(image, (LOGO_SIZE_PX - width) / 2, (LOGO_SIZE_PX - height) / 2, width, height);
+      uploadedLogoBase64 = canvas.toDataURL("image/webp", 0.85);
+      const urlInput = document.getElementById("biz-logo-url");
+      if (urlInput) urlInput.value = "";
+      setLogoNote("Logo ready. Save your profile to publish it on your card.");
+      refreshBrandEmblemPreview();
+    };
+    image.onerror = () => setLogoNote("That image could not be read. Try a different file.");
+    image.src = loadEvent.target.result;
+  };
+  reader.readAsDataURL(file);
+};
+
+window.handleLogoUrlChange = (input) => {
+  const value = String(input?.value || "").trim();
+  if (!value) return;
+  const safe = businessLogoSrc({ logo: value });
+  if (!safe) {
+    input.value = "";
+    setLogoNote("Use an https:// image link or upload a file.");
+    return;
+  }
+  uploadedLogoBase64 = safe;
+  const fileInput = document.getElementById("biz-logo");
+  if (fileInput) fileInput.value = "";
+  setLogoNote("Logo link saved. Save your profile to publish it on your card.");
+  refreshBrandEmblemPreview();
+};
+
+window.clearBusinessLogo = () => {
+  uploadedLogoBase64 = "";
+  const fileInput = document.getElementById("biz-logo");
+  const urlInput = document.getElementById("biz-logo-url");
+  if (fileInput) fileInput.value = "";
+  if (urlInput) urlInput.value = "";
+  setLogoNote("Removed. Your card will show your generated brand emblem.");
+  refreshBrandEmblemPreview();
+};
+
 window.handlePhotoPreview = (e) => {
   const file = e.target.files[0];
   if (!file) return;
@@ -2827,7 +3035,8 @@ function readBusinessFormValues() {
     websiteUrl: document.getElementById("biz-website-url")?.value.trim() || "",
     instagramUrl: document.getElementById("biz-instagram-url")?.value.trim() || "",
     facebookUrl: document.getElementById("biz-facebook-url")?.value.trim() || "",
-    photo: uploadedPhotoBase64
+    photo: uploadedPhotoBase64,
+    logo: uploadedLogoBase64
   };
 }
 
@@ -3982,7 +4191,7 @@ window.renderLiveDirectory = () => {
       ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="h-40 w-full shrink-0 object-cover" />` : ''}
       <div class="flex flex-1 flex-col gap-3 p-5">
         <div class="flex items-start gap-3">
-          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-sm font-extrabold ${businessAvatarTone(b.name)}" aria-hidden="true">${escapeHtml(businessInitials(b.name))}</span>
+          ${renderBusinessEmblem(b, { size: isProfileRoute ? "lg" : "md" })}
           <div class="min-w-0 flex-1">
             <div class="flex items-start justify-between gap-2">
               <h3 class="text-base font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-blue-700">${escapeHtml(b.name)}</a></h3>
