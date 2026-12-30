@@ -351,14 +351,48 @@ async function main() {
     previousRoutes = [];
   }
   const currentRoutes = new Set(seoPages.map((page) => page.path));
-  for (const route of previousRoutes) {
-    if (!currentRoutes.has(route)) await removeSeoPage(route);
-  }
+  const removedRoutes = previousRoutes.filter((route) => !currentRoutes.has(route));
+  for (const route of removedRoutes) await removeSeoPage(route);
+  await registerRetiredRoutes(removedRoutes, currentRoutes);
   for (const page of seoPages) {
     await writeSeoPage(page);
   }
   await writeFile(manifestPath, `${JSON.stringify([...currentRoutes].sort(), null, 2)}\n`, "utf8");
   console.log(`Wrote sitemap.xml with ${urlCount} URLs from ${businesses.length} businesses, ${businessPages.length} business SEO pages, ${landingPages.length} landing SEO pages, ${feedCount} static feed listings and refreshed robots.txt.`);
+}
+
+// A page whose last shop lost its number disappears from the sitemap. Left
+// alone, GitHub Pages would answer 404 for every inbound link, so the route is
+// recorded in the legacy manifest and build-legacy-redirects.mjs turns it into a
+// stub that points at the nearest live page.
+async function registerRetiredRoutes(removedRoutes, currentRoutes) {
+  if (!removedRoutes.length) return;
+  const manifestPath = path.join(repoRoot, "data", "legacy-redirects.json");
+  let manifest = { routes: {} };
+  try {
+    manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  } catch {
+    manifest = { routes: {} };
+  }
+  const routes = manifest.routes || {};
+  let added = 0;
+  for (const route of removedRoutes) {
+    if (routes[route]) continue;
+    routes[route] = nearestLiveRoute(route, currentRoutes);
+    added += 1;
+  }
+  if (!added) return;
+  await writeFile(manifestPath, `${JSON.stringify({ count: Object.keys(routes).length, routes }, null, 2)}\n`, "utf8");
+  console.log(`Recorded ${added} retired route${added === 1 ? "" : "s"} for redirect stubs.`);
+}
+
+function nearestLiveRoute(route, currentRoutes) {
+  const segments = String(route || "").split("/").filter(Boolean);
+  for (let length = segments.length - 1; length > 0; length -= 1) {
+    const candidate = `/${segments.slice(0, length).join("/")}`;
+    if (currentRoutes.has(candidate)) return candidate;
+  }
+  return "/";
 }
 
 main().catch((error) => {
