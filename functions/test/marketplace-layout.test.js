@@ -69,6 +69,12 @@ test("the location picker is dynamic and defaults to All Nigeria", () => {
   assert.match(owner, /if \(current && countries\.has\(current\)\) countrySelect\.value = current;\n  populateLocationOptions\(\);/);
   assert.match(owner, /hubSelect\.classList\.toggle\("hidden", !country \|\| cities\.size === 0\);\n  populateLocationOptions\(\);/);
   assert.match(owner, /applyDirectoryRoute\(parseDirectoryRoute\(\)\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
+  // a deep link such as /onitsha must survive the option rebuild
+  assert.match(
+    owner,
+    /select\.value = "";\n  \}\n  \/\/ The rebuild resets the pill[\s\S]*?window\.syncLocationFilterFromRoute\?\.\(\);/,
+    "populateLocationOptions re-applies the routed city"
+  );
 });
 
 test("the home grid is four category tiles per row on the off-white page", () => {
