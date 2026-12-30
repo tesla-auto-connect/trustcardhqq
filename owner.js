@@ -2222,7 +2222,7 @@ initializeDirectoryRouting();
     return {
       search: String(document.getElementById("search-input")?.value || "").trim(),
       country: currentDirectoryRoute.country || "",
-      state: currentDirectoryRoute.state || "",
+      state: currentDirectoryRoute.city ? "" : (currentDirectoryRoute.state || ""),
       city: currentDirectoryRoute.city || "",
       category: group ? "" : category,
       categories: group ? group.categories : []
@@ -4508,7 +4508,9 @@ window.renderLiveDirectory = () => {
       console.warn("Could not load the business profile for this route:", error);
     });
   }
-  const routeState = currentDirectoryRoute.state || "";
+  // A city route already implies its state, and legacy rows can carry the hub
+  // in `state`, so filtering a city page by the derived state hides most of it.
+  const routeState = currentDirectoryRoute.city ? "" : (currentDirectoryRoute.state || "");
   const routeCountry = currentDirectoryRoute.country || "";
   const filtered = directoryBusinesses
     .filter(b =>
