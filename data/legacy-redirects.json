@@ -1,5 +1,5 @@
 {
-  "count": 571,
+  "count": 569,
   "routes": {
     "/abeokuta/auto-mechanic-rewire": "/",
     "/agro-allied-poultry/gombe": "/",
@@ -220,7 +220,6 @@
     "/business/m-xavi": "/",
     "/business/main-market": "/",
     "/business/maman-biyu-medical-store": "/",
-    "/business/market-square": "/",
     "/business/market-square-2": "/abuja",
     "/business/may-exclusive-paradise": "/",
     "/business/meet-day-pharmacy-nig-ltd": "/",
@@ -256,7 +255,6 @@
     "/business/patonia-furniture": "/",
     "/business/petroriv-integrated-resources": "/",
     "/business/pfemex-pharmacy": "/",
-    "/business/pharmacy": "/",
     "/business/pharmacy-angaz": "/",
     "/business/photo-asset": "/",
     "/business/pills-potions-pharmacy": "/",

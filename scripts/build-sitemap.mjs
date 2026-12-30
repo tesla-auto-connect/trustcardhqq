@@ -296,7 +296,10 @@ async function writeListingFeed(businesses) {
     .filter((business) => business && business.name && business.published !== false &&
       business.trust_status !== "suspended" && business.account_locked !== true)
     .map(publicListing)
-    .filter((listing) => /^[1-9]\d{7,14}$/.test(listing.phone))
+    // A phone-less map listing is still a real row: the card falls back to the
+    // map link and the owner can claim it. A junk number is dropped instead of
+    // rendering a dead call button offline.
+    .filter((listing) => listing.phone === "" || /^[1-9]\d{7,14}$/.test(listing.phone))
     .sort((a, b) => Number(b.isTopVerified) - Number(a.isTopVerified) ||
       a.country.localeCompare(b.country) || a.city.localeCompare(b.city) || a.name.localeCompare(b.name));
   const feedDir = path.join(repoRoot, "data");

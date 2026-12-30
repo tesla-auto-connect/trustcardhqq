@@ -3870,13 +3870,15 @@ function listingTelUrl(business) {
 }
 
 function listingMapsUrl(business) {
-  const query = [
-    business?.name || "",
-    business?.address || "",
-    businessCityLabel(business || {}),
-    businessStateLabel(business || {}),
-    businessCountryLabel(business || {})
-  ].filter(Boolean).join(", ");
+  // The address usually already carries the city and state, so only append the
+  // parts that are missing instead of repeating "Onitsha, Anambra" twice.
+  const address = String(business?.address || "").trim();
+  const haystack = address.toLowerCase();
+  const parts = [business?.name || "", address];
+  for (const label of [businessCityLabel(business || {}), businessStateLabel(business || {}), businessCountryLabel(business || {})]) {
+    if (label && !haystack.includes(label.toLowerCase())) parts.push(label);
+  }
+  const query = parts.filter(Boolean).join(", ");
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
 }
 
