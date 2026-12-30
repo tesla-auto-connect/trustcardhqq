@@ -21,21 +21,22 @@ test("the dashboard reports Supabase totals, not Firestore", () => {
 
 test("listing cards share one height, lift on hover and keep 44px tap targets", () => {
   const index = read("index.html");
-  assert.match(index, /id="directory-grid" class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"/);
+  assert.match(index, /id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"/);
   assert.match(index, /\.sf-listing-card \{[\s\S]*?height: 100%;/);
   assert.match(index, /\.sf-listing-card:hover,[\s\S]*?transform: translateY\(-2px\);/);
   assert.match(index, /\.sf-card-action \{ min-height: 44px; \}/);
   assert.match(index, /@media \(prefers-reduced-motion: reduce\)/);
 
   const card = cardSource();
-  assert.match(card, /class="sf-listing-card flex flex-col/);
-  assert.match(card, /mt-auto space-y-2 border-t/);
+  assert.match(card, /class="sf-listing-card group flex flex-col/);
+  assert.match(card, /mt-auto space-y-1\.5 px-3 pb-3/);
 });
 
-test("the card header shows initials, name, verified badge and category pill", () => {
+test("the card banner shows the emblem badge, status pill and business name", () => {
   const card = cardSource();
-  assert.match(card, /renderBusinessEmblem\(b, \{ size: isProfileRoute \? "lg" : "md" \}\)/);
-  assert.match(card, /<h3 class="text-base font-extrabold[^"]*"><a href="\$\{profileHref\}"/);
+  assert.match(card, /renderBusinessEmblem\(b, \{ variant: "badge"/);
+  assert.match(card, /sf-status-pill[\s\S]*?status\.label/);
+  assert.match(card, /<h3 class="line-clamp-2[^"]*"><a href="\$\{profileHref\}"/);
   assert.match(card, /gold-badge[\s\S]*?use href="#icon-verified"[\s\S]*?verificationTypeBadgeLabel\(b\)/);
   assert.match(card, /uppercase tracking-wide text-slate-600">\$\{escapeHtml\(b\.category\)\}/);
 });
@@ -48,7 +49,7 @@ test("the card body pins the location and clamps text to two lines", () => {
   assert.match(card, /listingMapsUrl\(b\)[\s\S]{0,160}line-clamp-2/);
   assert.match(card, /line-clamp-2 text-xs leading-relaxed text-slate-600/);
   assert.match(card, /renderTrustLedger\(b, \{ compact: true \}\)/);
-  assert.match(card, /renderPublicLinks\(b\)/);
+  assert.match(card, /\$\{isProfileRoute \? `[\s\S]*?renderPublicLinks\(b\)/, "shop links belong to the profile view");
 });
 
 test("the card footer keeps Call, View Details and the free Claim link", () => {
@@ -57,7 +58,7 @@ test("the card footer keeps Call, View Details and the free Claim link", () => {
   assert.match(card, /href="\$\{escapeHtml\(telHref \|\| "#"\)\}"/);
   assert.match(card, /data-listing-channel="whatsapp"/);
   assert.match(card, /data-listing-channel="call"/);
-  assert.match(card, /View Details/);
+  assert.match(card, /\$\{isProfileRoute \? "Review" : "Details"\}/);
   assert.match(card, /Claim this listing · Free/);
   assert.match(card, /\$\{!cardVerified && b\.id && \(!b\.ownerUid \|\| b\.ownerUid !== currentUser\?\.uid\)/);
   assert.match(card, /data-claim-business="true"/);
@@ -85,6 +86,7 @@ test("initials and emblem tones come from the real helpers", () => {
   const end = owner.indexOf("\n}\n", emblemStart) + 3;
   assert.ok(start > 0 && end > start, "the emblem helpers moved; update this test");
   const helpers = new Function(`
+    const window = {};
     const escapeHtml = value => String(value ?? "").replace(/[<>&'"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&#39;", '"': "&quot;" }[c]));
     ${owner.slice(start, end)}
     return { businessInitials, businessEmblemTone, renderBusinessEmblem, emblemIconName, EMBLEM_TONES };

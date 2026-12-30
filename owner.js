@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=2";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, setSupabaseAuthTokenProvider } from "/supabase/db.js?v=3";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 
@@ -181,6 +181,9 @@ let isSignupMode = true;
 let currentUser = null;
 setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
 let firebaseBusinesses = [];
+// Mirror of the current server page, declared up here because the header's
+// location picker is populated during init, before the paging block runs.
+let directoryLocationRows = [];
 let uploadedPhotoBase64 = "";
 let uploadedLogoBase64 = "";
 const DIRECTORY_PAGE_SIZE = 24;
@@ -194,7 +197,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "16";
+const SW_ASSET_VERSION = "17";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -391,6 +394,90 @@ const EMBLEM_SIZES = {
   lg: { box: "h-16 w-16 rounded-[1.25rem]", icon: "h-6 w-6", text: "text-sm" }
 };
 
+// Curated strip above the directory. Each chip maps to one or more stored
+// categories so a shopper's first tap is a shelf, not a 34-item dropdown.
+const CATEGORY_STRIP = [
+  { id: "", label: "All", icon: "storefront", categories: [] },
+  { id: "supermarkets", label: "Supermarkets", icon: "basket", categories: ["Supermarket & Provisions"] },
+  { id: "restaurants", label: "Restaurants", icon: "utensils", categories: ["Restaurants & Food", "Catering & Event Planning"] },
+  { id: "auto", label: "Auto & Parts", icon: "wrench", categories: ["Auto Spare Parts & Accessories", "Auto Mechanic & Rewire", "Vulcanizer & Tire Alignment", "Car Wash & Detailing"] },
+  { id: "pharmacy", label: "Pharmacy", icon: "cross", categories: ["Pharmacy & Patent Medicine"] },
+  { id: "electronics", label: "Electronics", icon: "chip", categories: ["Electronics & Gadgets", "Phone & Laptop Repairs"] },
+  { id: "real-estate", label: "Real Estate", icon: "home", categories: ["Real Estate & Property Agent"] },
+  { id: "fashion", label: "Fashion", icon: "needle", categories: ["Fashion Designer & Tailor", "Shoe Making & Leather Works"] },
+  { id: "beauty", label: "Beauty", icon: "scissors", categories: ["Hair Salon & Barbing", "Makeup Artist & Gele"] },
+  {
+    id: "services",
+    label: "Services",
+    icon: "cog",
+    categories: [
+      "Electricals & Solar Installation", "Generator Repair & Servicing",
+      "Building Materials & Plumbing", "Borehole Drilling & Water Treatment",
+      "Welding & Metal Fabrication", "Carpentry & Furniture Making",
+      "Aluminum & Glass Works", "POP & Interior Decoration",
+      "Tiles & Marble Installation", "AC & Refrigerator Technician",
+      "Solar & Inverter Sales", "Security & CCTV Installation",
+      "Printing Press & Branding", "Graphic Design & Web Development",
+      "Photography & Videography", "Laundry & Dry Cleaning",
+      "Logistics, Dispatch & Haulage", "POS & Mobile Money Agent"
+    ]
+  },
+  { id: "agro", label: "Agro", icon: "leaf", categories: ["Agro-Allied & Poultry"] }
+];
+
+const CATEGORY_GROUP_PREFIX = "group:";
+
+function categoryGroupFor(value) {
+  const raw = String(value || "");
+  if (!raw.startsWith(CATEGORY_GROUP_PREFIX)) return null;
+  return CATEGORY_STRIP.find(group => group.id && group.id === raw.slice(CATEGORY_GROUP_PREFIX.length)) || null;
+}
+
+function matchesCategorySelection(business, value) {
+  const raw = String(value || "");
+  if (!raw) return true;
+  const group = categoryGroupFor(raw);
+  if (group) return group.categories.includes(business?.category);
+  return business?.category === raw;
+}
+
+function renderCategoryStrip() {
+  const strip = document.getElementById("category-strip");
+  if (!strip) return;
+  const active = document.getElementById("filter-category")?.value || "";
+  strip.innerHTML = CATEGORY_STRIP.map((group, index) => {
+    const tone = EMBLEM_TONES[index % EMBLEM_TONES.length];
+    const value = group.id ? `${CATEGORY_GROUP_PREFIX}${group.id}` : "";
+    const selected = value === active;
+    return `<button type="button" role="tab" aria-selected="${selected ? "true" : "false"}" data-category-value="${escapeHtml(value)}" onclick="selectCategoryChip(this.dataset.categoryValue)" class="sf-category-chip">
+      <span class="sf-category-badge" style="background-image:linear-gradient(135deg, ${tone.from}, ${tone.to})" aria-hidden="true"><svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${group.icon}"></use></svg></span>
+      <span class="sf-category-label">${escapeHtml(group.label)}</span>
+    </button>`;
+  }).join("");
+}
+
+// A shelf is not a stored category, so the select needs its own option before
+// assigning, otherwise the browser silently resets the value to "".
+function ensureCategoryFilterOption(value) {
+  const categorySelect = document.getElementById("filter-category");
+  if (!categorySelect || !value) return;
+  if (Array.from(categorySelect.options).some(option => option.value === value)) return;
+  const group = categoryGroupFor(value);
+  const option = document.createElement("option");
+  option.value = value;
+  option.textContent = group ? `${group.label} (shelf)` : value;
+  categorySelect.appendChild(option);
+}
+
+window.selectCategoryChip = (value) => {
+  const categorySelect = document.getElementById("filter-category");
+  if (!categorySelect) return;
+  if (categorySelect.value === value) return;
+  ensureCategoryFilterOption(value);
+  categorySelect.value = value;
+  window.handleDirectoryFilterChange();
+};
+
 function businessInitials(name) {
   const words = String(name || "").trim().split(/\s+/).filter(Boolean);
   const letters = words.slice(0, 2).map(word => word[0]).join("");
@@ -433,11 +520,14 @@ function renderBusinessEmblem(business, options = {}) {
   const name = String(business?.name || "");
   const className = options.className ? ` ${options.className}` : "";
   const logo = businessLogoSrc(business);
+  const tone = businessEmblemTone(business);
+  const icon = emblemIconName(business?.category);
+  if (options.variant === "badge") {
+    return `<span class="sf-emblem-badge${className}" style="color:${tone.from}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${icon}"></use></svg><span>${escapeHtml(businessInitials(name))}</span></span>`;
+  }
   if (logo) {
     return `<span class="relative flex ${size.box} shrink-0 overflow-hidden bg-white ring-1 ring-slate-200${className}" aria-hidden="true"><img src="${escapeHtml(logo)}" alt="" class="h-full w-full object-cover" loading="lazy" decoding="async" /></span>`;
   }
-  const tone = businessEmblemTone(business);
-  const icon = emblemIconName(business?.category);
   return `<span class="relative flex ${size.box} shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden text-white shadow-sm${className}" style="background-image:linear-gradient(145deg, ${tone.from}, ${tone.to})" aria-hidden="true"><svg class="${size.icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${icon}"></use></svg><span class="${size.text} font-extrabold uppercase leading-none tracking-wide">${escapeHtml(businessInitials(name))}</span></span>`;
 }
 
@@ -642,6 +732,12 @@ function trustStateMeta(state) {
   return { label: "Unverified · Proceed with Caution", icon: "⚠️", tone: "border-amber-300 bg-amber-50 text-amber-900" };
 }
 
+function trustStateShortLabel(state) {
+  if (state === TRUST_STATES.ACTIVE_VERIFIED) return "Verified";
+  if (state === TRUST_STATES.SUSPENDED) return "Suspended";
+  return "Unverified";
+}
+
 function ledgerMonthLabel(millis) {
   if (!Number.isFinite(millis) || millis <= 0) return "";
   return new Date(millis).toLocaleDateString("en-NG", { month: "short", year: "numeric" });
@@ -661,12 +757,10 @@ function renderTrustLedger(business, { compact = false } = {}) {
   const verifiedSince = ledgerMonthLabel(ledger.verifiedSinceMs);
   const badge = badgeCountdownLabel(business);
   if (compact) {
-    return `<div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
-      <span class="rounded-full border px-2 py-0.5 ${meta.tone}">${meta.icon} ${escapeHtml(meta.label)}</span>
-      ${verifiedSince ? `<span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-slate-600">Verified since ${escapeHtml(verifiedSince)}</span>` : ""}
-      ${ledger.badgeActive ? `<span class="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-amber-800">${escapeHtml(verificationTypeBadgeLabel(business))}</span>` : ""}
-      <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 ${badge.tone}">${escapeHtml(badge.text)}</span>
-    </div>`;
+    // Card-width ledger: the status and, while a badge is live, the countdown.
+    // Verified-since and the full breakdown live on the profile card.
+    const detail = ledger.badgeActive ? badge.text : "";
+    return `<p class="flex items-center gap-1 text-[10px] font-bold"><span class="shrink-0 rounded-full border px-1.5 py-0.5 ${meta.tone}" title="${escapeHtml(meta.label)}">${meta.icon} ${escapeHtml(trustStateShortLabel(ledger.state))}</span>${detail ? `<span class="truncate text-slate-500">${escapeHtml(detail)}</span>` : ""}</p>`;
   }
   const rows = [
     { label: "Status", value: `${meta.icon} ${meta.label}` },
@@ -1048,6 +1142,10 @@ function matchAfricaCountry(slug) {
 
 function matchDirectoryCategory(slug) {
   const needle = String(slug || "").toLowerCase();
+  if (needle.startsWith("group-")) {
+    const group = CATEGORY_STRIP.find(entry => entry.id && `group-${entry.id}` === needle);
+    return group ? `${CATEGORY_GROUP_PREFIX}${group.id}` : "";
+  }
   return CATEGORY_ROUTE_ALIASES[needle] ||
     CATEGORIES.find(category => directorySlug(category) === needle) || "";
 }
@@ -1195,6 +1293,7 @@ function populateCountryOptions() {
     countrySelect.appendChild(option);
   });
   if (current && countries.has(current)) countrySelect.value = current;
+  populateLocationOptions();
 }
 
 function populateCityOptions(country, selected = "") {
@@ -1216,8 +1315,85 @@ function populateCityOptions(country, selected = "") {
   });
   if (selected && cities.has(selected)) hubSelect.value = selected;
   hubSelect.classList.toggle("hidden", !country || cities.size === 0);
+  populateLocationOptions();
   return cities;
 }
+
+// One "All Locations" picker: countries first, then the cities that actually
+// hold listings, so the header never offers an empty shelf.
+function locationOptionUniverse() {
+  const countries = new Set();
+  const cities = new Set();
+  [...firebaseBusinesses, ...directoryLocationRows].forEach((business) => {
+    const country = businessCountryLabel(business);
+    const city = businessCityLabel(business);
+    if (country) countries.add(country);
+    if (city) cities.add(city);
+  });
+  return {
+    countries: Array.from(countries).sort((a, b) => a.localeCompare(b)),
+    cities: Array.from(cities).sort((a, b) => a.localeCompare(b))
+  };
+}
+
+let locationOptionsSignature = "";
+
+function populateLocationOptions(force = false) {
+  const select = document.getElementById("filter-location");
+  if (!select) return;
+  const { countries, cities } = locationOptionUniverse();
+  const signature = `${countries.join("|")}#${cities.join("|")}`;
+  if (!force && signature === locationOptionsSignature) return;
+  locationOptionsSignature = signature;
+  const current = select.value;
+  const option = (value, label) => `<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`;
+  select.innerHTML = [
+    option("", "All Locations"),
+    countries.length ? `<optgroup label="Countries">${countries.map(country => option(`country:${country}`, country)).join("")}</optgroup>` : "",
+    cities.length ? `<optgroup label="Cities">${cities.map(city => option(`city:${city}`, city)).join("")}</optgroup>` : ""
+  ].join("");
+  if (current && Array.from(select.options).some(entry => entry.value === current)) {
+    select.value = current;
+  } else {
+    select.value = "";
+  }
+}
+
+window.syncLocationFilterFromRoute = () => {
+  const select = document.getElementById("filter-location");
+  if (!select) return;
+  const city = currentDirectoryRoute.city || "";
+  const country = currentDirectoryRoute.country || "";
+  const desired = city ? `city:${city}` : country ? `country:${country}` : "";
+  select.value = desired && Array.from(select.options).some(entry => entry.value === desired) ? desired : "";
+};
+
+window.handleLocationFilterChange = (value) => {
+  const countrySelect = document.getElementById("filter-country");
+  const hubSelect = document.getElementById("filter-hub");
+  const [kind, ...rest] = String(value || "").split(":");
+  const label = rest.join(":");
+  if (countrySelect) countrySelect.value = "";
+  if (kind === "country" && label) {
+    if (countrySelect) countrySelect.value = label;
+    if (hubSelect) hubSelect.value = "";
+  } else if (kind === "city" && label) {
+    ensureHubOption(label);
+    if (hubSelect) hubSelect.value = label;
+    const match = [...firebaseBusinesses, ...directoryLocationRows]
+      .find(business => businessCityLabel(business) === label);
+    if (match && countrySelect) countrySelect.value = businessCountryLabel(match);
+  } else if (hubSelect) {
+    hubSelect.value = "";
+  }
+  window.handleDirectoryFilterChange?.();
+};
+
+window.handleDirectorySearchSubmit = () => {
+  window.handleDirectorySearchInput?.();
+  document.getElementById("category-strip")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  document.getElementById("directory-grid")?.scrollIntoView({ behavior: "smooth", block: "start" });
+};
 
 window.loadStatesWorldwide = () => {
   window.loadCitiesWorldwide();
@@ -1253,7 +1429,12 @@ function applyDirectoryRoute(route) {
     hubSelect.value = route.city;
     hubSelect.classList.toggle("hidden", !route.city && !route.state && !route.country);
   }
-  if (categorySelect) categorySelect.value = route.category;
+  if (categorySelect) {
+    ensureCategoryFilterOption(route.category);
+    categorySelect.value = route.category;
+  }
+  renderCategoryStrip();
+  window.syncLocationFilterFromRoute?.();
   highlightedShopId = route.businessId || "";
   updateBuyerRequestBanner();
 }
@@ -1741,6 +1922,8 @@ function initializeDirectoryRouting() {
   populateHubOptions();
   populateCountryOptions();
   applyDirectoryRoute(parseDirectoryRoute());
+  renderCategoryStrip();
+  populateLocationOptions();
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
   document.getElementById("view-home")?.classList.toggle("hidden", isReviewRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
@@ -1961,12 +2144,15 @@ initializeDirectoryRouting();
   let directorySearchTimer = null;
 
   function currentDirectoryServerFilters() {
+    const category = currentDirectoryRoute.category || "";
+    const group = categoryGroupFor(category);
     return {
       search: String(document.getElementById("search-input")?.value || "").trim(),
       country: currentDirectoryRoute.country || "",
       state: currentDirectoryRoute.state || "",
       city: currentDirectoryRoute.city || "",
-      category: currentDirectoryRoute.category || ""
+      category: group ? "" : category,
+      categories: group ? group.categories : []
     };
   }
 
@@ -1993,16 +2179,21 @@ initializeDirectoryRouting();
       serverDirectoryRows = reset
         ? page.rows
         : mergeDirectoryListings(serverDirectoryRows, page.rows);
+      directoryLocationRows = serverDirectoryRows;
       hasMoreOrderedBusinesses = directoryOffset < directoryTotal;
       hasMoreLegacyBusinesses = false;
       hasMoreBusinesses = hasMoreOrderedBusinesses || lastFilteredBusinessCount > visibleDirectoryLimit;
+      populateLocationOptions();
       if (render) triggerDirectoryRender();
       return page;
     } catch (error) {
       directoryServerOffline = true;
       directoryServerMode = false;
       console.warn("Supabase directory page failed; using the offline feed:", error);
-      if (reset) serverDirectoryRows = [];
+      if (reset) {
+        serverDirectoryRows = [];
+        directoryLocationRows = [];
+      }
       if (!applyStaticDirectoryFeed({ persist: true })) {
         await loadStaticDirectoryFeed({ persist: true, merge: true }).catch(() => []);
       }
@@ -2012,6 +2203,7 @@ initializeDirectoryRouting();
 
   window.refreshDirectoryFromServer = refreshDirectoryFromServer;
   window.handleDirectorySearchInput = () => {
+    window.renderLiveDirectory?.();
     clearTimeout(directorySearchTimer);
     directorySearchTimer = setTimeout(() => {
       refreshDirectoryFromServer({ reset: true }).catch(err => console.warn("Search failed:", err));
@@ -2128,12 +2320,14 @@ function initializeFirebaseAuth() {
         stopAdminControlCenter();
       }
       if (!nav) return;
+      const guideButton = '<button type="button" onclick="openGuideManual(\'about\')" class="hidden rounded-full px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-white/10 sm:inline-flex">Guide</button>';
+      const listButton = '<button type="button" onclick="startAddBusinessFlow()" class="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-[#059669] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-sm transition hover:bg-emerald-600 sm:px-3.5 sm:py-2 sm:text-xs">+ List Business</button>';
       if (user) {
-        nav.innerHTML = '<button type="button" onclick="openGuideManual(\'about\')" class="text-white text-xs font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button><button onclick="showView(\'dashboard\')" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">My Dashboard</button>';
+        nav.innerHTML = `${guideButton}<button type="button" onclick="showView(\'dashboard\')" class="shrink-0 whitespace-nowrap rounded-full border border-white/25 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>${listButton}`;
         if (!document.getElementById("view-auth").classList.contains("hidden")) window.showView("dashboard");
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
       } else {
-        nav.innerHTML = '<button type="button" onclick="openGuideManual(\'about\')" class="text-white text-xs font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button><button onclick="openAuth(false)" class="text-white text-sm font-bold px-3 py-2">Log In</button><button onclick="openAuth(true)" class="bg-emerald-700 text-white text-xs font-bold px-4 py-2 rounded-xl">+ Add Business Free</button>';
+        nav.innerHTML = `${guideButton}<button type="button" onclick="openAuth(false)" class="shrink-0 whitespace-nowrap rounded-full border border-white/25 px-2 py-1.5 text-[10px] font-bold text-white transition hover:bg-white/10 sm:px-3 sm:text-xs">My Dashboard</button>${listButton}`;
       }
     });
   }).catch((err) => {
@@ -2160,11 +2354,11 @@ window.showView = (v) => {
   if (directoryTab && feedTab) {
     const onFeed = v === "feed";
     directoryTab.className = onFeed
-      ? "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition"
-      : "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition";
+      ? "rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/20"
+      : "rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#0A1128] shadow-sm transition";
     feedTab.className = onFeed
-      ? "rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition"
-      : "rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition";
+      ? "rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#0A1128] shadow-sm transition"
+      : "rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/20";
     directoryTab.setAttribute("aria-selected", onFeed ? "false" : "true");
     feedTab.setAttribute("aria-selected", onFeed ? "true" : "false");
   }
@@ -4084,7 +4278,7 @@ window.renderLiveDirectory = () => {
           (!routeCountry || businessCountryLabel(b).toLowerCase() === routeCountry.toLowerCase()) &&
           (!hub || businessCityLabel(b) === hub || directorySlug(businessCityLabel(b)) === directorySlug(hub)) &&
           (!routeState || businessStateLabel(b) === routeState) &&
-          (!cat || b.category === cat)
+          (!cat || matchesCategorySelection(b, cat))
     )
     .sort((a, b) => Number(isVerifiedBusiness(b)) - Number(isVerifiedBusiness(a)));
   const filterKey = [q, hub, cat, routeState, routeCountry, routeSlug || ""].join("|");
@@ -4186,54 +4380,68 @@ window.renderLiveDirectory = () => {
     const showAddress = Boolean(addressLabel) && addressLabel.toLowerCase() !== cityLabel.toLowerCase();
     const summary = String(b.description || "").trim();
     const shopVideo = /^https:\/\//i.test(String(b.shopVideoUrl || "")) ? String(b.shopVideoUrl) : "";
+    const bannerPhoto = String(b.photo || "").trim() || businessLogoSrc(b);
+    const bannerTone = businessEmblemTone(b);
+    const status = cardVerified
+      ? { label: "Verified", dot: "#10b981" }
+      : trustState === TRUST_STATES.SUSPENDED
+        ? { label: "Suspended", dot: "#ef4444" }
+        : isBusinessClaimed(b)
+          ? { label: "Unverified", dot: "#f59e0b" }
+          : { label: "Unclaimed", dot: "#f59e0b" };
+    const ratingChip = Number(b.ratingAverage) > 0
+      ? `<span class="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-extrabold text-amber-600">★ ${Number(b.ratingAverage).toFixed(1)}<span class="font-semibold text-slate-400">(${Number(b.reviewCount || 0)})</span></span>`
+      : "";
     return `
-    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card flex flex-col overflow-hidden rounded-2xl border bg-white ${cardVerified ? 'border-amber-300' : 'border-slate-200'} ${b.id === highlightedShopId ? 'ring-4 ring-blue-500 scroll-mt-24' : ''}">
-      ${b.photo ? `<img src="${escapeHtml(b.photo)}" alt="${escapeHtml(b.name)}" loading="lazy" decoding="async" class="h-40 w-full shrink-0 object-cover" />` : ''}
-      <div class="flex flex-1 flex-col gap-3 p-5">
-        <div class="flex items-start gap-3">
-          ${renderBusinessEmblem(b, { size: isProfileRoute ? "lg" : "md" })}
-          <div class="min-w-0 flex-1">
-            <div class="flex items-start justify-between gap-2">
-              <h3 class="text-base font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-blue-700">${escapeHtml(b.name)}</a></h3>
-              ${cardVerified ? `<span class="gold-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-extrabold leading-none" title="Free, admin-approved verification"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ''}
-            </div>
-            <div class="mt-2 flex flex-wrap items-center gap-1.5">
-              <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">${escapeHtml(b.category)}</span>
-              ${!isBusinessClaimed(b) ? `<span class="rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-bold text-slate-500" title="The owner has not claimed this listing yet">Unclaimed</span>` : ''}
-            </div>
-          </div>
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-2xl border bg-white ${cardVerified ? "border-emerald-200" : "border-slate-200"} ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-2 md:col-span-3 xl:col-span-4" : ""}">
+      <a href="${profileHref}" class="relative block aspect-[16/10] w-full overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500" aria-label="Open ${escapeHtml(b.name)}">
+        ${bannerPhoto
+          ? `<img src="${escapeHtml(bannerPhoto)}" alt="${escapeHtml(b.name)} storefront" loading="lazy" decoding="async" class="h-full w-full object-cover transition duration-300 group-hover:scale-[1.04]" />`
+          : `<span class="absolute inset-0" style="background-image:linear-gradient(135deg, ${bannerTone.from}, ${bannerTone.to})"></span><span class="sf-banner-pattern"></span><span class="sf-banner-glow"></span>${renderBusinessEmblem(b, { variant: "badge", className: "absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" })}`}
+        <span class="sf-status-pill absolute left-2 top-2"><span class="sf-status-dot" style="background:${status.dot}"></span>${escapeHtml(status.label)}</span>
+      </a>
+      <div class="flex flex-1 flex-col gap-1.5 p-3">
+        <h3 class="line-clamp-2 text-[13px] font-extrabold leading-snug text-slate-900"><a href="${profileHref}" class="hover:text-emerald-700">${escapeHtml(b.name)}</a></h3>
+        <div class="flex flex-wrap items-center gap-1">
+          <span class="max-w-full truncate rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[9px] font-bold uppercase tracking-wide text-slate-600">${escapeHtml(b.category)}</span>
+          ${cardVerified ? `<span class="gold-badge inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[9px] font-extrabold leading-none" title="Free, admin-approved verification"><svg class="h-3 w-3 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${escapeHtml(verificationTypeBadgeLabel(b))}</span>` : ""}
+          ${ratingChip}
         </div>
-        <p class="text-xs">${rating}</p>
-        <div class="flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
+        ${isProfileRoute ? "" : `<p class="flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+          <svg class="h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+          <span class="truncate">${escapeHtml(cityLabel || "Location on request")}</span>
+        </p>
+        ${renderTrustLedger(b, { compact: true })}`}
+        ${isProfileRoute ? `
+        <div class="mt-1 flex items-start gap-1.5 text-xs leading-relaxed text-slate-600">
           <svg class="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
           <p class="min-w-0 flex-1">
             <span class="font-bold text-slate-800">${escapeHtml(cityLabel || "Location on request")}</span>
-            ${showAddress ? `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="line-clamp-2 underline decoration-dotted hover:text-blue-800">${escapeHtml(addressLabel)}</a>` : ""}
+            ${showAddress ? `<a href="${escapeHtml(listingMapsUrl(b))}" target="_blank" rel="noopener noreferrer" class="line-clamp-2 underline decoration-dotted hover:text-emerald-800">${escapeHtml(addressLabel)}</a>` : ""}
           </p>
         </div>
         ${summary ? `<p class="line-clamp-2 text-xs leading-relaxed text-slate-600">${escapeHtml(summary)}</p>` : ""}
-        ${renderTrustLedger(b, { compact: true })}
         ${b.hours ? `<p class="flex items-center gap-1.5 text-[11px] text-slate-500"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-clock"></use></svg>${escapeHtml(b.hours)}</p>` : ""}
-        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
+        ${shopVideo ? `<a href="${escapeHtml(shopVideo)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:underline"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-play"></use></svg>View live shop photo/video</a>` : ""}
         ${renderPublicLinks(b)}
-        ${isProfileRoute ? `${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>` : ""}
+        ${renderTrustLedger(b)}${renderVerificationBreakdown(b)}<div id="profile-products" class="rounded-xl border border-slate-100 bg-slate-50 p-3"><p class="text-[11px] text-slate-500">Loading products…</p></div>
+        ${cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-1 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
+          : ""}` : ""}
       </div>
-      <div class="mt-auto space-y-2 border-t border-slate-100 p-4 sm:p-5">
-        <div class="grid grid-cols-2 gap-2">
-          <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-action inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 text-sm font-bold text-white transition hover:bg-emerald-700"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg> WhatsApp</button>
-          <a href="${escapeHtml(telHref || "#")}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-action inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 text-sm font-bold text-slate-800 transition hover:bg-slate-50"><svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg> Call</a>
+      <div class="mt-auto space-y-1.5 px-3 pb-3">
+        <div class="flex items-center gap-1.5">
+          <button type="button" data-listing-channel="whatsapp" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="whatsapp_click" class="sf-card-pill sf-card-action shrink-0 overflow-hidden bg-emerald-600 text-white" aria-label="Chat with ${escapeHtml(b.name)} on WhatsApp"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg><span class="hidden sm:inline">WhatsApp</span></button>
+          <a href="${escapeHtml(telHref || "#")}" data-listing-channel="call" data-business-id="${escapeHtml(b.id || "")}" data-engagement-type="call_click" class="sf-card-pill sf-card-action shrink-0 overflow-hidden border border-slate-300 bg-white text-slate-800" aria-label="Call ${escapeHtml(b.name)}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg><span class="hidden sm:inline">Call</span></a>
+          <a href="${isProfileRoute ? reviewHref : profileHref}" class="sf-card-pill sf-card-action min-w-0 flex-1 overflow-hidden bg-[#0A1128] text-white">${isProfileRoute ? "Review" : "Details"}</a>
         </div>
-        <a href="${profileHref}" class="sf-card-action flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 text-sm font-bold text-white transition hover:bg-slate-800">View Details <svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-arrow-right"></use></svg></a>
         ${!cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-lg py-2 text-xs font-bold text-blue-700 transition hover:bg-blue-50 hover:underline">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
+          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-full py-1.5 text-[10px] font-bold text-emerald-700 transition hover:bg-emerald-50">${!isBusinessClaimed(b) ? "Claim this listing · Free" : "Own this shop? Claim it free"}</button>`
           : ""}
-        ${isProfileRoute && cardVerified && b.id && (!b.ownerUid || b.ownerUid !== currentUser?.uid)
-          ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="w-full rounded-xl border-2 border-blue-300 bg-blue-50 py-3 text-xs font-extrabold text-blue-900 hover:bg-blue-100">Claim &amp; Verify This Business · Free</button>`
-          : ""}
-        <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-blue-700">Read / write a review</a>
-          <div class="flex items-center gap-3">
-            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg> Support</button>
+        <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px]">
+          <a href="${reviewHref}" class="font-semibold text-slate-500 hover:text-emerald-700">${isProfileRoute ? "Read / write a review" : "Reviews"}</a>
+          <div class="flex items-center gap-2.5">
+            <button type="button" data-support-business-id="${escapeHtml(b.id || "")}" data-support-business-name="${escapeHtml(b.name)}" data-support-business-address="${escapeHtml(b.address || "")}" class="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-slate-800" aria-label="Get support for ${escapeHtml(b.name)}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-support"></use></svg>Support</button>
             ${b.id ? `<button type="button" data-report-business-id="${escapeHtml(b.id)}" ${isProfileRoute ? 'data-report-default-reason="Suspicious listing"' : ""} class="font-semibold text-slate-500 hover:text-red-700">${isProfileRoute ? "&#128681; Report suspicious listing" : "Report"}</button>` : ""}
           </div>
         </div>

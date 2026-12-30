@@ -402,7 +402,7 @@ export function onSnapshot(refOrQuery, callback, onError) {
   };
 }
 
-export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", offset = 0, pageSize = 24 } = {}) {
+export async function fetchBusinessPage({ search = "", country = "", city = "", state = "", category = "", categories = [], offset = 0, pageSize = 24 } = {}) {
   let builder = supabase
     .from("businesses")
     .select("id,data", { count: "exact" });
@@ -410,6 +410,8 @@ export async function fetchBusinessPage({ search = "", country = "", city = "", 
   if (state) builder = builder.eq("state", state);
   if (city) builder = builder.eq("city", city);
   if (category) builder = builder.eq("category", category);
+  const categoryList = (Array.isArray(categories) ? categories : []).map(String).filter(Boolean);
+  if (categoryList.length) builder = builder.in("category", categoryList);
   if (search) {
     const safe = String(search).replace(/[%,()]/g, " ").trim();
     // search_vector is built with to_tsvector('simple', ...) in schema.sql, so the

@@ -13,6 +13,7 @@ function emblemHelpers() {
   const end = owner.indexOf("\n}\n", emblemStart) + 3;
   assert.ok(start > 0 && end > start, "the emblem helpers moved; update this test");
   return new Function(`
+    const window = {};
     const escapeHtml = value => String(value ?? "").replace(/[<>&'"]/g, c => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;", "'": "&#39;", '"': "&quot;" }[c]));
     ${owner.slice(start, end)}
     return { businessInitials, businessEmblemTone, businessLogoSrc, emblemIconName, renderBusinessEmblem, EMBLEM_TONES, CATEGORY_EMBLEM_ICONS, EMBLEM_SIZES };

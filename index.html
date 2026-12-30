@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=61">
+    <link rel="modulepreload" href="/owner.js?v=63">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -64,6 +64,152 @@
       box-shadow: 0 16px 32px -18px rgba(15, 23, 42, 0.35), 0 2px 6px rgba(15, 23, 42, 0.05);
     }
     .sf-card-action { min-height: 44px; }
+    /* Marketplace shell: navy header, search-first, floating category cards. */
+    .sf-app-header {
+      background: #0A1128;
+      background-image: radial-gradient(120% 140% at 12% 0%, rgba(5, 150, 105, 0.22) 0%, rgba(10, 17, 40, 0) 55%);
+      box-shadow: 0 10px 30px -22px rgba(10, 17, 40, 0.9);
+    }
+    .sf-brand-mark {
+      display: inline-flex;
+      height: 30px;
+      width: 30px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 10px;
+      background-image: linear-gradient(135deg, #34d399, #059669);
+      color: #04121f;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+    .sf-search-shell {
+      border-radius: 16px;
+      background: #fff;
+      box-shadow: 0 18px 36px -28px rgba(0, 0, 0, 0.85);
+    }
+    .sf-search-input { min-height: 44px; }
+    .sf-search-input:focus { outline: none; }
+    .sf-location-select {
+      max-width: 11.5rem;
+      appearance: none;
+      background: transparent;
+      padding-right: 1.6rem;
+    }
+    .sf-location-chevron { pointer-events: none; }
+    .sf-category-strip {
+      display: flex;
+      gap: 0.5rem;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      padding: 0.15rem 0.15rem 0.55rem;
+      scrollbar-width: none;
+    }
+    .sf-category-strip::-webkit-scrollbar { display: none; }
+    .sf-category-chip {
+      display: flex;
+      width: 5.5rem;
+      flex: 0 0 auto;
+      scroll-snap-align: start;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.4rem;
+      border-radius: 16px;
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      padding: 0.55rem 0.35rem 0.6rem;
+      box-shadow: 0 6px 16px -14px rgba(15, 23, 42, 0.55);
+      transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+    }
+    .sf-category-chip:hover { transform: translateY(-1px); box-shadow: 0 10px 22px -16px rgba(15, 23, 42, 0.6); }
+    .sf-category-chip[aria-selected="true"] {
+      border-color: #059669;
+      box-shadow: 0 0 0 2px #059669, 0 10px 22px -16px rgba(5, 150, 105, 0.7);
+    }
+    .sf-category-badge {
+      display: inline-flex;
+      height: 34px;
+      width: 34px;
+      align-items: center;
+      justify-content: center;
+      border-radius: 9999px;
+      color: #fff;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 6px 12px -8px rgba(15, 23, 42, 0.7);
+    }
+    .sf-category-label {
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1.1;
+      text-align: center;
+      color: #334155;
+    }
+    .sf-category-chip[aria-selected="true"] .sf-category-label { color: #065f46; }
+    .sf-banner-pattern {
+      position: absolute;
+      inset: 0;
+      opacity: 0.55;
+      background-image: radial-gradient(rgba(255, 255, 255, 0.35) 1px, transparent 1px);
+      background-size: 14px 14px;
+      background-position: 0 0;
+      mix-blend-mode: soft-light;
+    }
+    .sf-banner-glow {
+      position: absolute;
+      inset: auto -20% -45% auto;
+      height: 120%;
+      width: 70%;
+      border-radius: 9999px;
+      background: radial-gradient(closest-side, rgba(255, 255, 255, 0.45), rgba(255, 255, 255, 0));
+      opacity: 0.6;
+    }
+    .sf-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.3rem;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.5);
+      background: rgba(255, 255, 255, 0.22);
+      padding: 0.15rem 0.5rem;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: #fff;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .sf-status-dot { height: 6px; width: 6px; border-radius: 9999px; }
+    .sf-emblem-badge {
+      display: flex;
+      height: 3.25rem;
+      width: 3.25rem;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0.1rem;
+      border-radius: 14px;
+      background: #fff;
+      box-shadow: 0 12px 22px -14px rgba(10, 17, 40, 0.75), inset 0 0 0 1px rgba(15, 23, 42, 0.06);
+    }
+    .sf-emblem-badge svg { height: 15px; width: 15px; }
+    .sf-emblem-badge span { font-size: 11px; font-weight: 900; letter-spacing: 0.04em; line-height: 1; }
+    .sf-card-pill {
+      display: inline-flex;
+      min-height: 34px;
+      overflow: hidden;
+      white-space: nowrap;
+      align-items: center;
+      justify-content: center;
+      gap: 0.25rem;
+      border-radius: 9999px;
+      padding: 0 0.5rem;
+      font-size: 10px;
+      font-weight: 800;
+      line-height: 1;
+      transition: filter 0.15s ease, background-color 0.15s ease;
+    }
+    .sf-card-pill:hover { filter: brightness(1.06); }
     @media (prefers-reduced-motion: reduce) {
       .sf-listing-card,
       .sf-listing-card:hover,
@@ -82,6 +228,8 @@
     <symbol id="icon-arrow-right" viewBox="0 0 24 24"><path d="M13.2 5.2 19.7 12l-6.5 6.8-1.4-1.4 4.1-4.4H4v-2h11.9l-4.1-4.4 1.4-1.4Z"/></symbol>
     <symbol id="icon-clock" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 5v5.2l3.9 2.3-1 1.7-4.9-2.9V7h2Z"/></symbol>
     <symbol id="icon-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7L8 5Z"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
+    <symbol id="icon-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9.5 6 6 6-6"/></symbol>
     <symbol id="icon-support" viewBox="0 0 24 24"><path d="M12 3a8 8 0 0 0-8 8v6a2 2 0 0 0 2 2h2v-8H6v-2a6 6 0 1 1 12 0v2h-2v8h2a2 2 0 0 0 2-2v-6a8 8 0 0 0-8-8Z"/></symbol>
     <symbol id="emblem-storefront" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10v9a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-9"/><path d="M3 6h18l-1.2 4H4.2L3 6Z"/><path d="M10 20v-5h4v5"/></symbol>
     <symbol id="emblem-utensils" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3v7a2 2 0 0 0 4 0V3"/><path d="M9 12v9"/><path d="M16 3c-1.7 0-3 2.2-3 5s1.3 4 3 4"/><path d="M16 3v18"/></symbol>
@@ -117,76 +265,72 @@
     <symbol id="emblem-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></symbol>
   </svg>
 
-  <!-- DARK NAVY HEADER -->
-  <header class="bg-[#0B132B] text-white sticky top-0 z-40 shadow-md">
-    <div class="max-w-5xl mx-auto px-4 py-3.5 flex items-center justify-between">
-      <div class="cursor-pointer" onclick="showView('home')">
-        <span class="font-extrabold text-xl tracking-tight">Swift Find</span>
+  <!-- SEARCH-FIRST MARKETPLACE HEADER -->
+  <header class="sf-app-header sticky top-0 z-40 text-white">
+    <div class="mx-auto w-full max-w-6xl px-4 sm:px-6">
+      <div class="flex items-center gap-2 py-3">
+        <a href="/" onclick="event.preventDefault(); showView('home');" class="flex shrink-0 items-center gap-2 rounded-lg">
+          <span class="sf-brand-mark" aria-hidden="true">SF</span>
+          <span class="whitespace-nowrap text-base font-extrabold tracking-tight sm:text-xl">Swift Find</span>
+        </a>
+        <nav id="nav-actions" class="ml-auto flex items-center gap-1.5 sm:gap-2" aria-label="Account and listing actions"></nav>
       </div>
-      <div id="nav-actions" class="flex items-center gap-1.5 sm:gap-2">
-        <button type="button" onclick="openGuideManual('about')" class="text-white text-xs md:text-sm font-bold px-2.5 py-2 rounded-lg hover:bg-white/10">Guide Manual</button>
-        <button onclick="if(window.openAuth){openAuth(false)}else{document.getElementById('view-home')?.classList.add('hidden');document.getElementById('view-auth')?.classList.remove('hidden');}" class="text-white text-xs md:text-sm font-bold px-2.5 py-2">Log In</button>
-        <button onclick="startAddBusinessFlow()" class="bg-blue-600 hover:bg-blue-500 text-white text-xs md:text-sm font-bold px-4 py-2 rounded-lg shadow transition">
-          + List Business Free
-        </button>
+
+      <form class="sf-search-shell flex flex-col gap-1 p-1.5 sm:flex-row sm:items-stretch" role="search" onsubmit="event.preventDefault(); handleDirectorySearchSubmit();">
+        <label for="search-input" class="flex min-w-0 flex-1 items-center gap-2 pl-2 pr-1">
+          <svg class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg>
+          <input id="search-input" type="search" autocomplete="off" oninput="handleDirectorySearchInput()" placeholder="Search pharmacies, mechanics, supermarkets..." class="sf-search-input w-full min-w-0 border-0 bg-transparent text-[13px] text-slate-900 placeholder:text-slate-400 sm:text-sm" aria-label="Search businesses" />
+        </label>
+        <span class="mx-1.5 h-px shrink-0 bg-slate-200 sm:mx-0 sm:my-1.5 sm:h-auto sm:w-px" aria-hidden="true"></span>
+        <label for="filter-location" class="relative flex min-w-0 items-center gap-1.5 px-1.5 pb-0.5 sm:pl-2.5 sm:pb-0">
+          <svg class="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" focusable="false"><use href="#icon-pin"></use></svg>
+          <select id="filter-location" onchange="handleLocationFilterChange(this.value)" class="sf-location-select w-full min-w-0 border-0 text-xs font-bold text-slate-700 sm:w-auto" aria-label="Filter by location">
+            <option value="">All Locations</option>
+          </select>
+          <svg class="sf-location-chevron h-3.5 w-3.5 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-chevron-down"></use></svg>
+        </label>
+        <button type="submit" class="sf-card-pill hidden shrink-0 bg-emerald-600 px-3.5 text-white sm:inline-flex">Search</button>
+      </form>
+
+      <div class="mt-2.5 flex items-center gap-1.5 pb-2.5" role="tablist" aria-label="Marketplace view">
+        <button id="nav-tab-directory" type="button" role="tab" aria-selected="true" onclick="switchMarketplaceView('directory')" class="rounded-full bg-white px-3 py-1.5 text-[11px] font-extrabold text-[#0A1128] shadow-sm transition">Shops Directory</button>
+        <button id="nav-tab-feed" type="button" role="tab" aria-selected="false" onclick="switchMarketplaceView('feed')" class="rounded-full bg-white/10 px-3 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/20">Products Feed</button>
       </div>
-    </div>
-    <div class="max-w-5xl mx-auto px-4 pb-2.5 flex items-center gap-2" role="tablist" aria-label="Marketplace view">
-      <button id="nav-tab-directory" type="button" role="tab" aria-selected="true" onclick="switchMarketplaceView('directory')" class="rounded-lg bg-white px-3 py-1.5 text-xs font-extrabold text-[#0B132B] shadow-sm transition">
-        Shops Directory
-      </button>
-      <button id="nav-tab-feed" type="button" role="tab" aria-selected="false" onclick="switchMarketplaceView('feed')" class="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-extrabold text-slate-200 hover:bg-white/20 transition">
-        Products Feed
-      </button>
+
+      <div class="hidden" aria-hidden="true">
+        <select id="filter-country" onchange="loadStatesWorldwide()" tabindex="-1"><option value="">Nigeria &amp; Africa · verified local businesses</option></select>
+        <select id="filter-state" onchange="loadCitiesWorldwide()" tabindex="-1"><option value="">All States / Regions</option></select>
+        <select id="filter-hub" onchange="handleDirectoryFilterChange()" tabindex="-1"><option value="">All Cities / LGAs</option></select>
+        <select id="filter-category" onchange="handleDirectoryFilterChange()" tabindex="-1"><option value="">All Categories / Handwork</option></select>
+      </div>
     </div>
   </header>
 
   <!-- VIEW 1: HOMEPAGE -->
-  <main id="view-home" class="max-w-5xl mx-auto px-4 py-6 space-y-8">
+  <main id="view-home" class="mx-auto w-full max-w-6xl px-4 py-5 space-y-5 sm:px-6">
 
-    <!-- BUYER-FIRST HERO: verification is a necessity, not an upsell -->
-    <section id="buyer-hero" class="overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-[#0B132B] via-[#122a45] to-[#0d3b2e] p-6 text-white shadow-lg" aria-labelledby="hero-headline">
-      <p class="text-[10px] font-extrabold uppercase tracking-[0.2em] text-emerald-300">Free verified directory</p>
-      <h1 id="hero-headline" class="mt-2 text-2xl font-extrabold leading-tight sm:text-3xl">Find Trusted Local Businesses Across Africa</h1>
-      <p id="hero-subheadline" class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-200">
-        Browse free business listings, check each shop's Trust Card, and contact the owner directly on WhatsApp. Claiming a listing and the Verified badge are both free and reviewed by an admin.
-      </p>
-      <div class="mt-4 flex flex-col gap-2 sm:flex-row">
-        <button id="hero-primary-cta" type="button" onclick="startBuyerSafetySearch()" class="rounded-xl bg-emerald-500 px-5 py-3 text-sm font-extrabold text-slate-950 shadow transition hover:bg-emerald-400">
-          Find a Verified Vendor
-        </button>
-        <button type="button" onclick="startAddBusinessFlow()" class="rounded-xl border border-emerald-300/70 bg-white/5 px-5 py-3 text-sm font-extrabold text-white transition hover:bg-white/10">
-          Claim Your Business Free
-        </button>
-      </div>
-      <ul class="mt-4 grid grid-cols-1 gap-2 text-[11px] font-semibold text-slate-200 sm:grid-cols-3">
-        <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">✅ Verified-since date on every shop</li>
-        <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">💬 Direct WhatsApp contact, no middleman</li>
-        <li class="rounded-xl border border-emerald-400/30 bg-emerald-400/10 px-3 py-2">⚠️ Suspended vendors are clearly flagged</li>
-      </ul>
+    <!-- FLOATING CATEGORY STRIP -->
+    <section aria-label="Browse by category">
+      <div id="category-strip" class="sf-category-strip" role="tablist" aria-label="Business categories"></div>
     </section>
 
-    <!-- Search & Filter Bar -->
-    <div class="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm grid grid-cols-1 md:grid-cols-3 gap-3">
-      <input id="search-input" oninput="handleDirectorySearchInput()" type="text" placeholder="Search business, auto parts, plumber..." class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-blue-600" />
-              <!-- 1. Worldwide Country Dropdown -->
-        <select id="filter-country" onchange="loadStatesWorldwide()" class="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
-          <option value="">Nigeria &amp; Africa · verified local businesses</option>
-        </select>
-
-        <!-- 2. State / Province Dropdown -->
-        <select id="filter-state" onchange="loadCitiesWorldwide()" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
-          <option value="">All States / Regions</option>
-        </select>
-
-        <!-- 3. City / LGA Dropdown -->
-        <select id="filter-hub" onchange="handleDirectoryFilterChange()" class="hidden w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs font-medium bg-white">
-          <option value="">All Cities / LGAs</option>
-        </select>
-      <select id="filter-category" onchange="handleDirectoryFilterChange()" class="w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-white">
-        <option value="">All Categories / Handwork</option>
-      </select>
-    </div>
+    <!-- COMPACT TRUST HERO -->
+    <section id="buyer-hero" class="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5" aria-labelledby="hero-headline">
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Free verified directory</p>
+      <h1 id="hero-headline" class="mt-1 text-lg font-extrabold leading-tight text-[#0A1128] sm:text-2xl">Find Trusted Local Businesses Across Africa</h1>
+      <p id="hero-subheadline" class="mt-1 line-clamp-2 max-w-2xl text-[11px] leading-relaxed text-slate-600 sm:line-clamp-none sm:text-sm">
+        Browse free business listings, check each shop's Trust Card, and contact the owner directly on WhatsApp. Claiming a listing and the Verified badge are both free and reviewed by an admin.
+      </p>
+      <ul class="mt-2.5 grid grid-cols-2 gap-1.5 text-[10px] font-bold text-slate-600 sm:flex sm:flex-wrap">
+        <li class="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-1 text-emerald-800">Verified-since date on every shop</li>
+        <li class="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-1">Direct WhatsApp contact, no middleman</li>
+        <li class="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-amber-900">Suspended vendors are clearly flagged</li>
+      </ul>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <button id="hero-primary-cta" type="button" onclick="startBuyerSafetySearch()" class="rounded-full bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700">Find a Verified Vendor</button>
+        <button type="button" onclick="startAddBusinessFlow()" class="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-extrabold text-slate-800 transition hover:bg-slate-50">Claim Your Business Free</button>
+      </div>
+    </section>
 
     <!-- BROADCAST BUYER REQUEST BANNER -->
     <section id="buyer-request-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg" aria-labelledby="buyer-request-banner-title">
@@ -207,7 +351,7 @@
       <div class="flex items-center justify-between mb-3">
         <h2 id="directory-heading" class="font-extrabold text-lg text-slate-900">Verified Businesses &amp; Services Across Africa</h2>
       </div>
-      <div id="directory-grid" class="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3"></div>
+      <div id="directory-grid" class="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-4"></div>
       <button id="load-more-btn" type="button" onclick="loadMoreListings()" class="hidden mx-auto mt-5 bg-white border border-slate-300 text-slate-700 font-bold text-sm px-5 py-2.5 rounded-xl shadow-sm hover:bg-slate-50">
         Load More
       </button>
@@ -1216,7 +1360,7 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=61"></script>
+<script type="module" src="/owner.js?v=63"></script>
   
   
 </body>

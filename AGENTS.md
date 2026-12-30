@@ -196,6 +196,40 @@ Firebase web SDK config already embedded in `owner.js`.
   version, so one bump in `owner.js` replaces the worker, its precache entry and
   `index.html`'s `owner.js?v=N` together. `functions/test/directory-search.test.js`
   asserts the import and the precache list name the same `db.js` URL.
+- The marketplace shell is search-first. `index.html` opens with
+  `<header class="sf-app-header">` (deep navy `#0A1128`, emerald `#059669`):
+  brand, `#nav-actions` (Guide · My Dashboard · `+ List Business`), then a white
+  `sf-search-shell` holding `#search-input` and the `#filter-location` picker,
+  then the `Shops Directory` / `Products Feed` pills. The picker stacks under the
+  input below `sm`; on desktop the emerald `Search` button submits
+  `handleDirectorySearchSubmit()`. The hero (`#buyer-hero`) stays below the
+  header and keeps the free-verified copy the tests assert.
+- `#filter-location` is built by `populateLocationOptions()` from the loaded
+  catalogue (countries, then cities) and always offers `All Locations`. It writes
+  through the hidden `#filter-country` / `#filter-hub` selects so the existing
+  route logic, not a second filter path, drives the query. `directoryLocationRows`
+  mirrors the current server page and is declared next to `firebaseBusinesses`
+  because the picker is populated during init, before the paging block declares
+  `serverDirectoryRows` (referencing that `let` there is a TDZ error).
+- The category strip (`#category-strip`, chips styled by `.sf-category-chip` /
+  `.sf-category-badge`) is a curated shelf list, not the stored categories.
+  `CATEGORY_STRIP` in `owner.js` maps each chip to real `CATEGORIES` values,
+  `categoryGroupFor()` resolves the selected chip and `matchesCategorySelection()`
+  is the client predicate. A shelf filters Supabase with
+  `fetchBusinessPage({ categories })` (`category IN (...)`), and the route is
+  `/category/group-<id>` so a shelf is shareable. Chips write to the hidden
+  `#filter-category` select, so `ensureCategoryFilterOption()` must add the
+  `group:` option first — a `<select>` silently resets to `""` for a value with no
+  option, which made every chip a no-op.
+- Directory cards are marketplace cards: `aspect-[16/10]` banner (owner photo or
+  `businessLogoSrc`, else the category gradient with `.sf-banner-pattern` and the
+  white `sf-emblem-badge`), a frosted status pill, name, category pill, city and
+  a one-line trust row (status + badge countdown). Full ledger, address, hours,
+  shop links, verification breakdown and products stay on the profile card, which
+  spans the grid (`col-span-2 md:col-span-3 xl:col-span-4`). The grid is 2-up on
+  phones, 3-up at `md`, 4-up at `xl`. Card actions are `.sf-card-pill`s: WhatsApp
+  and Call keep `data-listing-channel`/`data-engagement-type` (icon-only below
+  `sm` so three pills fit a 173px card), Details opens the profile.
 - `businesses.search_vector` is built with `to_tsvector('simple', ...)`, so
   PostgREST has to parse the query with the same config:
   `textSearch("search_vector", q, { type: "wfts", config: "simple" })`. Passing a
