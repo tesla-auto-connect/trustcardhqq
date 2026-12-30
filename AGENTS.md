@@ -317,6 +317,13 @@ Firebase web SDK config already embedded in `owner.js`.
   mirrors the current server page and is declared next to `firebaseBusinesses`
   because the picker is populated during init, before the paging block declares
   `serverDirectoryRows` (referencing that `let` there is a TDZ error).
+- `populateLocationOptions()` rebuilds the picker and resets it to `All
+  Locations`, so it calls `syncLocationFilterFromRoute()` last; a deep link such
+  as `/?route=/onitsha` selects its city (adding the option when the loaded page
+  did not list it) instead of silently falling back. `handleBottomNav("home")`
+  and `("saved")` go through `resetDirectoryToHomeRoute()`, which replaces the
+  route with `/`, re-parses it and re-reads the first Supabase page — clearing
+  the filters alone leaves the previous city's rows under a national heading.
 - The category strip (`#category-strip`, chips styled by `.sf-category-chip` /
   `.sf-category-badge`) is a curated shelf list, not the stored categories.
   `CATEGORY_STRIP` in `owner.js` maps each chip to real `CATEGORIES` values,
