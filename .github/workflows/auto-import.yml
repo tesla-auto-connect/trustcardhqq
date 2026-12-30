@@ -10,6 +10,11 @@ on:
         description: "Maximum new listings written per area"
         required: false
         default: "80"
+      dry_run:
+        description: "Query Overpass and report without writing to Supabase"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -44,4 +49,5 @@ jobs:
             --max-per-area "${{ github.event.inputs.max_per_area || '80' }}" \
             --timeout-ms=300000 \
             --max-retries=4 \
-            --delay-ms=4000
+            --delay-ms=4000 \
+            ${{ github.event.inputs.dry_run == 'true' && '--dry-run' || '' }}

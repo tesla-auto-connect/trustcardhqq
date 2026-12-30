@@ -91,3 +91,119 @@ test("directory UI filters phone-less shops and no longer offers phone capture",
   assert.doesNotMatch(indexSource, /phone-capture-modal|phone-modal-input|Add Phone \/ WhatsApp/);
   assert.match(indexSource, /Only shops with a verified Nigerian mobile number appear in the directory/);
 });
+
+test("the importer requires its Supabase store, so main() cannot crash on createStore", () => {
+  const { createStore } = require("../../scripts/lib/supabase-store.cjs");
+  assert.equal(typeof createStore, "function");
+  const source = fs.readFileSync(path.join(__dirname, "..", "..", "scripts", "import-nigeria-businesses.js"), "utf8");
+  assert.match(source, /const \{ createStore \} = require\("\.\/lib\/supabase-store\.cjs"\);/);
+});
+
+test("main() loads existing businesses and inserts a new phone-verified listing", async () => {
+  const { main } = require("../../scripts/import-nigeria-businesses");
+  const requests = [];
+  const json = (body) => ({ ok: true, status: 200, text: async () => JSON.stringify(body), json: async () => body });
+  const originalFetch = global.fetch;
+  const originalLog = console.log;
+  const originalWarn = console.warn;
+  const originalEnv = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    GOOGLE_PLACES_API_KEY: process.env.GOOGLE_PLACES_API_KEY,
+    GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY,
+    OSM_MAX_PER_AREA: process.env.OSM_MAX_PER_AREA,
+    OSM_DELAY_MS: process.env.OSM_DELAY_MS,
+    OSM_MAX_RETRIES: process.env.OSM_MAX_RETRIES
+  };
+  global.fetch = async (url, init = {}) => {
+    const target = String(url);
+    const method = String(init.method || "GET").toUpperCase();
+    requests.push({ target, method, body: init.body });
+    if (target.startsWith("https://stub.supabase.co")) {
+      return method === "GET" ? json([]) : json(null);
+    }
+    return json({
+      elements: [{
+        type: "node",
+        id: 9001,
+        lat: 6.02,
+        lon: 6.92,
+        tags: { name: "Nnewi Auto Parts Hub", shop: "car_repair", phone: "0803 123 4567" }
+      }]
+    });
+  };
+  console.log = () => {};
+  console.warn = () => {};
+  try {
+    Object.assign(process.env, {
+      SUPABASE_URL: "https://stub.supabase.co",
+      SUPABASE_SERVICE_ROLE_KEY: "stub-service-key",
+      GOOGLE_PLACES_API_KEY: "",
+      GOOGLE_MAPS_API_KEY: "",
+      OSM_MAX_PER_AREA: "1",
+      OSM_DELAY_MS: "0",
+      OSM_MAX_RETRIES: "0"
+    });
+    await main();
+  } finally {
+    global.fetch = originalFetch;
+    console.log = originalLog;
+    console.warn = originalWarn;
+    for (const [key, value] of Object.entries(originalEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  const loaded = requests.find(request => request.target.includes("/rest/v1/businesses") && request.method === "GET");
+  assert.ok(loaded, "main() must read existing businesses to deduplicate");
+  const insert = requests.find(request => request.target.includes("/rest/v1/businesses") && request.method === "POST");
+  assert.ok(insert, "a phone-verified candidate must reach the businesses table");
+  const row = JSON.parse(insert.body);
+  assert.equal(row.id, "osm-node-9001");
+  assert.equal(row.data.phone, "2348031234567");
+  assert.equal(row.data.city, AREAS[0].area);
+  assert.equal(row.data.source, "osm");
+  assert.equal(row.data.trust_status, "probation");
+  assert.equal(row.data.outreachStatus, "uncontacted");
+  assert.equal(process.exitCode, undefined, "a healthy area must not mark the run failed");
+});
+
+test("the daily workflow can be dispatched as a dry run", () => {
+  const workflow = fs.readFileSync(path.join(__dirname, "..", "..", ".github", "workflows", "auto-import.yml"), "utf8");
+  assert.match(workflow, /dry_run:/);
+  assert.match(workflow, /github\.event\.inputs\.dry_run == 'true' && '--dry-run'/);
+  assert.match(workflow, /node scripts\/import-nigeria-businesses\.js/);
+});
+
+test("every hub box holds its city and stays inside Nigeria", () => {
+  const centres = {
+    Nnewi: [6.01, 6.91],
+    Awka: [6.21, 7.07],
+    Onitsha: [6.14, 6.8],
+    Nsukka: [6.86, 7.4],
+    Umuahia: [5.53, 7.49],
+    Asaba: [6.2, 6.7],
+    Ilorin: [8.5, 4.55],
+    Akure: [7.25, 5.19],
+    Osogbo: [7.77, 4.56],
+    "Ado-Ekiti": [7.62, 5.22],
+    "Ijebu-Ode": [6.82, 3.92],
+    Makurdi: [7.73, 8.54],
+    Calabar: [4.96, 8.33],
+    Abakaliki: [6.32, 8.11],
+    Minna: [9.61, 6.55],
+    Lokoja: [7.8, 6.74],
+    Yenagoa: [4.93, 6.27]
+  };
+  const names = new Set(AREAS.map(area => area.area));
+  for (const [hub, [lat, lon]] of Object.entries(centres)) {
+    const area = AREAS.find(item => item.area === hub);
+    assert.ok(area, `${hub} hub is missing from AREAS`);
+    const [south, west, north, east] = area.bbox;
+    assert.ok(lat > south && lat < north && lon > west && lon < east, `${hub} bbox ${area.bbox} misses its city centre`);
+    assert.ok(north - south < 0.35 && east - west < 0.35, `${hub} bbox is too wide for a hub`);
+  }
+  assert.equal(names.size, AREAS.length, "hub names must be unique");
+  assert.ok(AREAS.length >= 40, `expected at least 40 hubs, saw ${AREAS.length}`);
+});

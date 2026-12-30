@@ -15,6 +15,7 @@
 
 const path = require("node:path");
 const { buildListingDescription } = require("./listing_copy.cjs");
+const { createStore } = require("./lib/supabase-store.cjs");
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.FIREBASE_PROJECT_ID || "swiftfind-cacc3";
 const OVERPASS_ENDPOINTS = [
@@ -47,15 +48,31 @@ const AREAS = [
   { area: "Ibadan", state: "Oyo", bbox: [7.28, 3.8, 7.48, 4.0] },
   { area: "Kano", state: "Kano", bbox: [11.9, 8.4, 12.1, 8.65] },
   { area: "Onitsha", state: "Anambra", bbox: [6.08, 6.74, 6.18, 6.84] },
+  { area: "Nnewi", state: "Anambra", bbox: [5.97, 6.86, 6.05, 6.96] },
+  { area: "Awka", state: "Anambra", bbox: [6.17, 7.03, 6.26, 7.12] },
   { area: "Aba", state: "Abia", bbox: [5.05, 7.29, 5.16, 7.41] },
+  { area: "Umuahia", state: "Abia", bbox: [5.49, 7.44, 5.57, 7.54] },
+  { area: "Abakaliki", state: "Ebonyi", bbox: [6.27, 8.06, 6.37, 8.17] },
   { area: "Benin City", state: "Edo", bbox: [6.27, 5.54, 6.41, 5.71] },
   { area: "Enugu", state: "Enugu", bbox: [6.39, 7.43, 6.51, 7.58] },
+  { area: "Nsukka", state: "Enugu", bbox: [6.82, 7.36, 6.90, 7.45] },
   { area: "Owerri", state: "Imo", bbox: [5.42, 6.96, 5.55, 7.10] },
   { area: "Warri", state: "Delta", bbox: [5.48, 5.68, 5.60, 5.82] },
+  { area: "Asaba", state: "Delta", bbox: [6.15, 6.65, 6.24, 6.75] },
   { area: "Abeokuta", state: "Ogun", bbox: [7.09, 3.28, 7.22, 3.41] },
+  { area: "Ijebu-Ode", state: "Ogun", bbox: [6.78, 3.87, 6.86, 3.98] },
+  { area: "Akure", state: "Ondo", bbox: [7.20, 5.13, 7.30, 5.25] },
+  { area: "Osogbo", state: "Osun", bbox: [7.72, 4.50, 7.82, 4.62] },
+  { area: "Ado-Ekiti", state: "Ekiti", bbox: [7.57, 5.16, 7.67, 5.28] },
   { area: "Uyo", state: "Akwa Ibom", bbox: [4.99, 7.87, 5.10, 8.01] },
+  { area: "Calabar", state: "Cross River", bbox: [4.91, 8.27, 5.01, 8.39] },
+  { area: "Yenagoa", state: "Bayelsa", bbox: [4.88, 6.21, 4.98, 6.33] },
   { area: "Kaduna", state: "Kaduna", bbox: [10.44, 7.36, 10.59, 7.52] },
-  { area: "Jos", state: "Plateau", bbox: [9.84, 8.80, 9.98, 8.96] }
+  { area: "Jos", state: "Plateau", bbox: [9.84, 8.80, 9.98, 8.96] },
+  { area: "Ilorin", state: "Kwara", bbox: [8.45, 4.49, 8.55, 4.62] },
+  { area: "Makurdi", state: "Benue", bbox: [7.68, 8.48, 7.78, 8.60] },
+  { area: "Lokoja", state: "Kogi", bbox: [7.75, 6.68, 7.85, 6.80] },
+  { area: "Minna", state: "Niger", bbox: [9.56, 6.49, 9.66, 6.62] }
 ];
 
 const GOOGLE_PLACES_TEXT_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
@@ -793,6 +810,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  main,
+  parseArgs,
   sanitizeNigerianPhone,
   isValidNigerianMobile,
   normalizeKey,

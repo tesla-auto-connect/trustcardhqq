@@ -21,13 +21,23 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
 - `firestore.rules` — legacy rules retained for rollback/reference only; the
   live app no longer reads or writes Firestore.
 - `scripts/import-nigeria-businesses.js` — strict phone-only importer covering
-  27 Nigerian commercial hubs via OpenStreetMap/Overpass. When
-  `GOOGLE_PLACES_API_KEY` is set it also queries Google Places Text Search and
-  Place Details. It enriches phone-less listings and creates deduplicated
-  `osm-*` / `google-*` businesses; it never creates a listing without a valid
-  13-digit `23470/23480/23481/23490/23491` mobile number.
+  43 Nigerian commercial hubs (`AREAS`) via OpenStreetMap/Overpass, including
+  the Anambra cluster (Onitsha, Nnewi, Awka) plus Nsukka, Umuahia, Abakaliki,
+  Asaba, Ijebu-Ode, Akure, Osogbo, Ado-Ekiti, Calabar, Yenagoa, Ilorin,
+  Makurdi, Lokoja and Minna. When `GOOGLE_PLACES_API_KEY` is set it also queries
+  Google Places Text Search and Place Details. It enriches phone-less listings
+  and creates deduplicated `osm-*` / `google-*` businesses; it never creates a
+  listing without a valid 13-digit `23470/23480/23481/23490/23491` mobile
+  number. It writes through `scripts/lib/supabase-store.cjs`, so the script
+  must keep `const { createStore } = require("./lib/supabase-store.cjs")` —
+  without it `main()` dies at the first store call, which is exactly how the
+  nightly cron broke (the suite now runs `main()` against a stubbed fetch).
 - `.github/workflows/auto-import.yml` — the production 2:00 AM WAT daily import
-  (`0 1 * * *` UTC) using the strict importer and optional Google Places.
+  (`0 1 * * *` UTC) using the strict importer and optional Google Places. Its
+  `workflow_dispatch` takes `max_per_area` and `dry_run`; dispatch with
+  `dry_run: true` to exercise all hubs through Overpass without writing. Every
+  area costs one Overpass round trip plus `--delay-ms`, so 43 hubs take roughly
+  five minutes against the 90-minute job timeout.
 - `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
   using the same strict rules.
 
