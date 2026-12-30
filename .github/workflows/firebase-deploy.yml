@@ -9,34 +9,72 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+env:
+  FIREBASE_PROJECT: swiftfind-cacc3
+
 jobs:
-  deploy:
+  validate:
+    name: Validate domain logic
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
-
-      - name: Authenticate to Google Cloud
-        uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-
-      - name: Install Firebase CLI
-        run: npm install --global firebase-tools
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
 
       - name: Install functions dependencies
-        run: npm --prefix functions ci
+        run: npm --prefix functions ci --no-audit --no-fund
 
       - name: Test moderation and directory domain logic
         run: npm --prefix functions test
 
+  deploy:
+    name: Deploy rules and hosting
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # `secrets` is not readable from a step-level `if`, so the credential is
+      # mapped into the environment and the deploy steps are gated on it.
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT || secrets.GCP_SA_KEY }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Report skipped deploy
+        if: env.FIREBASE_SERVICE_ACCOUNT == ''
+        run: |
+          echo "::notice title=Firebase deploy skipped::No FIREBASE_SERVICE_ACCOUNT repository secret, so Firestore rules and Firebase Hosting were not deployed. swiftfindhq.com.ng is served by GitHub Pages; add the service-account JSON as the FIREBASE_SERVICE_ACCOUNT secret to enable this job."
+
+      - name: Authenticate to Google Cloud
+        if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        uses: google-github-actions/auth@v3
+        with:
+          credentials_json: ${{ env.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Install Firebase CLI
+        if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        run: npm install --global firebase-tools --no-audit --no-fund
+
       - name: Deploy Firestore rules
-        run: firebase deploy --only firestore:rules --project swiftfind-cacc3 --non-interactive
+        if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        run: firebase deploy --only firestore:rules --project "$FIREBASE_PROJECT" --non-interactive
 
       - name: Deploy Hosting
-        run: firebase deploy --only hosting --project swiftfind-cacc3 --non-interactive
+        if: env.FIREBASE_SERVICE_ACCOUNT != ''
+        run: firebase deploy --only hosting --project "$FIREBASE_PROJECT" --non-interactive
