@@ -233,7 +233,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "26";
+const SW_ASSET_VERSION = "27";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -1604,7 +1604,21 @@ window.syncLocationFilterFromRoute = () => {
   const city = currentDirectoryRoute.city || "";
   const country = currentDirectoryRoute.country || "";
   const desired = city ? `city:${city}` : country ? `country:${country}` : "";
-  select.value = desired && Array.from(select.options).some(entry => entry.value === desired) ? desired : "";
+  if (!desired) {
+    select.value = "";
+    return;
+  }
+  // A deep link can name a city the loaded page never mentions, so the option
+  // may not exist yet; add it instead of falling back to All Nigeria.
+  if (!Array.from(select.options).some(entry => entry.value === desired)) {
+    const option = document.createElement("option");
+    option.value = desired;
+    option.textContent = city || country;
+    const countries = Array.from(select.querySelectorAll('option[value^="country:"]'));
+    if (countries.length) countries[countries.length - 1].after(option);
+    else select.appendChild(option);
+  }
+  select.value = desired;
 };
 
 // The header location picker drives the public directory and, for an admin, the
