@@ -1,5 +1,5 @@
 {
-  "count": 626,
+  "count": 624,
   "routes": {
     "/abeokuta/auto-mechanic-rewire": "/",
     "/agro-allied-poultry/gombe": "/",
@@ -103,7 +103,6 @@
     "/business/divine-restoration-beauty-parlor": "/",
     "/business/domino": "/lagos",
     "/business/domino-2": "/",
-    "/business/dpc-pharmacy": "/",
     "/business/dream-suites-ltd": "/",
     "/business/dried-wood-vendor": "/",
     "/business/duke-and-duchess-executive-salon": "/",
@@ -294,7 +293,6 @@
     "/business/skylark-pharmacy": "/abuja",
     "/business/slot": "/abuja",
     "/business/slot-2": "/",
-    "/business/spar": "/business/spar-3",
     "/business/sparsh-pharmacy-and-stores": "/",
     "/business/stamart": "/lagos",
     "/business/sunnok-furniture": "/",
