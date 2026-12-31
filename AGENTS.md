@@ -630,3 +630,30 @@ Firebase web SDK config already embedded in `owner.js`.
   `scripts/import-vendor-feed.mjs`, which upserts `public.products` over the
   REST API with the service role. It exits early when either secret is unset, so
   the daily schedule stays green on a fork and costs nothing.
+- Product pages are a real crawlable surface: `buildProductSeoPages()` in
+  `functions/sitemap.js` publishes `/product/<city>/<title-slug>-<id tail>` for
+  active, in-stock, unexpired products whose seller is not suspended, and
+  `scripts/build-sitemap.mjs` writes the static page, the Product/Offer JSON-LD
+  and the sitemap entry. `owner.js` recomputes the same slug in
+  `productPageSlug()` and opens `/product/...` in the live feed
+  (`openProductRoute`), so the static page and the SPA never disagree.
+- The feed and the directory share one shell: any directory renderer that
+  re-shows `#view-home` must go through `setDirectoryHomeVisibility()`, because
+  a late directory refresh used to yank a buyer out of an open products feed or
+  a `/product/...` deep link. `feedProducts` is declared with the route state at
+  the top of `owner.js` for the same reason — `updateDirectoryMetadata()` reads
+  it while the route is parsed, before Module 7 is evaluated (TDZ).
+- A city filter with no stock is not a dead end: `nearbyProductFallback()` widens
+  from the city to the state to the country and `renderProductsFeed` prints
+  `nearbyProductNote()` above the grid. The exact-city view never says "nearby".
+- The admin directory heading prints the live platform total (`renderDirectoryCount`
+  / `paintKnownDirectoryTotal`, cached in `swiftfind_platform_totals_v1`), so the
+  number beside "Businesses & Services" matches the 1,500+ shops the directory
+  actually holds instead of the loaded page slice.
+- Bulk CSV seeding lives in the Admin Control Center (`#admin-seed-panel`,
+  `handleSeedCsvFile` / `importSeedCsv` in `owner.js`). Rows become ordinary
+  free probation listings (`source: "admin_csv"`, deterministic
+  `seed-<phone>` id, no owner, no badge, no price), phones are de-duplicated
+  against the whole table before any write, and the admin gets one
+  `?claim=1` "Claim Your Shop" invitation per shop. It never adds a payment,
+  a fee or a paid placement.

@@ -43,7 +43,9 @@ test("the admin overview renders the database totals and falls back to the slice
   assert.match(owner, /adminPlatformTotals = await fetchPlatformTotals\(\);/);
   const render = owner.slice(owner.indexOf("function renderAdminOverview()"), owner.indexOf("function renderAdminControlCenter()"));
   assert.match(render, /const totals = adminPlatformTotals;/);
-  assert.match(render, /const totalListings = totals \? totals\.total : adminBusinesses\.length;/);
+  assert.match(render, /const knownTotal = adminBusinesses\.length \|\| directoryTotalCount \|\| cachedDirectoryTotal\(\) \|\| 0;/);
+  assert.match(render, /const totalListings = totals \? totals\.total : knownTotal;/);
+  assert.doesNotMatch(render, /totalListings = totals \? totals\.total : 0;/, "an unresolved count never prints zero");
   assert.match(render, /const claimedShops = totals \? totals\.claimed :/);
   assert.match(render, /const activeVerified = totals \? totals\.verified :/);
   assert.match(render, /const pendingOutreach = totals \? totals\.pendingOutreach :/);

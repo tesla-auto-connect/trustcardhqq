@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { whatsAppNumberForListing } from "./whatsapp-number.mjs";
 
 const require = createRequire(import.meta.url);
-const { SITE_ORIGIN, buildSitemapXml, buildStaticSeoPages } = require("../functions/sitemap.js");
+const { SITE_ORIGIN, buildSitemapXml, buildStaticSeoPages, buildProductSeoPages } = require("../functions/sitemap.js");
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.join(__dirname, "..");
@@ -45,6 +45,39 @@ async function loadBusinesses() {
   if (businesses.length) return businesses;
   const payload = JSON.parse(await readFile(path.join(repoRoot, "data", "listings.json"), "utf8"));
   return (Array.isArray(payload) ? payload : payload.listings || []).map(item => ({ ...item }));
+}
+
+// The public products feed is the same `products` table the browser reads with
+// the publishable key, so a product page is built from public data only.
+async function loadProducts() {
+  const products = [];
+  let offset = 0;
+  try {
+    while (true) {
+      const url = new URL(`${supabaseUrl}/rest/v1/products`);
+      url.searchParams.set("select", "id,data,updated_at");
+      url.searchParams.set("status", "eq.active");
+      url.searchParams.set("limit", String(pageSize));
+      url.searchParams.set("offset", String(offset));
+      url.searchParams.set("order", "id.asc");
+      const response = await fetch(url, {
+        headers: {
+          apikey: supabaseKey,
+          Authorization: `Bearer ${supabaseKey}`
+        }
+      });
+      if (!response.ok) throw new Error(`Supabase REST ${response.status}: ${await response.text()}`);
+      const rows = await response.json();
+      if (!Array.isArray(rows) || rows.length === 0) break;
+      for (const row of rows) products.push({ id: row.id, ...(row.data || {}) });
+      if (rows.length < pageSize) break;
+      offset += rows.length;
+    }
+  } catch (error) {
+    console.warn(`Product pages skipped (${error.message}).`);
+    return [];
+  }
+  return products;
 }
 
 function escapeHtml(value) {
@@ -99,6 +132,55 @@ function localBusinessNode(business, pagePath) {
   return node;
 }
 
+function productJsonLd(page) {
+  const product = page.product || {};
+  const canonical = `${SITE_ORIGIN}${page.path}`;
+  const node = {
+    "@type": "Product",
+    "@id": canonical,
+    name: String(product.title || "").slice(0, 160),
+    description: String(product.description || page.description || "").slice(0, 500),
+    url: canonical,
+    category: String(product.category || "").slice(0, 80) || undefined,
+    itemCondition: product.condition === "Brand New"
+      ? "https://schema.org/NewCondition"
+      : product.condition === "Repair Service"
+        ? "https://schema.org/UsedCondition"
+        : product.condition ? "https://schema.org/UsedCondition" : undefined,
+    brand: { "@type": "Brand", name: String(page.seller?.name || product.sellerName || "SwiftFind HQ").slice(0, 80) }
+  };
+  const image = String(product.image_url || product.image_urls?.[0] || "");
+  if (/^https?:\/\//i.test(image)) node.image = [image];
+  const price = Number(page.product?.price || 0);
+  if (price > 0) {
+    node.offers = {
+      "@type": "Offer",
+      price: price.toFixed(2),
+      priceCurrency: String(product.currency || "NGN").slice(0, 3).toUpperCase(),
+      availability: product.in_stock === false ? "https://schema.org/OutOfStock" : "https://schema.org/InStock",
+      url: canonical,
+      seller: {
+        "@type": "Organization",
+        name: String(page.seller?.name || product.sellerName || "SwiftFind HQ").slice(0, 120),
+        ...(page.seller && /^https?:\/\//i.test(String(page.seller.photo || "")) ? { logo: page.seller.photo } : {})
+      }
+    };
+  }
+  if (page.city) {
+    node.availableAtOrFrom = {
+      "@type": "Place",
+      name: page.city,
+      address: {
+        "@type": "PostalAddress",
+        addressLocality: page.city,
+        addressRegion: String(page.seller?.state || "").slice(0, 80),
+        addressCountry: String(page.seller?.country || "Nigeria")
+      }
+    };
+  }
+  return JSON.stringify({ "@context": "https://schema.org", ...node }).replace(/</g, "\\u003c");
+}
+
 function businessJsonLd(page) {
   return JSON.stringify(localBusinessNode(page.business, page.path)).replace(/</g, "\\u003c");
 }
@@ -128,17 +210,42 @@ function landingJsonLd(page) {
   }).replace(/</g, "\\u003c");
 }
 
+function productImage(page) {
+  const image = String(page.product?.image_url || page.product?.image_urls?.[0] || "");
+  return /^https?:\/\//i.test(image) ? image : "";
+}
+
+function productDetailsHtml(page, phone, whatsappPhone) {
+  const product = page.product || {};
+  const price = Number(product.price || 0);
+  const city = page.city || "";
+  const sellerName = String(product.sellerName || "").slice(0, 120);
+  const image = productImage(page);
+  return `${image ? `<img src="${escapeHtml(image)}" alt="${escapeHtml(product.title || "Product")}" style="width:100%;border-radius:14px;margin-bottom:14px" loading="eager" />` : ""}
+       <p class="price" style="font-size:1.5rem;font-weight:800;color:#065f46;margin:0 0 6px">${price > 0 ? `₦${price.toLocaleString("en-NG")}` : "Price on request"}</p>
+       ${page.condition ? `<p><span class="badge" style="display:inline-block;background:#ecfdf5;color:#065f46;border-radius:999px;padding:3px 10px;font-size:.75rem;font-weight:700">${escapeHtml(page.condition)}</span></p>` : ""}
+       <p>${escapeHtml(String(product.category || "Item"))}${city ? ` · ${escapeHtml(city)}` : ""}</p>
+       ${sellerName ? `<p>Sold by <strong>${escapeHtml(sellerName)}</strong>${page.seller && page.seller.trust_status === "verified" ? " · ★ Verified shop" : ""}</p>` : ""}
+       ${phone ? `<p>Call: <a href="tel:${escapeHtml(phone)}">${escapeHtml(phone)}</a></p>` : ""}
+       ${whatsappPhone ? `<p>WhatsApp: <a href="https://wa.me/${whatsappPhone.replace(/[^0-9]/g, "")}?text=${encodeURIComponent(`Hi, is "${String(product.title || "").slice(0, 60)}" still available on SwiftFind?`)}">${escapeHtml(whatsappPhone)}</a></p>` : ""}
+       <p>${escapeHtml(String(product.description || "").slice(0, 900))}</p>
+       ${page.seller ? `<p><a href="/business/${escapeHtml(page.seller.seoSlug || page.seller.slug || "")}">See the shop profile and trust status</a></p>` : ""}`;
+}
+
 function pageHtml(page) {
   const canonical = `${SITE_ORIGIN}${page.path}`;
   const appHref = `/?route=${encodeURIComponent(page.path)}`;
+  const isProduct = page.type === "product";
   const isBusiness = page.type === "business";
-  const business = isBusiness ? page.business : null;
+  const business = isBusiness ? page.business : (isProduct ? page.seller : null);
   const phone = business ? absolutePhone(business.phone || business.whatsapp) : "";
   const whatsappPhone = business && business.hasWhatsApp ? absolutePhone(business.whatsappNumber || business.whatsapp) : "";
   const rating = business && Number(business.ratingAverage) > 0 && Number(business.reviewCount) > 0
     ? `<p class="rating">★ ${Number(business.ratingAverage).toFixed(1)} / 5 from ${Number(business.reviewCount)} review${Number(business.reviewCount) === 1 ? "" : "s"}</p>`
     : "";
-  const details = isBusiness
+  const details = isProduct
+    ? productDetailsHtml(page, phone, whatsappPhone)
+    : isBusiness
     ? `<p>${escapeHtml(business.category || "Local business")}${business.city ? ` · ${escapeHtml(business.city)}` : ""}${business.country ? `, ${escapeHtml(business.country)}` : ""}</p>
        <p>${escapeHtml(business.address || "")}</p>
        ${phone ? `<p>Call: <a href="tel:${escapeHtml(phone)}">${escapeHtml(phone)}</a></p>` : ""}
@@ -156,16 +263,19 @@ function pageHtml(page) {
   <meta name="description" content="${escapeHtml(page.description)}">
   <meta name="robots" content="index,follow,max-image-preview:large">
   <link rel="canonical" href="${escapeHtml(canonical)}">
-  <meta property="og:type" content="${isBusiness ? "business.business" : "website"}">
+  <meta property="og:type" content="${isProduct ? "product" : isBusiness ? "business.business" : "website"}">
   <meta property="og:site_name" content="SwiftFind HQ">
   <meta property="og:title" content="${escapeHtml(page.title)}">
   <meta property="og:description" content="${escapeHtml(page.description)}">
   <meta property="og:url" content="${escapeHtml(canonical)}">
-  <meta property="og:image" content="${escapeHtml(isBusiness && /^https?:\/\//i.test(String(business.photo || "")) ? business.photo : `${SITE_ORIGIN}/share.jpg`)}">
+  <meta property="og:image" content="${escapeHtml(productImage(page) || (isBusiness && /^https?:\/\//i.test(String(business.photo || "")) ? business.photo : `${SITE_ORIGIN}/share.jpg`))}">
+  ${isProduct && page.product.price > 0 ? `<meta property="product:price:amount" content="${page.product.price}">
+  <meta property="product:price:currency" content="${escapeHtml(String(page.product.currency || "NGN").toUpperCase())}">
+  <meta property="product:availability" content="${page.product.in_stock === false ? "out of stock" : "in stock"}">` : ""}
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="${escapeHtml(page.title)}">
   <meta name="twitter:description" content="${escapeHtml(page.description)}">
-  <script type="application/ld+json">${isBusiness ? businessJsonLd(page) : landingJsonLd(page)}</script>
+  <script type="application/ld+json">${isProduct ? productJsonLd(page) : isBusiness ? businessJsonLd(page) : landingJsonLd(page)}</script>
   <style>
     :root{color-scheme:light}*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:#f8fafc;color:#0f172a}
     main{max-width:760px;margin:0 auto;padding:40px 20px}.brand{font-weight:800;color:#047857;text-decoration:none}
@@ -318,7 +428,8 @@ function hasContactNumber(business) {
 
 async function main() {
   const businesses = (await loadBusinesses()).filter(hasContactNumber);
-  const xml = buildSitemapXml(businesses);
+  const productPages = buildProductSeoPages(await loadProducts(), businesses);
+  const xml = buildSitemapXml(businesses, productPages.map((page) => page.path));
   const urlCount = (xml.match(/<url>/g) || []).length;
   if (urlCount > 50000) {
     throw new Error(`sitemap.xml would contain ${urlCount} URLs; split it before deploying.`);
@@ -340,7 +451,7 @@ async function main() {
   // business and landing page returns real 200 content before the SPA loads.
   const { businessPages, landingPages } = buildStaticSeoPages(businesses);
   const feedCount = await writeListingFeed(businesses);
-  const seoPages = [...businessPages, ...landingPages];
+  const seoPages = [...businessPages, ...landingPages, ...productPages];
   const manifestPath = path.join(repoRoot, ".seo-pages.json");
   let previousRoutes = [];
   try {
@@ -356,7 +467,7 @@ async function main() {
     await writeSeoPage(page);
   }
   await writeFile(manifestPath, `${JSON.stringify([...currentRoutes].sort(), null, 2)}\n`, "utf8");
-  console.log(`Wrote sitemap.xml with ${urlCount} URLs from ${businesses.length} businesses, ${businessPages.length} business SEO pages, ${landingPages.length} landing SEO pages, ${feedCount} static feed listings and refreshed robots.txt.`);
+  console.log(`Wrote sitemap.xml with ${urlCount} URLs from ${businesses.length} businesses and ${productPages.length} products, ${businessPages.length} business SEO pages, ${landingPages.length} landing SEO pages, ${productPages.length} product SEO pages, ${feedCount} static feed listings and refreshed robots.txt.`);
 }
 
 // A page whose last shop lost its number disappears from the sitemap. Left

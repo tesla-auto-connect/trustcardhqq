@@ -70,7 +70,7 @@ function toIsoDate(value) {
   return Number.isFinite(millis) ? new Date(millis).toISOString() : "";
 }
 
-function buildSitemapEntries(businesses = []) {
+function buildSitemapEntries(businesses = [], extraPaths = []) {
   const entries = new Map();
   const addEntry = (loc, lastmod) => {
     const existing = entries.get(loc);
@@ -126,6 +126,13 @@ function buildSitemapEntries(businesses = []) {
     addEntry(`/business/${businessSlug}`, lastmod);
   }
 
+  // Product pages carry their own lastmod-less entries: a price change is the
+  // only update and Google re-crawls a live product often enough on its own.
+  for (const extra of extraPaths) {
+    const clean = String(extra || "").trim();
+    if (/^\/[a-z0-9][a-z0-9/-]*$/i.test(clean)) addEntry(clean);
+  }
+
   for (const country of countries) addEntry(`/country/${country}`);
   for (const city of DIRECTORY_CITIES.map(directorySlug)) addEntry(`/${city}`);
   for (const category of categories) addEntry(`/category/${category}`);
@@ -144,8 +151,8 @@ function escapeXml(value) {
   })[character]);
 }
 
-function buildSitemapXml(businesses = []) {
-  const entries = buildSitemapEntries(businesses);
+function buildSitemapXml(businesses = [], extraPaths = []) {
+  const entries = buildSitemapEntries(businesses, extraPaths);
   return `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n` +
     entries.map((entry) => {
@@ -296,8 +303,84 @@ function buildStaticSeoPages(businesses = []) {
   return { businessPages, landingPages };
 }
 
+// A product page lives at /product/<city>/<title-slug>-<id tail>. The id tail
+// keeps two "iPhone 13" posts in the same city apart, and the SPA recomputes the
+// exact same slug in owner.js (productPageSlug) for its in-app links.
+function productRouteId(product = {}) {
+  const raw = String(product.id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+  return raw.slice(-6) || "item";
+}
+
+function productPageSlug(product = {}) {
+  const title = directorySlug(product.title || product.name || "item") || "item";
+  return `${title}-${productRouteId(product)}`;
+}
+
+function productPagePath(product = {}) {
+  const city = directorySlug(product.business_city || product.city || "");
+  if (!city) return "";
+  return `/product/${city}/${productPageSlug(product)}`;
+}
+
+function productIsPublic(product = {}) {
+  if (!product || !String(product.title || "").trim()) return false;
+  if (String(product.status || "active") !== "active") return false;
+  if (product.in_stock === false) return false;
+  const expires = Date.parse(product.expires_at || product.expiresAt || "");
+  if (Number.isFinite(expires) && expires < Date.now()) return false;
+  return true;
+}
+
+function productPriceValue(product = {}) {
+  const value = Number(String(product.price ?? "").replace(/[^0-9.]/g, ""));
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+// Products are the newest crawlable surface: they carry the price, the
+// condition and the seller's city, which is exactly what a "used iPhone in
+// Onitsha" search wants. Financial/price data is only published when the seller
+// gave a number, so a "Negotiable" listing never claims a price of zero.
+function buildProductSeoPages(products = [], businesses = []) {
+  const sellers = new Map((businesses || []).map((business) => [String(business.id || business.slug || ""), business]));
+  const sellerBySlug = new Map((businesses || []).map((business) => [directorySlug(business.name), business]));
+  const seen = new Set();
+  const pages = [];
+  for (const product of products) {
+    if (!productIsPublic(product)) continue;
+    const path = productPagePath(product);
+    if (!path || seen.has(path)) continue;
+    seen.add(path);
+    const seller = sellers.get(String(product.business_id || "")) ||
+      sellerBySlug.get(directorySlug(product.business_name)) || null;
+    if (seller && (seller.trust_status === "suspended" || seller.account_locked === true)) continue;
+    const city = String(product.business_city || product.city || "").trim();
+    const title = String(product.title).trim();
+    const price = productPriceValue(product);
+    const condition = String(product.condition || "").trim();
+    const sellerName = String(seller?.name || product.business_name || "a verified seller").trim();
+    const description = String(product.description || "").trim();
+    pages.push({
+      path,
+      type: "product",
+      product: { ...product, city, sellerName, price },
+      seller,
+      title: `${title}${city ? ` in ${city}` : ""}${price ? ` — ₦${price.toLocaleString("en-NG")}` : ""} | SwiftFind HQ`,
+      description: (description.slice(0, 140) ||
+        `${title}${condition ? ` (${condition})` : ""} from ${sellerName}${city ? ` in ${city}` : ""}. Contact the seller directly on WhatsApp with no middleman.`).trim(),
+      heading: title,
+      city,
+      condition
+    });
+  }
+  return pages;
+}
+
 module.exports = {
   SITE_ORIGIN,
+  productPageSlug,
+  productPagePath,
+  productIsPublic,
+  buildProductSeoPages,
   AFRICA_COUNTRIES,
   directorySlug,
   DIRECTORY_CITIES,
