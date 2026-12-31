@@ -235,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "39";
+const SW_ASSET_VERSION = "40";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -6352,6 +6352,7 @@ window.renderAdminFollowUpPanel = function () {
 
 const feedBusinessCache = new Map();
 let feedLoaded = false;
+let feedLoadPromise = null;
 let myInventory = [];
 let editingProductId = "";
 let editingProductImage = "";
@@ -7261,33 +7262,38 @@ async function hydrateFeedBusinesses() {
 }
 
 async function loadProductsFeed(force = false) {
-  const grid = document.getElementById("products-feed-grid");
-  if (!grid) return;
-  if (feedLoaded && !force) return;
-  grid.innerHTML = '<p class="col-span-full py-10 text-center text-xs text-slate-500">Loading the marketplace…</p>';
-  try {
-    const snapshot = await getDocs(query(
-      collection(db, "products"),
-      where("status", "==", "active"),
-      limit(120)
-    ));
-    const now = Date.now();
-    feedProducts = snapshot.docs
-      .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
-      .filter(product => product.in_stock !== false && timestampMillis(product.expires_at) > now);
-    await hydrateFeedBusinesses();
-    feedProducts = feedProducts.filter(product => {
-      const business = productSeller(product);
-      return !business || (business.trust_status !== "suspended" && business.account_locked !== true);
-    });
-    feedLoaded = true;
-    populateProductCities();
-    renderProductsFeed();
-  } catch (error) {
-    grid.innerHTML = `<p class="col-span-full py-10 text-center text-xs text-rose-600">Could not load products: ${escapeHtml(error.message)}</p>`;
-  }
+  if (feedLoadPromise && !force) return feedLoadPromise;
+  // Switching the view starts a load and openProductRoute awaits one in the same
+  // tick; two queries used to race and the slower render wiped the focused card.
+  feedLoadPromise = (async () => {
+    const grid = document.getElementById("products-feed-grid");
+    if (!grid) return;
+    if (feedLoaded && !force) return;
+    grid.innerHTML = '<p class="col-span-full py-10 text-center text-xs text-slate-500">Loading the marketplace…</p>';
+    try {
+      const snapshot = await getDocs(query(
+        collection(db, "products"),
+        where("status", "==", "active"),
+        limit(120)
+      ));
+      const now = Date.now();
+      feedProducts = snapshot.docs
+        .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+        .filter(product => product.in_stock !== false && timestampMillis(product.expires_at) > now);
+      await hydrateFeedBusinesses();
+      feedProducts = feedProducts.filter(product => {
+        const business = productSeller(product);
+        return !business || (business.trust_status !== "suspended" && business.account_locked !== true);
+      });
+      feedLoaded = true;
+      populateProductCities();
+      renderProductsFeed();
+    } catch (error) {
+      grid.innerHTML = `<p class="col-span-full py-10 text-center text-xs text-rose-600">Could not load products: ${escapeHtml(error.message)}</p>`;
+    }
+  })();
+  return feedLoadPromise;
 }
-
 function populateProductCities() {
   const select = document.getElementById("product-filter-city");
   if (!select) return;
