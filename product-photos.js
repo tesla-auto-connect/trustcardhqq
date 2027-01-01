@@ -123,7 +123,9 @@ export function sampleProductPhoto(product = {}) {
 // card must say so.
 export function productPhotoSource(product = {}) {
   const uploaded = uploadedProductPhoto(product);
-  if (uploaded) return { src: uploaded, sample: false };
+  // A shipped photo can sit on the row (the catalogue backfill writes it), but
+  // it is still a stand-in for the vendor's own item, so the card says so.
+  if (uploaded) return { src: uploaded, sample: uploaded.startsWith(PHOTO_BASE) };
   return { src: sampleProductPhoto(product), sample: true };
 }
 

@@ -10,6 +10,8 @@
 //
 // Nothing here touches the network: the caller writes the rows.
 
+import { PRODUCT_PHOTOS } from "../product-photos.js";
+
 export const AI_CATALOG_SOURCE = "ai_catalog";
 export const AI_CATALOG_MIN = 4;
 export const AI_CATALOG_MAX = 6;
@@ -60,80 +62,83 @@ export const CITY_FACTORS = Object.freeze({
   kaduna: 0.98
 });
 
-const template = (title, condition, [low, high], description) => ({ title, condition, band: [low, high], description });
+// `photo` names a real picture of that exact item (see product-photos.js), so a
+// generated row never falls back to a keyword guess or a blank card.
+const template = (title, condition, [low, high], description, photo) =>
+  ({ title, condition, band: [low, high], description, photo });
 
 export const CATALOG_TEMPLATES = Object.freeze({
   [NICHE_AUTO_PARTS]: [
-    template("Front brake pad set (Toyota Corolla 2009–2019)", "Brand New", [8500, 18000], "Genuine front brake pad set, fits Toyota Corolla 2009–2019. Fitted in-shop with a brake fluid top-up."),
-    template("Shock absorber pair (Honda Accord)", "Brand New", [22000, 45000], "Gas shock absorber pair for Honda Accord. Sold per pair, fitting available on site."),
-    template("Car battery 75Ah maintenance-free", "Brand New", [65000, 110000], "75Ah maintenance-free battery with 12-month warranty. Old battery accepted in part exchange."),
-    template("Engine oil 5W-30 (5 litres)", "Brand New", [18000, 35000], "Fully synthetic 5W-30 engine oil, 5-litre pack. Oil filter and labour quoted separately."),
-    template("Headlamp assembly (Toyota Highlander)", "UK Used", [25000, 60000], "Clean UK-used headlamp assembly, tested before dispatch. Left or right side available."),
-    template("Side mirror with indicator (Lexus RX350)", "UK Used", [12000, 25000], "Complete side mirror with indicator, plug-and-play connector. Specify the side when ordering.")
+    template("Front brake pad set (Toyota Corolla 2009–2019)", "Brand New", [8500, 18000], "Genuine front brake pad set, fits Toyota Corolla 2009–2019. Fitted in-shop with a brake fluid top-up.", "carParts"),
+    template("Shock absorber pair (Honda Accord)", "Brand New", [22000, 45000], "Gas shock absorber pair for Honda Accord. Sold per pair, fitting available on site.", "carParts"),
+    template("Car battery 75Ah maintenance-free", "Brand New", [65000, 110000], "75Ah maintenance-free battery with 12-month warranty. Old battery accepted in part exchange.", "carParts"),
+    template("Engine oil 5W-30 (5 litres)", "Brand New", [18000, 35000], "Fully synthetic 5W-30 engine oil, 5-litre pack. Oil filter and labour quoted separately.", "carParts"),
+    template("Headlamp assembly (Toyota Highlander)", "UK Used", [25000, 60000], "Clean UK-used headlamp assembly, tested before dispatch. Left or right side available.", "carParts"),
+    template("Side mirror with indicator (Lexus RX350)", "UK Used", [12000, 25000], "Complete side mirror with indicator, plug-and-play connector. Specify the side when ordering.", "carParts")
   ],
   [NICHE_PHONES]: [
-    template("iPhone 11 64GB", "UK Used", [285000, 360000], "UK-used iPhone 11, 64GB, battery health above 85%. Comes with a charger and a 7-day check warranty."),
-    template("Tecno Camon 20 (256GB)", "Brand New", [185000, 240000], "Brand-new Tecno Camon 20, 8GB RAM, 256GB storage, sealed with a one-year warranty."),
-    template("Infinix Hot 30 (128GB)", "Brand New", [150000, 190000], "Brand-new Infinix Hot 30, 128GB storage, 5000mAh battery, sealed carton."),
-    template("20,000mAh power bank", "Brand New", [18000, 35000], "Fast-charging 20,000mAh power bank with USB-C and dual USB-A outputs."),
-    template("65W fast charger with cable", "Brand New", [5000, 12000], "65W GaN fast charger with a braided USB-C cable, works with most Android and iPhone models."),
-    template("Wireless earbuds with charging case", "Brand New", [15000, 45000], "Bluetooth 5.3 earbuds with a charging case and touch controls. Tested before dispatch.")
+    template("iPhone 11 64GB", "UK Used", [285000, 360000], "UK-used iPhone 11, 64GB, battery health above 85%. Comes with a charger and a 7-day check warranty.", "smartphone"),
+    template("Tecno Camon 20 (256GB)", "Brand New", [185000, 240000], "Brand-new Tecno Camon 20, 8GB RAM, 256GB storage, sealed with a one-year warranty.", "smartphone"),
+    template("Infinix Hot 30 (128GB)", "Brand New", [150000, 190000], "Brand-new Infinix Hot 30, 128GB storage, 5000mAh battery, sealed carton.", "smartphone"),
+    template("20,000mAh power bank", "Brand New", [18000, 35000], "Fast-charging 20,000mAh power bank with USB-C and dual USB-A outputs.", "charger"),
+    template("65W fast charger with cable", "Brand New", [5000, 12000], "65W GaN fast charger with a braided USB-C cable, works with most Android and iPhone models.", "charger"),
+    template("Wireless earbuds with charging case", "Brand New", [15000, 45000], "Bluetooth 5.3 earbuds with a charging case and touch controls. Tested before dispatch.", "electronics")
   ],
   [NICHE_SOLAR]: [
-    template("1.5kVA pure sine wave inverter", "Brand New", [180000, 260000], "1.5kVA pure sine wave inverter for a small home or shop. Installation quoted separately."),
-    template("200Ah deep-cycle battery", "Brand New", [250000, 340000], "200Ah deep-cycle tubular battery for inverter systems, with a 12-month warranty."),
-    template("200W monocrystalline solar panel", "Brand New", [45000, 70000], "200W monocrystalline panel with mounting brackets and MC4 connectors."),
-    template("1kVA hybrid inverter with MPPT", "Brand New", [320000, 450000], "1kVA hybrid inverter with a built-in MPPT controller. Runs lights, fans and a TV."),
-    template("Solar street light 100W", "Brand New", [55000, 90000], "100W all-in-one solar street light with motion sensor and remote."),
-    template("Solar installation and wiring kit", "Brand New", [35000, 60000], "Cables, breakers, changeover switch and mounting hardware for a small installation.")
+    template("1.5kVA pure sine wave inverter", "Brand New", [180000, 260000], "1.5kVA pure sine wave inverter for a small home or shop. Installation quoted separately.", "solar"),
+    template("200Ah deep-cycle battery", "Brand New", [250000, 340000], "200Ah deep-cycle tubular battery for inverter systems, with a 12-month warranty.", "solar"),
+    template("200W monocrystalline solar panel", "Brand New", [45000, 70000], "200W monocrystalline panel with mounting brackets and MC4 connectors.", "solar"),
+    template("1kVA hybrid inverter with MPPT", "Brand New", [320000, 450000], "1kVA hybrid inverter with a built-in MPPT controller. Runs lights, fans and a TV.", "solar"),
+    template("Solar street light 100W", "Brand New", [55000, 90000], "100W all-in-one solar street light with motion sensor and remote.", "solar"),
+    template("Solar installation and wiring kit", "Brand New", [35000, 60000], "Cables, breakers, changeover switch and mounting hardware for a small installation.", "solar")
   ],
   [NICHE_ELECTRONICS]: [
-    template("HP EliteBook 840 G6 (i5, 16GB, 512GB SSD)", "UK Used", [420000, 650000], "UK-used HP EliteBook, Core i5, 16GB RAM, 512GB SSD. Battery and keyboard tested."),
-    template("Dell Latitude 7490 (i7, 16GB, 512GB SSD)", "UK Used", [380000, 580000], "UK-used Dell Latitude 7490, Core i7, 16GB RAM, 512GB SSD, backlit keyboard."),
-    template('43" smart television', "Brand New", [220000, 320000], 'Brand-new 43-inch smart TV, full HD, with a wall bracket and one-year warranty.'),
-    template("2.5kVA petrol generator", "Brand New", [280000, 420000], "2.5kVA petrol generator, key start, low fuel consumption. Serviced before delivery."),
-    template("Double-door refrigerator 350L", "Brand New", [260000, 420000], "350-litre double-door refrigerator, frost free, with a two-year compressor warranty."),
-    template("Bluetooth soundbar 120W", "Brand New", [45000, 85000], "120W soundbar with HDMI ARC and Bluetooth, remote included.")
+    template("HP EliteBook 840 G6 (i5, 16GB, 512GB SSD)", "UK Used", [420000, 650000], "UK-used HP EliteBook, Core i5, 16GB RAM, 512GB SSD. Battery and keyboard tested.", "laptop"),
+    template("Dell Latitude 7490 (i7, 16GB, 512GB SSD)", "UK Used", [380000, 580000], "UK-used Dell Latitude 7490, Core i7, 16GB RAM, 512GB SSD, backlit keyboard.", "laptop"),
+    template('43" smart television', "Brand New", [220000, 320000], 'Brand-new 43-inch smart TV, full HD, with a wall bracket and one-year warranty.', "electronics"),
+    template("2.5kVA petrol generator", "Brand New", [280000, 420000], "2.5kVA petrol generator, key start, low fuel consumption. Serviced before delivery.", "generator"),
+    template("Double-door refrigerator 350L", "Brand New", [260000, 420000], "350-litre double-door refrigerator, frost free, with a two-year compressor warranty.", "appliances"),
+    template("Bluetooth soundbar 120W", "Brand New", [45000, 85000], "120W soundbar with HDMI ARC and Bluetooth, remote included.", "electronics")
   ],
   [NICHE_FASHION]: [
-    template("Ankara fabric — 6 yards", "Brand New", [12000, 25000], "Premium Ankara wax print, 6 yards, colourfast and suitable for a full outfit."),
-    template("Senator wear (two-piece)", "Brand New", [35000, 85000], "Tailored two-piece senator wear in your size. Made to measure in 3–5 days."),
-    template("Italian leather shoes", "Brand New", [25000, 60000], "Genuine leather shoes, sizes 40–46, with a shoe bag."),
-    template("Designer handbag", "Brand New", [18000, 45000], "Structured handbag with a detachable strap and dust bag."),
-    template("Ready-to-wear gown", "Brand New", [22000, 65000], "Ready-to-wear gown in sizes 8–16. Alteration available in-shop."),
-    template("Bridal gele and makeup package", "Repair Service", [40000, 120000], "Gele tying, bridal makeup and touch-up kit for the wedding day.")
+    template("Ankara fabric — 6 yards", "Brand New", [12000, 25000], "Premium Ankara wax print, 6 yards, colourfast and suitable for a full outfit.", "fashion"),
+    template("Senator wear (two-piece)", "Brand New", [35000, 85000], "Tailored two-piece senator wear in your size. Made to measure in 3–5 days.", "fashion"),
+    template("Italian leather shoes", "Brand New", [25000, 60000], "Genuine leather shoes, sizes 40–46, with a shoe bag.", "shoes"),
+    template("Designer handbag", "Brand New", [18000, 45000], "Structured handbag with a detachable strap and dust bag.", "bags"),
+    template("Ready-to-wear gown", "Brand New", [22000, 65000], "Ready-to-wear gown in sizes 8–16. Alteration available in-shop.", "fashion"),
+    template("Bridal gele and makeup package", "Repair Service", [40000, 120000], "Gele tying, bridal makeup and touch-up kit for the wedding day.", "beauty")
   ],
   [NICHE_BUILDING]: [
-    template("Dangote cement 50kg", "Brand New", [9500, 12500], "50kg bag of Dangote cement. Bulk orders delivered within the city."),
-    template("12mm reinforcement rod (12m)", "Brand New", [12000, 18000], "12mm reinforcement rod, 12-metre length, from a certified mill."),
-    template("POP cement 25kg", "Brand New", [6500, 9500], "25kg plaster of Paris cement for ceiling and wall finishing."),
-    template("Floor tiles (per square metre)", "Brand New", [6000, 12000], "Porcelain floor tiles, 60x60cm, priced per square metre."),
-    template("Emulsion paint 20 litres", "Brand New", [38000, 55000], "20-litre premium emulsion paint, covers about 120 square metres per coat."),
-    template("PVC ceiling board (per piece)", "Brand New", [3500, 7000], "PVC ceiling board, 25cm x 5.95m, with matching trunking.")
+    template("Dangote cement 50kg", "Brand New", [9500, 12500], "50kg bag of Dangote cement. Bulk orders delivered within the city.", "building"),
+    template("12mm reinforcement rod (12m)", "Brand New", [12000, 18000], "12mm reinforcement rod, 12-metre length, from a certified mill.", "building"),
+    template("POP cement 25kg", "Brand New", [6500, 9500], "25kg plaster of Paris cement for ceiling and wall finishing.", "building"),
+    template("Floor tiles (per square metre)", "Brand New", [6000, 12000], "Porcelain floor tiles, 60x60cm, priced per square metre.", "building"),
+    template("Emulsion paint 20 litres", "Brand New", [38000, 55000], "20-litre premium emulsion paint, covers about 120 square metres per coat.", "building"),
+    template("PVC ceiling board (per piece)", "Brand New", [3500, 7000], "PVC ceiling board, 25cm x 5.95m, with matching trunking.", "building")
   ],
   [NICHE_PROVISIONS]: [
-    template("Rice 50kg (long grain)", "Brand New", [62000, 85000], "50kg bag of long-grain parboiled rice, destoned and sealed."),
-    template("Beans 50kg (brown)", "Brand New", [75000, 95000], "50kg bag of brown beans, cleaned and hand-sorted."),
-    template("Palm oil 25 litres", "Brand New", [45000, 65000], "25-litre keg of red palm oil, pressed locally and filtered."),
-    template("Garri 50kg (white)", "Brand New", [30000, 45000], "50kg bag of white garri, sieved and ready for the market."),
-    template("Vegetable oil 25 litres", "Brand New", [38000, 55000], "25-litre jerrycan of refined vegetable oil."),
-    template("Tomato paste carton (100 sachets)", "Brand New", [18000, 30000], "Carton of 100 sachets of concentrated tomato paste.")
+    template("Rice 50kg (long grain)", "Brand New", [62000, 85000], "50kg bag of long-grain parboiled rice, destoned and sealed.", "groceries"),
+    template("Beans 50kg (brown)", "Brand New", [75000, 95000], "50kg bag of brown beans, cleaned and hand-sorted.", "groceries"),
+    template("Palm oil 25 litres", "Brand New", [45000, 65000], "25-litre keg of red palm oil, pressed locally and filtered.", "groceries"),
+    template("Garri 50kg (white)", "Brand New", [30000, 45000], "50kg bag of white garri, sieved and ready for the market.", "groceries"),
+    template("Vegetable oil 25 litres", "Brand New", [38000, 55000], "25-litre jerrycan of refined vegetable oil.", "groceries"),
+    template("Tomato paste carton (100 sachets)", "Brand New", [18000, 30000], "Carton of 100 sachets of concentrated tomato paste.", "groceries")
   ],
   [NICHE_SERVICES]: [
-    template("Phone screen replacement (iPhone)", "Repair Service", [35000, 85000], "Original-quality screen replacement with a 30-day workmanship warranty."),
-    template("Laptop diagnosis and repair", "Repair Service", [15000, 45000], "Full diagnosis, cleaning and repair quote. Parts are quoted separately."),
-    template("Braiding and styling (knotless)", "Repair Service", [15000, 35000], "Knotless braids including hair, finished in about four hours."),
-    template("Same-day dispatch within the city", "Repair Service", [2500, 6000], "Same-day bike dispatch inside the city, tracked to the door."),
-    template("500 full-colour flyers", "Repair Service", [25000, 40000], "A5 full-colour flyers, 130gsm paper, ready in 48 hours."),
-    template("Event photography (half day)", "Repair Service", [60000, 150000], "Half-day event coverage with edited photos delivered in five days.")
+    template("Phone screen replacement (iPhone)", "Repair Service", [35000, 85000], "Original-quality screen replacement with a 30-day workmanship warranty.", "repair"),
+    template("Laptop diagnosis and repair", "Repair Service", [15000, 45000], "Full diagnosis, cleaning and repair quote. Parts are quoted separately.", "laptop"),
+    template("Braiding and styling (knotless)", "Repair Service", [15000, 35000], "Knotless braids including hair, finished in about four hours.", "beauty"),
+    template("Same-day dispatch within the city", "Repair Service", [2500, 6000], "Same-day bike dispatch inside the city, tracked to the door.", "marketplace"),
+    template("500 full-colour flyers", "Repair Service", [25000, 40000], "A5 full-colour flyers, 130gsm paper, ready in 48 hours.", "marketplace"),
+    template("Event photography (half day)", "Repair Service", [60000, 150000], "Half-day event coverage with edited photos delivered in five days.", "electronics")
   ],
   [NICHE_GENERAL]: [
-    template("Rechargeable standing fan", "Brand New", [38000, 65000], "Rechargeable standing fan with LED light, runs up to eight hours on a charge."),
-    template("Water dispenser with cabinet", "Brand New", [65000, 120000], "Hot and cold water dispenser with a storage cabinet."),
-    template("Stainless steel cooking pot set", "Brand New", [28000, 60000], "Five-piece stainless steel pot set with lids."),
-    template("Plastic storage chair (set of 4)", "Brand New", [22000, 45000], "Set of four stackable plastic chairs for events or a shop."),
-    template("Chest freezer 200L", "Brand New", [220000, 340000], "200-litre chest freezer with a fast-freeze mode and a two-year warranty."),
-    template("Cordless drill kit", "Brand New", [45000, 85000], "18V cordless drill kit with two batteries and a 30-piece bit set.")
+    template("Rechargeable standing fan", "Brand New", [38000, 65000], "Rechargeable standing fan with LED light, runs up to eight hours on a charge.", "appliances"),
+    template("Water dispenser with cabinet", "Brand New", [65000, 120000], "Hot and cold water dispenser with a storage cabinet.", "appliances"),
+    template("Stainless steel cooking pot set", "Brand New", [28000, 60000], "Five-piece stainless steel pot set with lids.", "appliances"),
+    template("Plastic storage chair (set of 4)", "Brand New", [22000, 45000], "Set of four stackable plastic chairs for events or a shop.", "furniture"),
+    template("Chest freezer 200L", "Brand New", [220000, 340000], "200-litre chest freezer with a fast-freeze mode and a two-year warranty.", "appliances"),
+    template("Cordless drill kit", "Brand New", [45000, 85000], "18V cordless drill kit with two batteries and a 30-piece bit set.", "repair")
   ]
 });
 
@@ -243,11 +248,21 @@ export function buildAiProducts({ business = {}, count = null, now = Date.now() 
     category: business?.category || nicheLabel(niche),
     condition: item.condition,
     location: city,
+    // A real photo of that exact item, so the card shows the product and not a
+    // keyword guess or a blank frame.
+    image: productPhotoFor(item.photo),
+    photoKey: item.photo,
     niche,
     seed: key,
     source: AI_CATALOG_SOURCE,
     generatedAt: now
   }));
+}
+
+// The photo a template names, resolved to a shipped asset path. An unknown key
+// falls back to the marketplace shot rather than an empty src.
+export function productPhotoFor(key) {
+  return PRODUCT_PHOTOS[key] || PRODUCT_PHOTOS.marketplace;
 }
 
 export function nicheLabel(niche) {

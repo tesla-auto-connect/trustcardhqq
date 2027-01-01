@@ -87,14 +87,14 @@ test("random-image placeholders are treated as no photo at all", async () => {
 
 test("the marketplace cards, gallery and feed all use the shared resolver", () => {
   const marketplace = read("marketplace.js");
-  assert.match(marketplace, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=1";/);
+  assert.match(marketplace, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=\d+";/);
   assert.match(marketplace, /function productCard\(product\) \{\n  const photo = productPhotoSource\(product\);/);
   assert.match(marketplace, /const uploaded = productPhotoSource\(product\);/);
   assert.match(marketplace, /samplePhotoBadge\(uploaded\.sample\)/);
   assert.doesNotMatch(marketplace, /No photo uploaded/);
 
   const owner = read("owner.js");
-  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge(, sampleProductPhoto)? \} from "\/product-photos\.js\?v=1";/);
+  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge(, sampleProductPhoto)? \} from "\/product-photos\.js\?v=\d+";/);
   assert.equal((owner.match(/const photo = productPhotoSource\(product\);/g) || []).length >= 2, true);
   assert.match(owner, /samplePhotoBadge\(photo\.sample\)/);
   assert.doesNotMatch(owner, /\(product\.image_url \|\| product\.image_urls\?\.\[0\]\)/);

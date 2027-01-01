@@ -12,6 +12,10 @@
 //      broken with a safe fallback instead of looping forever.
 //   4. Every render receives a generation token, so a slow async render can
 //      check `router.isCurrent(gen)` and drop its stale result.
+//   5. A dispatch that resolves to the same path, kind, status and permission
+//      level as the last one only updates the state object. It does not notify,
+//      re-render or touch history, so a repeated click, a hash/history echo or
+//      an auth hydration that changed nothing cannot shake the page.
 
 import { normalizePath, isAuthPath } from "./routes.mjs";
 import { EVENTS } from "./events.mjs";
@@ -30,6 +34,23 @@ export function defaultGuard({ kind, session = null }) {
   }
   if (!session.isSignedIn()) return { status: GUARD.GATE, gate: "auth", reason: "signed-out" };
   return { status: GUARD.ALLOW };
+}
+
+// Who is signed in, as far as the guard can tell. "unknown" until the provider
+// answers, then the uid (or "anon"). It is part of the render identity because a
+// page that depends on the session must repaint when the answer changes — and
+// only then.
+export function sessionSignature(session) {
+  if (!session) return "nosession";
+  if (typeof session.isResolved === "function" && !session.isResolved()) return "unknown";
+  const user = typeof session.user === "function" ? session.user() : null;
+  return user?.uid ? String(user.uid) : "anon";
+}
+
+// The identity of a painted screen. Two dispatches with the same key are the
+// same screen, so the second one is an in-place state update.
+export function renderKeyOf({ path, kind, status, session }) {
+  return `${path}|${kind}|${status}|${sessionSignature(session)}`;
 }
 
 function browserLocation() {
@@ -66,6 +87,8 @@ export function createRouter({
   let state = null;
   let awaitingSession = false;
   let lastPendingPath = "";
+  let lastRenderKey = "";
+  let renders = 0;
   let trail = [];
   let popHandler = null;
   const observers = new Set();
@@ -119,12 +142,15 @@ export function createRouter({
     return { path, route, kind, reason };
   }
 
-  function dispatch({ reason = "dispatch" } = {}) {
+  function dispatch({ reason = "dispatch", force = false, samePath = false } = {}) {
     if (!started) return null;
     generation += 1;
     const gen = generation;
 
-    if (typeof prepare === "function") {
+    // `prepare` settles the URL (deep-link restore, case folding) before the
+    // route is parsed. A same-path dispatch has nothing to settle, and running
+    // it again is what used to rewrite history under the visitor's feet.
+    if (typeof prepare === "function" && !samePath) {
       try {
         prepare();
       } catch (error) {
@@ -139,23 +165,39 @@ export function createRouter({
       logger?.error("router.loop_broken", { path: next.path, reason, hits, windowMs: loopWindowMs });
       notify(EVENTS.ROUTE_LOOP_BREAK, { path: next.path, reason, hits });
       trail = [];
+      lastRenderKey = "";
       if (next.path !== fallbackPath) writeHistory(fallbackPath, { replace: true, reason: "loop-break" });
       const fallback = resolveState("loop-break");
-      state = { ...fallback, generation: gen, status: ROUTE_STATUS.FALLBACK, hits };
+      state = { ...fallback, generation: gen, status: ROUTE_STATUS.FALLBACK, hits, reused: false };
       notify(EVENTS.ROUTE_FALLBACK, { path: fallback.path });
+      renders += 1;
       renderFn?.(state, routerApi);
       return state;
     }
 
     const decision = guard({ kind: next.kind, route: next.route, path: next.path, session }) || { status: GUARD.ALLOW };
+    const status = decision.status === GUARD.PENDING
+      ? ROUTE_STATUS.PENDING
+      : decision.status === GUARD.GATE
+        ? ROUTE_STATUS.GATE
+        : ROUTE_STATUS.READY;
+    const key = renderKeyOf({ path: next.path, kind: next.kind, status, session });
 
-    if (decision.status === GUARD.PENDING) {
-      state = { ...next, generation: gen, status: ROUTE_STATUS.PENDING, decision };
-      if (lastPendingPath !== next.path) {
-        lastPendingPath = next.path;
-        notify(EVENTS.ROUTE_PENDING, { path: next.path, kind: next.kind });
-        renderFn?.(state, routerApi);
-      }
+    // Same screen, same permission level: this is an in-place state update, not
+    // a navigation. Nothing is notified and nothing is repainted.
+    if (!force && key === lastRenderKey) {
+      state = { ...next, generation: gen, status, decision, reused: true };
+      return state;
+    }
+
+    state = { ...next, generation: gen, status, decision, reused: false };
+    lastRenderKey = key;
+
+    if (status === ROUTE_STATUS.PENDING) {
+      lastPendingPath = next.path;
+      notify(EVENTS.ROUTE_PENDING, { path: next.path, kind: next.kind });
+      renders += 1;
+      renderFn?.(state, routerApi);
       if (session && !awaitingSession) {
         awaitingSession = true;
         session.waitUntilResolved().then(() => {
@@ -167,33 +209,35 @@ export function createRouter({
     }
 
     lastPendingPath = "";
-    if (decision.status === GUARD.GATE) {
-      state = { ...next, generation: gen, status: ROUTE_STATUS.GATE, decision };
+    if (status === ROUTE_STATUS.GATE) {
       notify(EVENTS.ROUTE_GATED, { path: next.path, kind: next.kind, gate: decision.gate });
+      renders += 1;
       renderFn?.(state, routerApi);
       return state;
     }
 
-    state = { ...next, generation: gen, status: ROUTE_STATUS.READY, decision };
     notify(EVENTS.ROUTE_CHANGED, { path: next.path, kind: next.kind, reason });
+    renders += 1;
     renderFn?.(state, routerApi);
     return state;
   }
 
   // Opens a page. The auth pages remember where the visitor came from *before*
   // the form is shown, which is what a finished sign-in returns to.
-  function navigate(path, { replace = false, reason = "navigate" } = {}) {
+  function navigate(path, { replace = false, reason = "navigate", force = false } = {}) {
     const target = link(path);
+    const here = pathNow();
+    if (here === target) {
+      // Already there: no history entry, and no repaint unless the caller knows
+      // the screen changed (a filter apply, a fresh sign-in, a recovery retry).
+      return dispatch({ reason: `${reason}:same-path`, force, samePath: true });
+    }
     const targetKind = classify({ path: target, route: parse(target, "") });
-    if (targetKind === "auth" && !isAuthPath(pathNow())) {
-      session?.rememberReturn?.({ kind: "stay", path: pathNow() });
+    if (targetKind === "auth" && !isAuthPath(here)) {
+      session?.rememberReturn?.({ kind: "stay", path: here });
     }
-    const wrote = writeHistory(target, { replace, reason });
-    if (!wrote && pathNow() === target) {
-      // Same page: re-render it, but never stack a duplicate history entry.
-      return dispatch({ reason: `${reason}:same-path` });
-    }
-    return dispatch({ reason });
+    writeHistory(target, { replace, reason });
+    return dispatch({ reason, force });
   }
 
   function landAfterSignIn() {
@@ -235,6 +279,7 @@ export function createRouter({
     start({ render } = {}) {
       if (typeof render !== "function") throw new TypeError("router.start needs a render function");
       renderFn = render;
+      lastRenderKey = "";
       if (started) return dispatch({ reason: "restart" });
       started = true;
       if (typeof window !== "undefined" && window.addEventListener) {
@@ -250,7 +295,7 @@ export function createRouter({
       renderFn = null;
     },
     navigate,
-    refresh: ({ reason = "refresh" } = {}) => dispatch({ reason }),
+    refresh: ({ reason = "refresh", force = false } = {}) => dispatch({ reason, force }),
     dispatch,
     landAfterSignIn,
     intentFromCurrentScreen,
@@ -263,7 +308,8 @@ export function createRouter({
       observers.add(observer);
       return () => observers.delete(observer);
     },
-    isStarted: () => started
+    isStarted: () => started,
+    stats: () => ({ renders, generation, renderKey: lastRenderKey })
   };
 
   return routerApi;

@@ -13,7 +13,10 @@ test("/post-product decides from the session store, not from a stale mirror", ()
   const body = owner.slice(start, owner.indexOf("window.renderPostProductPage = renderPostProductPage;", start));
 
   assert.match(body, /if \(!session\.isResolved\(\)\)/, "the page must know when the provider has not answered");
-  assert.match(body, /Checking your account/);
+  // The unresolved paint is a skeleton that reserves the form's height; the
+  // sign-in card is only ever painted for a confirmed signed-out visitor.
+  assert.match(body, /post-product-skeleton/, "the unresolved paint must reserve the form space");
+  assert.match(body, /showSkeleton\(\)/);
   assert.match(body, /const user = session\.user\(\) \|\| currentUser \|\| null;/, "the signed-in user comes from the session");
   assert.match(body, /gate\.classList\.toggle\("hidden", canPost\)/);
   // A paint before the answer is exactly what produced the sign-in card under a
@@ -80,7 +83,7 @@ test("the AI catalogue button lives in the unlocked inventory tools", () => {
   const index = read("index.html");
   const tools = index.slice(index.indexOf('id="inventory-tools"'), index.indexOf('id="my-products-list"'));
   assert.match(tools, /id="ai-catalog-btn"[^>]*onclick="generateAiProducts\(event\)"/);
-  assert.match(tools, /Generate AI Products for My Category/);
+  assert.match(tools, /Generate AI Products &amp; Photos for My Category/);
   assert.match(tools, /onsubmit="postProduct\(event\)"/);
 });
 

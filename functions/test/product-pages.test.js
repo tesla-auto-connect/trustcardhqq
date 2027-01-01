@@ -56,7 +56,7 @@ const products = [
 
 test("product pages get a clean /product/<city>/<slug> path", () => {
   const pages = buildProductSeoPages(products, sellers);
-  assert.deepEqual(pages.map(page => page.path), ["/product/nnewi/1-5kva-solar-inverter-000001"]);
+  assert.deepEqual(pages.map(page => page.path), ["/product/nnewi/1-5kva-solar-inverter-hu0iat"]);
   const page = pages[0];
   assert.equal(page.type, "product");
   assert.equal(page.city, "Nnewi");
@@ -81,11 +81,23 @@ test("a price-less listing does not invent a price", () => {
 
 test("the static pages and the SPA agree on the product slug", () => {
   const owner = read("owner.js");
-  assert.match(owner, /function productRouteId\(product\) \{\s*const raw = String\(product\?\.id \|\| ""\)\.replace\(\/\[\^a-zA-Z0-9\]\/g, ""\)\.toLowerCase\(\);\s*return raw\.slice\(-6\) \|\| "item";/, "the id tail rule is identical");
+  assert.match(owner, /function productRouteId\(product\) \{\s*const raw = String\(product\?\.id \|\| ""\);/, "the route id hashes the whole id");
+  assert.match(owner, /hash = Math\.imul\(hash, 16777619\);/, "the SPA uses the same FNV step as the sitemap");
+  assert.match(owner, /return \(hash >>> 0\)\.toString\(36\)\.padStart\(6, "0"\)\.slice\(-6\);/, "the SPA returns the same tail");
   assert.match(owner, /function productPageSlug\(product\) \{\s*const title = directorySlug\(product\?\.title \|\| product\?\.name \|\| "item"\) \|\| "item";\s*return `\$\{title\}-\$\{productRouteId\(product\)\}`;/);
   assert.match(owner, /return `\/product\/\$\{city\}\/\$\{productPageSlug\(product\)\}`;/);
-  assert.equal(productPageSlug(products[0]), "1-5kva-solar-inverter-000001");
-  assert.equal(productPagePath(products[0]), "/product/nnewi/1-5kva-solar-inverter-000001");
+  assert.equal(productPageSlug(products[0]), "1-5kva-solar-inverter-hu0iat");
+  assert.equal(productPagePath(products[0]), "/product/nnewi/1-5kva-solar-inverter-hu0iat");
+});
+
+test("two shops whose ids share a suffix never share a product URL", () => {
+  // Ids that end in the same word used to truncate to the same six characters,
+  // so the second shop's item overwrote the first in the sitemap.
+  const make = (id) => ({ id, title: "Rice 50kg long grain", business_city: "Abuja", price: 48000, status: "active" });
+  const ids = ["ai:abuja-market:1", "ai:abuja-market:2", "ai:kaduna-market:1", "ai:abuja-market:3"];
+  const paths = ids.map((id) => productPagePath(make(id)));
+  assert.equal(new Set(paths).size, paths.length, "every product keeps its own URL");
+  assert.match(paths[0], /^\/product\/abuja\/rice-50kg-long-grain-[a-z0-9]{6}$/);
 });
 
 test("sitemap builder writes crawlable product pages with OpenGraph and Product JSON-LD", () => {
@@ -108,8 +120,8 @@ test("sitemap builder writes crawlable product pages with OpenGraph and Product 
 });
 
 test("product routes reach the sitemap XML", () => {
-  const xml = buildSitemapXml(sellers, ["/product/nnewi/1-5kva-solar-inverter-000001", "not-a-path"]);
-  assert.match(xml, /<loc>https:\/\/swiftfindhq\.com\.ng\/product\/nnewi\/1-5kva-solar-inverter-000001<\/loc>/);
+  const xml = buildSitemapXml(sellers, ["/product/nnewi/1-5kva-solar-inverter-hu0iat", "not-a-path"]);
+  assert.match(xml, /<loc>https:\/\/swiftfindhq\.com\.ng\/product\/nnewi\/1-5kva-solar-inverter-hu0iat<\/loc>/);
   assert.doesNotMatch(xml, /not-a-path/);
 });
 

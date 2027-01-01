@@ -5,7 +5,7 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
-import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
+import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=2";
 import { walletSummary, canWithdraw } from "/services/escrow.mjs";
 import {
   PAYSTACK_INLINE_SRC,

@@ -306,9 +306,18 @@ function buildStaticSeoPages(businesses = []) {
 // A product page lives at /product/<city>/<title-slug>-<id tail>. The id tail
 // keeps two "iPhone 13" posts in the same city apart, and the SPA recomputes the
 // exact same slug in owner.js (productPageSlug) for its in-app links.
+// A six-character tail of a 32-bit hash. Truncating the id itself made every
+// product of a shop whose id ends in the same word ("…-market") collide on the
+// same URL, so the tail is derived from the whole id instead.
 function productRouteId(product = {}) {
-  const raw = String(product.id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-  return raw.slice(-6) || "item";
+  const raw = String(product.id || "");
+  if (!raw) return "item";
+  let hash = 2166136261;
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36).padStart(6, "0").slice(-6);
 }
 
 function productPageSlug(product = {}) {
@@ -324,6 +333,10 @@ function productPagePath(product = {}) {
 
 function productIsPublic(product = {}) {
   if (!product || !String(product.title || "").trim()) return false;
+  // A generated catalogue row fills the shop's shelf in the app; it is one of a
+  // handful of templates repeated across 1,500 shops, so it must not become a
+  // crawlable page. Only a vendor's own listing earns a /product URL.
+  if (product.generated === true || String(product.source || "") === "ai_catalog") return false;
   if (String(product.status || "active") !== "active") return false;
   if (product.in_stock === false) return false;
   const expires = Date.parse(product.expires_at || product.expiresAt || "");

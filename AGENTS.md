@@ -23,7 +23,11 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
   live catalogue (cities, categories, states, countries) as an injected config.
   `router.mjs` is the one navigation controller (boot, popstate, link clicks,
   dashboard buttons, sign-in landing, logout all call it, so one decision, one
-  history write and one render happen per navigation). `session.mjs` owns who is
+  history write and one render happen per navigation). A dispatch that resolves
+  to the same path, status and session signature as the last render does not
+  repaint and does not touch history, so a re-entrant listener or a late auth
+  hydration can never shake the page; `dispatch({ force })` is the explicit
+  opt-in to repaint anyway and `samePath` marks a click on the current route. `session.mjs` owns who is
   signed in and the "where does a finished sign-in land" intent. `events.mjs` /
   `log.mjs` are the shared bus and logger.
 - `supabase/` — live database layer: `schema.sql` (tables, generated columns,
@@ -849,3 +853,54 @@ Firebase web SDK config already embedded in `owner.js`.
   the only product writer. Listing moderation (`validateListing`) and the wallet
   maths (`walletSummary`, `canWithdraw` in `services/escrow.mjs`) live in the
   domain layer too, so `owner.js` and `marketplace.js` keep only the DOM.
+- Every business shows a photo. `services/business-photos.js` maps a category to
+  a shipped `/images/products/` cover and `businessCoverPhoto()` returns
+  `{ src, position, family }`, deterministic per shop so neighbouring cards in
+  one category never look like the same storefront. A `coverPhoto` already
+  stored on `businesses.data` (written by the catalogue backfill) wins, and
+  `scripts/build-sitemap.mjs` copies `coverPhoto`/`coverPosition` into
+  `data/listings.json` so a first paint and the live row agree.
+  `renderBusinessBanner()` in `owner.js` renders `.sf-banner-photo` (an
+  absolutely positioned cover under the veil, with the palette placeholder
+  while it decodes). `businessHasOwnPhoto()` is only about a vendor upload
+  (`https:` or `data:`), never a shipped catalogue asset.
+- Every catalogue template in `services/aiCatalog.mjs` names a `photo` key from
+  `product-photos.js`, so a generated row carries a real picture of that exact
+  item instead of a keyword guess: `buildAiProducts()` returns
+  `image`/`photoKey` and `writeCatalogPlan()` stores them. `functions/test`
+  fails if a template names a photo key that does not exist or a file that does
+  not ship.
+- Generated catalogue rows are not crawlable. `productIsPublic()` in
+  `functions/sitemap.js` rejects `generated: true` / `source: "ai_catalog"`,
+  because 4–6 templates repeated across 1,578 shops would be 7,000 doorway
+  pages. Only a vendor's own listing earns a `/product` URL.
+- `productRouteId()` (identical in `functions/sitemap.js` and `owner.js`) is a
+  six-character tail of an FNV-1a hash of the whole product id. Truncating the
+  id itself made every product of a shop whose id ends in the same word
+  (`…-market`) collide on one URL and silently drop pages from the sitemap.
+- `scripts/ai-catalog-plan.mjs` is the one source of truth for the backfill:
+  `buildCatalogPlan({ businesses, now })` returns each shop's cover and 4–6
+  product rows shaped by `buildProductDraft()`, deterministically, so applying
+  it twice writes the same rows. `scripts/backfill-ai-catalog.py` reads the live
+  businesses with the publishable key, runs the Node planner and upserts with
+  one `jsonb_to_recordset` statement per set — a statement per row over the
+  eu-west-1 pooler takes minutes. It needs `SUPABASE_DB_*` from `.env`; the
+  service-role key is not used. `--dry-run` plans without writing.
+- Posting is optimistic. `publishProductListing()` paints the item into
+  `myInventory` and the open feed first, registers it with
+  `catalogueClient.addOptimistic()` (`window.sfCatalogue`), then confirms it with
+  `settleOptimistic(tempId, row)` or removes it with `dropOptimistic(tempId)` if
+  the write fails. The inventory re-read and the search-index refresh run behind
+  the success card (`void Promise.allSettled`), never on the critical path. The
+  client merges pending rows into the first page only, and only when they match
+  the visitor's city/category/search.
+- Product photos are resized in the browser before upload: `compressImageFile()`
+  caps the long edge at `PRODUCT_IMAGE_MAX_EDGE` (1200) at
+  `PRODUCT_IMAGE_QUALITY` (0.82), encodes WebP when the canvas supports it and
+  decodes through `createImageBitmap` when available. `productImageTarget()` is
+  the pure box calculation the tests assert.
+- The post-product page and the inventory panel swap between a gate, a skeleton
+  and a form, so they sit in a reserved stage (`.sf-stage` 560px,
+  `.sf-stage--inventory` 300px). The unresolved paint is
+  `#post-product-skeleton`, never the sign-in card, so a signed-in vendor never
+  sees the page jump from "Sign in" to the form.

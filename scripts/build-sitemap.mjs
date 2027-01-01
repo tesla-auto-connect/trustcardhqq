@@ -378,6 +378,12 @@ function publicListing(business) {
     hasWhatsApp,
     description: String(business.description || "").slice(0, 500),
     photo: /^https:\/\//i.test(String(business.photo || "")) ? business.photo : "",
+    // The category-matched cover the app renders, carried in the static feed so a
+    // first paint and the live row agree on the shop's picture.
+    coverPhoto: /^\/images\/[a-z0-9/_-]+\.(?:jpe?g|png|webp)$/i.test(String(business.coverPhoto || ""))
+      ? business.coverPhoto
+      : "",
+    coverPosition: String(business.coverPosition || "").slice(0, 40),
     hours: String(business.hours || "").slice(0, 120),
     ratingAverage: Number(business.ratingAverage || 0) || 0,
     reviewCount: Number(business.reviewCount || 0) || 0,

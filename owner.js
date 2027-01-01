@@ -5,7 +5,8 @@ import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/script
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
-import { productPhotoSource, samplePhotoBadge, sampleProductPhoto } from "/product-photos.js?v=1";
+import { productPhotoSource, samplePhotoBadge, sampleProductPhoto } from "/product-photos.js?v=2";
+import { businessCoverPhoto } from "/services/business-photos.js";
 import { DASHBOARD_SECTIONS, createRouteParser, dashboardPath, dashboardSectionFromPath as dashboardSectionForPath, isAuthPath, parseMarketplaceRoute } from "/services/routes.mjs";
 import { createSessionStore } from "/services/session.mjs";
 import { planCatalogBackfill, buildAiProducts, AI_CATALOG_SOURCE } from "/services/aiCatalog.mjs";
@@ -918,8 +919,13 @@ function renderBusinessBanner(business, options = {}) {
       </div>
     </div>`;
   }
-  return `<div class="sf-banner sf-banner--${variant}" data-banner-family="${bannerFamily(business)}" data-banner-source="generated" style="background-image:linear-gradient(115deg, ${palette.from}, ${palette.to})">
-    ${bannerWatermarkSvg(business, variant === "profile" ? "h-24 w-24" : "h-14 w-14")}
+  // No owner photo: the shop still gets a real picture of its own category, not
+  // a gradient. The palette stays underneath as the paint while the photo
+  // decodes, and the crop is picked from the shop id so neighbours differ.
+  const cover = businessCoverPhoto(business);
+  return `<div class="sf-banner sf-banner--${variant} sf-banner--photo" data-banner-family="${bannerFamily(business)}" data-banner-source="category" data-banner-family-key="${cover.family}" style="background-image:linear-gradient(115deg, ${palette.from}, ${palette.to})">
+    <img class="sf-banner-photo" src="${escapeHtml(cover.src)}" alt="${escapeHtml(`${String(business?.category || "Business")} in ${String(business?.city || business?.hub || "Nigeria")}`)}" style="object-position:${escapeHtml(cover.position)}" loading="lazy" decoding="async" width="1200" height="600" />
+    <div class="sf-banner-veil" aria-hidden="true"></div>
     <div class="sf-banner-copy">
       <strong class="sf-banner-name">${escapeHtml(name)}</strong>
       <span class="sf-banner-subtitle">${escapeHtml(subtitle)}</span>
@@ -7136,20 +7142,69 @@ function fileToDataUrl(file) {
   });
 }
 
-async function compressImageFile(file, maxWidth = 1000, quality = 0.8) {
+// Product photos are stored as data URLs, so the resize happens in the browser.
+// A phone camera file is 3–6 MB; at 1200px on the long edge and WebP quality
+// 0.82 the same shot is 60–140 KB, which uploads in well under a second on
+// mobile data and keeps the listing instant.
+const PRODUCT_IMAGE_MAX_EDGE = 1200;
+const PRODUCT_IMAGE_QUALITY = 0.82;
+
+// The scaled box for a source image, never larger than the source itself.
+function productImageTarget(width, height, maxEdge = PRODUCT_IMAGE_MAX_EDGE) {
+  const w = Math.max(1, Number(width) || 1);
+  const h = Math.max(1, Number(height) || 1);
+  const edge = Math.max(1, Number(maxEdge) || 1);
+  const scale = Math.min(1, edge / Math.max(w, h));
+  return { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) };
+}
+
+let webpEncodeSupport = null;
+function canvasSupportsWebp() {
+  if (webpEncodeSupport !== null) return webpEncodeSupport;
+  try {
+    webpEncodeSupport = document.createElement("canvas").toDataURL("image/webp").startsWith("data:image/webp");
+  } catch {
+    webpEncodeSupport = false;
+  }
+  return webpEncodeSupport;
+}
+
+// createImageBitmap decodes off the main thread, which is the difference
+// between a frozen form and an instant preview on a mid-range Android phone.
+async function decodeImageSource(file) {
+  if (typeof createImageBitmap === "function") {
+    try {
+      return await createImageBitmap(file);
+    } catch {
+      /* fall through to the <img> path (older Safari, SVG, HEIC) */
+    }
+  }
   const dataUrl = await fileToDataUrl(file);
-  const image = await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("Could not read that image."));
     img.src = dataUrl;
   });
-  const scale = Math.min(1, maxWidth / Math.max(image.width, image.height));
+}
+
+async function compressImageFile(file, maxWidth = PRODUCT_IMAGE_MAX_EDGE, quality = PRODUCT_IMAGE_QUALITY) {
+  const source = await decodeImageSource(file);
+  const width = source.width || source.naturalWidth || 1;
+  const height = source.height || source.naturalHeight || 1;
+  const target = productImageTarget(width, height, maxWidth);
   const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(image.width * scale));
-  canvas.height = Math.max(1, Math.round(image.height * scale));
-  canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", quality);
+  canvas.width = target.width;
+  canvas.height = target.height;
+  const context = canvas.getContext("2d", { alpha: false });
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = "high";
+  context.drawImage(source, 0, 0, canvas.width, canvas.height);
+  source.close?.();
+  const type = canvasSupportsWebp() ? "image/webp" : "image/jpeg";
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, type, quality));
+  if (!blob) return canvas.toDataURL(type, quality);
+  return fileToDataUrl(blob);
 }
 
 function computeImageDHash(dataUrl) {
@@ -7758,17 +7813,56 @@ async function publishProductListing({ title, description, category, condition, 
     logger.warn("product.draft_rejected", { issues: checked.issues });
     throw new Error("Some details are missing or invalid. Check the title, price, photo and description.");
   }
-  const created = await addDoc(collection(db, "products"), {
+  // Optimistic first paint: the item lands in the vendor's inventory and in the
+  // open feed immediately, then the row is confirmed with its real id when the
+  // write answers. A failed write takes the row back out.
+  const optimisticId = `optimistic:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  const optimisticRow = {
+    id: optimisticId,
     ...draft,
     ...meta,
-    expires_at: Timestamp.fromMillis(draft.expires_at),
-    created_at: serverTimestamp(),
-    updated_at: serverTimestamp()
-  });
+    status: "active",
+    in_stock: true,
+    created_at: Date.now(),
+    updated_at: Date.now(),
+    pending: true
+  };
+  myInventory = [optimisticRow, ...myInventory];
+  renderMyInventory();
+  // The directory client owns the optimistic buffer; it is created inside the
+  // boot closure, so it is reached through the handle it publishes.
+  window.sfCatalogue?.addOptimistic?.(optimisticRow);
   feedLoaded = false;
+  events.emit(EVENTS.PRODUCT_CREATED, { id: optimisticId, businessId: resolvedRef.id, location: itemLocation, optimistic: true });
+
+  let created;
+  try {
+    created = await addDoc(collection(db, "products"), {
+      ...draft,
+      ...meta,
+      expires_at: Timestamp.fromMillis(draft.expires_at),
+      created_at: serverTimestamp(),
+      updated_at: serverTimestamp()
+    });
+  } catch (error) {
+    myInventory = myInventory.filter((row) => row.id !== optimisticId);
+    window.sfCatalogue?.dropOptimistic?.(optimisticId);
+    renderMyInventory();
+    throw error;
+  }
+
+  const settled = { ...optimisticRow, id: created.id, pending: false };
+  myInventory = myInventory.map((row) => (row.id === optimisticId ? settled : row));
+  window.sfCatalogue?.settleOptimistic?.(optimisticId, settled);
+  renderMyInventory();
   events.emit(EVENTS.PRODUCT_CREATED, { id: created.id, businessId: resolvedRef.id, location: itemLocation });
-  await refreshMyInventory();
-  await loadProductSearchIndex();
+
+  // The server stays the truth, but it is no longer on the critical path: the
+  // inventory re-read and the search index refresh happen behind the success card.
+  void Promise.allSettled([refreshMyInventory(), loadProductSearchIndex()]);
+  if (!document.getElementById("view-feed")?.classList.contains("hidden")) {
+    void loadProductsFeed(true);
+  }
   return { id: created.id, title, location: itemLocation, whatsapp: contactWhatsApp };
 }
 
@@ -7825,18 +7919,37 @@ async function renderPostProductPage({ keepSuccess = false } = {}) {
   const authButton = document.getElementById("post-product-gate-auth");
   const shopButton = document.getElementById("post-product-gate-shop");
   const dashboardButton = document.getElementById("post-product-gate-dashboard");
-  if (!session.isResolved()) {
-    gate.classList.remove("hidden");
+  const skeleton = document.getElementById("post-product-skeleton");
+  const showSkeleton = () => {
+    skeleton?.classList.remove("hidden");
+    gate.classList.add("hidden");
     form.classList.add("hidden");
-    [authButton, shopButton, dashboardButton].forEach(button => button?.classList.add("hidden"));
-    if (title) title.textContent = "Checking your account…";
-    if (copy) copy.textContent = "One moment while we confirm who is signed in.";
+  };
+  if (!session.isResolved()) {
+    // The provider has not answered: reserve the form's space with a skeleton
+    // instead of flashing the sign-in card and then yanking it away.
+    showSkeleton();
     if (note) note.textContent = "";
     return;
   }
   const user = session.user() || currentUser || null;
-  const shop = user ? await ownerPostProductShop(user) : null;
+  if (!user) {
+    skeleton?.classList.add("hidden");
+    gate.classList.remove("hidden");
+    form.classList.add("hidden");
+    [authButton, shopButton, dashboardButton].forEach(button => button?.classList.add("hidden"));
+    if (title) title.textContent = "Sign in to post a product";
+    if (copy) copy.textContent = "Posting is free. Sign in or create a free account, claim your shop, then publish up to 10 items.";
+    if (note) note.textContent = "";
+    return;
+  }
+  // Signed in: paint the form frame immediately and let the shop lookup decide
+  // only whether the form is enabled, so the page never waits on a network call
+  // to switch from the sign-in card to the form.
+  showSkeleton();
+  const shop = await ownerPostProductShop(user);
   const canPost = Boolean(user && shop && (isBusinessClaimed(shop) || ownerBusinessClaimed));
+  skeleton?.classList.add("hidden");
   gate.classList.toggle("hidden", canPost);
   form.classList.toggle("hidden", !canPost);
   if (canPost) {
@@ -7937,7 +8050,14 @@ async function refreshInventoryGate({ shop = undefined } = {}) {
   if (!lock || !tools) return;
   const user = session.user() || currentUser;
   let listing = shop;
-  if (listing === undefined) listing = user ? await ownerPostProductShop(user) : null;
+  if (listing === undefined) {
+    if (user) {
+      lock.classList.remove("hidden");
+      tools.classList.add("hidden");
+      lock.innerHTML = `<p class="text-xs font-extrabold text-amber-900">Opening your shop…</p><div class="sf-skeleton" aria-hidden="true"><span></span><span></span><span></span></div>`;
+    }
+    listing = user ? await ownerPostProductShop(user) : null;
+  }
   const unlocked = Boolean(user && listing && isBusinessClaimed(listing));
   tools.classList.toggle("hidden", !unlocked);
   lock.classList.toggle("hidden", unlocked);
@@ -7982,7 +8102,7 @@ async function writeCatalogPlan(shop, plan) {
         category: row.category,
         condition: row.condition,
         price: row.price,
-        image: sampleProductPhoto(row),
+        image: row.image || sampleProductPhoto(row),
         location: row.location || businessCityLabel(shop) || shop.hub || "",
         whatsapp: shop.whatsapp || shop.phone || "",
         businessRef: doc(db, "businesses", shop.id),
@@ -7991,7 +8111,8 @@ async function writeCatalogPlan(shop, plan) {
           source: AI_CATALOG_SOURCE,
           ai_seed: row.seed,
           ai_generated_at: row.generatedAt,
-          niche: row.niche
+          niche: row.niche,
+          photo_key: row.photoKey || ""
         }
       });
       created += 1;
@@ -8035,7 +8156,7 @@ window.generateAiProducts = async (event) => {
     if (button) {
       button.disabled = false;
       button.removeAttribute("aria-busy");
-      button.textContent = "Generate AI Products for My Category";
+      button.textContent = "Generate AI Products & Photos for My Category";
     }
   }
 };
@@ -8044,7 +8165,7 @@ window.previewPostProductPhoto = async (event) => {
   const file = event.target.files?.[0];
   const preview = document.getElementById("pp-photo-preview");
   if (!file || !preview) return;
-  preview.src = await compressImageFile(file, 320, 0.7);
+  preview.src = await compressImageFile(file, 480, 0.7);
   preview.classList.remove("hidden");
 };
 
@@ -8095,7 +8216,7 @@ window.submitPostProduct = async (event) => {
   if (button) button.disabled = true;
   setInlineFeedback("pp-feedback", "Compressing the photo and running the scam & stolen-image checks…", "success");
   try {
-    const image = await compressImageFile(file, 700, 0.6);
+    const image = await compressImageFile(file);
     const posted = await publishProductListing({
       title, description, category, condition, price, image,
       imageHash: await computeImageDHash(image),
@@ -8158,7 +8279,7 @@ window.postProduct = async (event) => {
   if (button) button.disabled = true;
   setInlineFeedback("product-feedback", "Compressing photo and running the scam & stolen-image checks…", "success");
   try {
-    const compressed = file ? await compressImageFile(file, 700, 0.6) : editingProductImage;
+    const compressed = file ? await compressImageFile(file) : editingProductImage;
     const hash = file ? await computeImageDHash(compressed) : "";
     const businessRef = await resolveOwnerBusinessRef();
     const businessSnap = await getDoc(businessRef);
@@ -8219,10 +8340,16 @@ function productSeller(product) {
 }
 
 // The static page path and the SPA route must agree, so both derive the slug
-// from the same title + trailing id digits (see functions/sitemap.js).
+// from the same title + id hash (see functions/sitemap.js).
 function productRouteId(product) {
-  const raw = String(product?.id || "").replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
-  return raw.slice(-6) || "item";
+  const raw = String(product?.id || "");
+  if (!raw) return "item";
+  let hash = 2166136261;
+  for (let index = 0; index < raw.length; index += 1) {
+    hash ^= raw.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36).padStart(6, "0").slice(-6);
 }
 
 function productPageSlug(product) {

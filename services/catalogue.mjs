@@ -10,6 +10,9 @@
 //   * `createCatalogueClient` wraps the Supabase page reader with a TTL cache
 //     and in-flight de-duplication, so /onitsha → /lagos → /onitsha and a
 //     double-tap on a filter cost one request instead of three.
+//   * The same client holds an optimistic buffer: a row the vendor just posted
+//     is painted immediately and confirmed (or dropped) when the write lands,
+//     so a listing never waits on a round trip to appear.
 
 import { validateBusiness, validateDirectoryFilters } from "./contracts.mjs";
 
@@ -97,7 +100,9 @@ export function createCatalogueClient({
 
   const cache = new Map();
   const inFlight = new Map();
-  const stats = { hits: 0, misses: 0, deduped: 0, failed: 0 };
+  // temp id → row, oldest first. Rows live here only until the write settles.
+  const optimistic = new Map();
+  const stats = { hits: 0, misses: 0, deduped: 0, failed: 0, optimistic: 0 };
 
   function remember(key, value) {
     cache.delete(key);
@@ -116,8 +121,36 @@ export function createCatalogueClient({
     return entry.value;
   }
 
+  function withPending(result, filters, cached) {
+    const pending = pendingRowsFor(filters);
+    if (!pending.length) return { ...result, cached };
+    const seen = new Set(pending.map((row) => String(row.id || "")));
+    const rows = [...pending, ...result.rows.filter((row) => !seen.has(String(row.id || "")))];
+    return { ...result, rows, total: Math.max(result.total, rows.length), cached };
+  }
+
   // `fresh: true` skips the read-through cache but still joins a request that is
   // already on the wire, so a retry cannot double-charge the database.
+  // A pending row belongs on the page it would be fetched on: first page only,
+  // and only when it matches the filters the visitor is looking at.
+  function pendingRowsFor(filters) {
+    if (Number(filters.offset) > 0) return [];
+    const city = String(filters.city || "").toLowerCase();
+    const category = String(filters.category || "").toLowerCase();
+    const search = String(filters.search || "").toLowerCase();
+    const wanted = new Set((filters.categories || []).map((value) => String(value).toLowerCase()));
+    return [...optimistic.values()].filter((row) => {
+      if (city && String(row.city || "").toLowerCase() !== city) return false;
+      if (category && String(row.category || "").toLowerCase() !== category) return false;
+      if (wanted.size && !wanted.has(String(row.category || "").toLowerCase())) return false;
+      if (search) {
+        const haystack = `${row.title || row.name || ""} ${row.category || ""} ${row.description || ""}`.toLowerCase();
+        if (!haystack.includes(search)) return false;
+      }
+      return true;
+    });
+  }
+
   async function page(filters = {}, { fresh = false } = {}) {
     const checked = validateDirectoryFilters(filters).value;
     const key = catalogueKey(checked);
@@ -125,7 +158,7 @@ export function createCatalogueClient({
       const cached = peek(key);
       if (cached) {
         stats.hits += 1;
-        return { ...cached, cached: true };
+        return withPending(cached, checked, true);
       }
     }
     const pending = inFlight.get(key);
@@ -144,7 +177,7 @@ export function createCatalogueClient({
         filters: checked
       };
       remember(key, result);
-      return { ...result, cached: false };
+      return withPending(result, checked, false);
     })().catch((error) => {
       stats.failed += 1;
       logger?.warn("catalogue.page_failed", { key, message: error?.message || String(error) });
@@ -164,7 +197,34 @@ export function createCatalogueClient({
       if (filters === undefined) cache.clear();
       else cache.delete(catalogueKey(filters));
     },
-    stats: () => ({ ...stats, size: cache.size, inFlight: inFlight.size }),
+    // Optimistic rows: painted now, settled or dropped when the write answers.
+    addOptimistic(row = {}) {
+      const id = String(row.id || "");
+      if (!id) throw new TypeError("an optimistic row needs an id");
+      optimistic.set(id, { ...row, pending: true });
+      stats.optimistic += 1;
+      return optimistic.get(id);
+    },
+    settleOptimistic(tempId, row = {}) {
+      const existing = optimistic.get(String(tempId));
+      if (!existing) return null;
+      optimistic.delete(String(tempId));
+      const settled = { ...existing, ...row, pending: false };
+      // A confirmed row belongs in the cache, not in the buffer.
+      for (const [key, entry] of cache) {
+        const rows = Array.isArray(entry.value?.rows) ? entry.value.rows : null;
+        if (!rows) continue;
+        const index = rows.findIndex((item) => String(item.id || "") === String(tempId));
+        if (index >= 0) rows[index] = settled;
+        cache.set(key, entry);
+      }
+      return settled;
+    },
+    dropOptimistic(tempId) {
+      return optimistic.delete(String(tempId));
+    },
+    pending: () => [...optimistic.values()],
+    stats: () => ({ ...stats, size: cache.size, inFlight: inFlight.size, pending: optimistic.size }),
     ttlMs: () => ttlMs
   };
 }
