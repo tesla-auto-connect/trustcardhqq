@@ -2716,6 +2716,7 @@ function renderDirectoryRoute({ route, gen }) {
   }
   window.mountHomeListings?.();
   window.renderLiveDirectory?.();
+  window.syncDirectoryRoutePage?.();
 }
 
 // A render that throws must not take the router down with it: the boundary logs
@@ -3049,6 +3050,19 @@ window.sfHealth = (options = {}) => checkHealth({
   }
 
   window.refreshDirectoryFromServer = refreshDirectoryFromServer;
+
+  // A city opened from a link or the footer must show that city's page, not a
+  // filter of the home rows. This runs after the route is applied, and the
+  // catalogue warm usually has the page cached, so it paints without a second
+  // network call. The boot pass already fetched with the route's filters, so
+  // equal keys skip.
+  window.syncDirectoryRoutePage = () => {
+    if (!directorySyncStarted || directorySyncInFlight) return;
+    if (JSON.stringify(currentDirectoryServerFilters()) === directoryServerFiltersKey) return;
+    refreshDirectoryFromServer({ reset: true }).catch((error) => {
+      logger.warn("directory.route_refresh_failed", { message: error?.message || String(error) });
+    });
+  };
 
   // Background workflows. They only touch caches and the audit log, so a failed
   // job can never block the action that published the event.

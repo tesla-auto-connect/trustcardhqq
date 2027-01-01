@@ -32,6 +32,18 @@ test("owner.js reads the catalogue through the cached client", () => {
   assert.doesNotMatch(body, /await fetchBusinessPage\(/, "no uncached read may remain in the directory");
 });
 
+test("a client-side city navigation asks for that city's page", () => {
+  const owner = read("owner.js");
+  assert.match(owner, /window\.syncDirectoryRoutePage = \(\) => \{/);
+  const sync = owner.slice(owner.indexOf("window.syncDirectoryRoutePage = () => {"));
+  const body = sync.slice(0, sync.indexOf("\n  };"));
+  assert.match(body, /JSON\.stringify\(currentDirectoryServerFilters\(\)\) === directoryServerFiltersKey/, "an unchanged route must not refetch");
+  assert.match(body, /refreshDirectoryFromServer\(\{ reset: true \}\)/);
+  const render = owner.slice(owner.indexOf("function renderDirectoryRoute("));
+  const renderBody = render.slice(0, render.indexOf("\n}", render.indexOf("window.renderLiveDirectory")));
+  assert.match(renderBody, /window\.syncDirectoryRoutePage\?\.\(\)/, "it runs after the route is applied, not on the notify");
+});
+
 test("the directory merge is the shared catalogue rule", () => {
   const owner = read("owner.js");
   const merge = owner.slice(owner.indexOf("function mergeDirectoryListings("));
