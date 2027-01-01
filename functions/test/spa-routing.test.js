@@ -20,17 +20,23 @@ test("404.html hands every clean deep link back to the app shell", () => {
   assert.match(html, /<noscript><meta http-equiv="refresh" content="0; url=\/"><\/noscript>/, "no-JS visitors still reach the app");
 });
 
-test("owner.js restores ?route= before it parses the directory route", () => {
+test("?route= is restored before the router parses the path", () => {
   const owner = read("owner.js");
-  const boot = /function initializeDirectoryRouting\(\) \{([\s\S]*?)\n\}/.exec(owner);
-  assert.ok(boot, "initializeDirectoryRouting moved; update this test");
-  const body = boot[1];
-  const restoreAt = body.indexOf("restoreSpaFallbackPath()");
-  const parseAt = body.indexOf("applyDirectoryRoute(parsedRoute)");
-  const parseCallAt = body.indexOf("parseDirectoryRoute()");
-  assert.ok(restoreAt > -1 && parseCallAt > -1 && parseAt > -1, "the boot sequence must restore the path and then route");
-  assert.ok(restoreAt < parseCallAt, "?route= must be rewritten before the route is parsed");
-  assert.ok(restoreAt < parseAt, "?route= must be rewritten before the route is parsed");
+  const router = read("services/router.mjs");
+
+  // The router calls prepare() (which restores ?route= and settles the alias)
+  // before it parses the URL it is about to render.
+  const prepareAt = router.indexOf("prepare();");
+  const parseAt = router.indexOf("const next = resolveState(reason);");
+  assert.ok(prepareAt > -1 && parseAt > -1, "the router must prepare the URL before it parses it");
+  assert.ok(prepareAt < parseAt, "?route= must be rewritten before the route is parsed");
+
+  const wiring = /const sfRouter = createRouter\(\{([\s\S]*?)\n\}\);/.exec(owner);
+  assert.ok(wiring, "the app router moved; update this test");
+  const prepare = wiring[1].indexOf("restoreSpaFallbackPath();");
+  const normalize = wiring[1].indexOf("normalizeDirectoryPath();");
+  assert.ok(prepare > -1 && normalize > -1, "the router's prepare hook owns both URL rewrites");
+  assert.ok(prepare < normalize, "the alias settles after the fallback path is restored");
 
   const restore = /function restoreSpaFallbackPath\(\) \{([\s\S]*?)\n\}/.exec(owner)[1];
   assert.match(restore, /params\.get\("route"\)/);
@@ -40,32 +46,42 @@ test("owner.js restores ?route= before it parses the directory route", () => {
 
 test("the boot router only uses window calls that exist at module load", () => {
   const owner = read("owner.js");
-  const bootAt = owner.indexOf("\ninitializeDirectoryRouting();");
+  const bootAt = owner.indexOf("\nsfRouter.start({ render: renderResolvedRoute });");
   const showViewAt = owner.indexOf("window.showView = (v) => {");
   assert.ok(bootAt > -1 && showViewAt > -1, "the boot call or window.showView moved; update this test");
   assert.ok(bootAt < showViewAt, "the first routing pass still runs before window.showView is assigned");
-  const router = /function initializeDirectoryRouting\(\) \{([\s\S]*?)\n\}/.exec(owner)[1];
-  assert.doesNotMatch(router, /window\.showView\(/, "a hard window.showView call throws at module load and kills the rest of owner.js");
-  assert.doesNotMatch(router, /window\.applyDashboardSection\(/);
-  const sectionsAt = owner.indexOf("const DASHBOARD_SECTIONS = [");
-  assert.ok(sectionsAt > -1 && sectionsAt < bootAt, "DASHBOARD_SECTIONS is read during the boot pass, so it cannot sit in its TDZ");
+
+  // Everything the boot pass paints must be optional-chained, because the
+  // render functions are only usable once the shell has assigned them.
+  const renderer = owner.slice(owner.indexOf("function renderDashboardRoute("), owner.indexOf("function renderDirectoryRoute("));
+  assert.doesNotMatch(renderer, /window\.showView\(/, "a hard window.showView call throws at module load and kills the rest of owner.js");
+  assert.doesNotMatch(renderer, /window\.applyDashboardSection\(/);
+  assert.match(renderer, /window\.showView\?\.\("dashboard"\)/);
+
+  // The section list moved to services/routes.mjs, which is imported before any
+  // render runs, so the boot pass can never read it from its TDZ.
+  assert.match(owner, /import \{[^}]*DASHBOARD_SECTIONS[^}]*\} from "\/services\/routes\.mjs";/);
+  assert.match(read("services/routes.mjs"), /export const DASHBOARD_SECTIONS = Object\.freeze\(\[/);
 });
 
 test("/shop/<slug> opens the business profile and settles on /business/<slug>", () => {
   const owner = read("owner.js");
-  assert.match(owner, /if \(segments\[0\] === "business" \|\| segments\[0\] === "shop"\) \{/);
+  assert.match(read("services/routes.mjs"), /if \(segments\[0\] === "business" \|\| segments\[0\] === "shop"\) \{/);
   const normalize = /function normalizeDirectoryPath\(\) \{([\s\S]*?)\n\}/.exec(owner);
   assert.ok(normalize, "normalizeDirectoryPath moved; update this test");
   assert.match(normalize[1], /`\/business\/\$\{slug\}`/);
   assert.match(normalize[1], /pathname\.toLowerCase\(\)/, "a typed /Nnewi settles on /nnewi");
   assert.match(normalize[1], /window\.history\.replaceState/);
-  assert.match(owner, /restoreSpaFallbackPath\(\);\n  normalizeDirectoryPath\(\);/, "the alias must settle after the fallback path is restored");
+  // The prepare hook in the router keeps the order: restore the ?route= bounce
+  // first, then settle the /shop → /business alias.
+  const prepare = /prepare: \(\) => \{\n\s*restoreSpaFallbackPath\(\);\n\s*normalizeDirectoryPath\(\);\n\s*\}/.exec(owner);
+  assert.ok(prepare, "the alias must settle after the fallback path is restored");
 });
 
 test("path segments are matched case-insensitively", () => {
   assert.match(
-    read("owner.js"),
-    /const segments = window\.location\.pathname\.split\("\/"\)\.filter\(Boolean\)\.map\(segment => segment\.toLowerCase\(\)\);/
+    read("services/routes.mjs"),
+    /const segments = splitPath\(pathname\)\.map\(\(segment\) => segment\.toLowerCase\(\)\);/
   );
 });
 

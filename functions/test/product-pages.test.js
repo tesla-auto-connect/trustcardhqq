@@ -115,9 +115,10 @@ test("product routes reach the sitemap XML", () => {
 
 test("the SPA boots a product route into the live feed", () => {
   const owner = read("owner.js");
-  assert.match(owner, /if \(segments\[0\] === "product" && segments\[2\]\) \{/, "the router understands the product path");
-  assert.match(owner, /route\.productSlug = segments\[2\] \|\| "";/);
-  assert.match(owner, /if \(currentDirectoryRoute\.productSlug\) \{\s*window\.setTimeout\(\(\) => openProductRoute\(\), 0\);/);
+  const routes = read("services/routes.mjs");
+  assert.match(routes, /if \(segments\[0\] === "product" && segments\[2\]\) \{/, "the router understands the product path");
+  assert.match(routes, /route\.productSlug = segments\[2\] \|\| "";/);
+  assert.match(owner, /if \(currentDirectoryRoute\.productSlug\) \{\s*window\.setTimeout\(\(\) => \{\s*if \(sfRouter\.isCurrent\(gen\)\) openProductRoute\(\);\s*\}, 0\);/);
   assert.match(owner, /async function openProductRoute\(slug = currentDirectoryRoute\.productSlug\)/);
   assert.match(owner, /window\.switchMarketplaceView\("feed"\);/);
   assert.match(owner, /focusedProductId = product\.id;/);

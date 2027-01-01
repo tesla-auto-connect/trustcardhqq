@@ -211,7 +211,8 @@ test("claim invite URLs use the clean profile path and open the claim flow", () 
 
 test("country routes and geo-aware LocalBusiness JSON-LD are wired", () => {
   const owner = readRepoFile("owner.js");
-  assert.match(owner, /if \(segments\[0\] === "country"/);
+  const routes = readRepoFile("services/routes.mjs");
+  assert.match(routes, /if \(segments\[0\] === "country" && segments\[1\]\) \{/, "the route table owns the country paths");
   assert.match(owner, /businessCountryLabel/);
   assert.match(owner, /businessCountryCode/);
   assert.match(owner, /@type": "LocalBusiness"/);

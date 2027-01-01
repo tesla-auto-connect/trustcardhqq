@@ -6,6 +6,11 @@ import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
 import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
+import { DASHBOARD_SECTIONS, createRouteParser, dashboardPath, dashboardSectionFromPath as dashboardSectionForPath, isAuthPath, parseMarketplaceRoute } from "/services/routes.mjs";
+import { createSessionStore } from "/services/session.mjs";
+import { createRouter, ROUTE_STATUS } from "/services/router.mjs";
+import { events } from "/services/events.mjs";
+import { logger } from "/services/log.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -187,13 +192,18 @@ const CATEGORY_ROUTE_ALIASES = Object.freeze({
 
 // The sign-in card opens in sign-in mode; + List Business switches to sign-up.
 let isSignupMode = false;
+// Single source of truth for "who is signed in". The provider writes it, the
+// views read it. `currentUser` is a mirror kept for the ~200 render call sites;
+// it is assigned in exactly one place below, from the session subscription.
+const session = createSessionStore({ events, logger: logger.child("session") });
+session.hydrate();
 let currentUser = null;
-// Sign-in is a detour, not a destination. openAuth() records the page the
-// visitor was on and onAuthStateChanged replays it exactly once, so a finished
-// login never ping-pongs between the post-product page, the dashboard and home.
-let authReturnTarget = null;
-let lastLandedUid = "";
-setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
+session.subscribe(({ user }) => {
+  const next = user || null;
+  if (currentUser?.uid === next?.uid) return;
+  currentUser = next;
+});
+setSupabaseAuthTokenProvider(() => session.user()?.getIdToken?.() || "");
 let firebaseBusinesses = [];
 // Mirror of the current server page, declared up here because the header's
 // location picker is populated during init, before the paging block runs.
@@ -240,7 +250,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "45";
+const SW_ASSET_VERSION = "46";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -674,8 +684,7 @@ window.toggleVerifiedShopsFilter = () => {
 // from the address bar and re-read the first page, not just re-filter the rows
 // the city page already loaded.
 function resetDirectoryToHomeRoute() {
-  window.history.replaceState(null, "", "/");
-  initializeDirectoryRouting();
+  sfRouter.navigate("/", { replace: true, reason: "home" });
   window.refreshDirectoryFromServer?.({ reset: true })
     .then(() => window.renderLiveDirectory?.())
     .catch(error => console.warn("Could not reload the directory:", error));
@@ -1731,119 +1740,21 @@ async function lookupDirectoryBusinessBySlug(slug) {
   }
   return null;
 }
-// Escrow marketplace pages own their own sections in index.html and their own
-// renderer in marketplace.js. Parsing them here keeps one router, so Back,
-// forward and a shared deep link all behave the same everywhere.
-function parseMarketplaceRoute(segments) {
-  const head = String(segments[0] || "").toLowerCase();
-  const second = segments[1] || "";
-  const third = segments[2] || "";
-  if (head === "listings") return { name: "listings", param: "" };
-  if (head === "notifications") return { name: "notifications", param: "" };
-  if (head === "admin") return { name: "admin", param: "" };
-  if (head === "messages") return second ? { name: "chat", param: second } : { name: "messages", param: "" };
-  if (head === "checkout" && second) return { name: "checkout", param: second };
-  if (head === "order" && second) return { name: "order", param: second };
-  if (head === "vendor" && second) return { name: "vendor", param: second };
-  // /product/<id> is the dedicated item page. /product/<city>/<slug> is the
-  // crawlable page from the sitemap and keeps its own feed behaviour below.
-  if (head === "product" && second && !third) return { name: "product", param: second };
-  return null;
-}
+
+// The route table itself lives in services/routes.mjs; owner.js only supplies
+// the live catalogue it needs (cities, categories, countries, states).
+const routeParser = createRouteParser({
+  categoryAliases: CATEGORY_ROUTE_ALIASES,
+  matchCategory: (slug) => matchDirectoryCategory(slug),
+  matchCountry: (slug) => matchAfricaCountry(slug),
+  knownCities: () => knownCityNames(),
+  findState: (value) => findState(value),
+  stateForCity: (city) => stateForCity(city),
+  countryForCity: (city) => cityCountryLabel(city)
+});
 
 function parseDirectoryRoute() {
-  const segments = window.location.pathname.split("/").filter(Boolean).map(segment => segment.toLowerCase());
-  const params = new URLSearchParams(window.location.search);
-  const route = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "", productSlug: "", productCity: "", postProduct: false, mkt: null };
-  const rawSegments = window.location.pathname.split("/").filter(Boolean);
-  const marketplaceRoute = parseMarketplaceRoute(rawSegments);
-  if (marketplaceRoute) {
-    route.mkt = marketplaceRoute;
-    return route;
-  }
-
-  // /post-product is its own page, not a directory filter, so it is parsed
-  // before the city and category fallbacks swallow the first segment.
-  if (segments[0] === "post-product") {
-    route.postProduct = true;
-    return route;
-  }
-
-  // /product/<city>/<title-slug> is the crawlable page generated by
-  // scripts/build-sitemap.mjs. The SPA opens the same item in the live feed.
-  if (segments[0] === "product" && segments[2]) {
-    route.productCity = segments[1] || "";
-    route.productSlug = segments[2] || "";
-    return route;
-  }
-  if (segments[0] === "review" && segments[1]) {
-    route.reviewSlug = segments[1].toLowerCase();
-    route.businessId = params.get("id") || "";
-    return route;
-  }
-  if (segments[0] === "business" || segments[0] === "shop") {
-    route.businessSlug = (segments[1] || "").toLowerCase();
-    route.businessId = params.get("biz") || params.get("id") || params.get("shop") || params.get("business") || "";
-    route.legacyBusinessId = !route.businessSlug && Boolean(route.businessId);
-    return route;
-  }
-
-  // /fashion-designers/tema, /auto-parts/nnewi, /phones/lagos
-  const categoryAlias = CATEGORY_ROUTE_ALIASES[String(segments[0] || "").toLowerCase()];
-  if (categoryAlias && segments[1]) {
-    const cityName = knownCityNames().find(name => directorySlug(name) === segments[1].toLowerCase());
-    route.category = categoryAlias;
-    route.city = cityName || segments[1].replace(/-/g, " ").replace(/\b\w/g, char => char.toUpperCase());
-    route.state = stateForCity(route.city);
-    route.country = cityCountryLabel(route.city);
-    return route;
-  }
-
-  if (segments[0] === "category" && segments[1]) {
-    route.category = matchDirectoryCategory(segments[1]);
-    return route;
-  }
-
-  // /country/ghana, /country/ghana/accra, /country/ghana/category/pharmacy-and-patent-medicine
-  if (segments[0] === "country" && segments[1]) {
-    route.country = matchAfricaCountry(segments[1]) || segments[1].replace(/-/g, " ");
-    if (segments[2] === "category" && segments[3]) {
-      route.category = matchDirectoryCategory(segments[3]);
-    } else if (segments[2]) {
-      const knownCity = knownCityNames().find(name => directorySlug(name) === segments[2].toLowerCase());
-      route.city = knownCity || segments[2].replace(/-/g, " ").replace(/\b\w/g, char => char.toUpperCase());
-      route.state = knownCity ? stateForCity(knownCity) : "";
-      if (segments[3]) route.category = matchDirectoryCategory(segments[3]);
-    }
-    return route;
-  }
-
-  // /state/anambra, /state/anambra/phone-laptop-repairs, /state/anambra/category/phone-laptop-repairs
-  if (segments[0] === "state" && segments[1]) {
-    const state = findState(segments[1]);
-    if (state) {
-      route.state = state.name;
-      const categorySlug = segments[2] === "category" ? segments[3] : segments[2];
-      route.category = matchDirectoryCategory(categorySlug);
-    }
-    return route;
-  }
-
-  // /onitsha, /onitsha/phone-laptop-repairs, /ikeja, /port-harcourt ...
-  const city = knownCityNames().find(name => directorySlug(name) === (segments[0] || "").toLowerCase());
-  if (city) {
-    route.city = city;
-    route.state = stateForCity(city);
-    if (segments[1]) route.category = matchDirectoryCategory(segments[1]);
-    return route;
-  }
-
-  const state = findState(segments[0]);
-  if (state) {
-    route.state = state.name;
-    if (segments[1]) route.category = matchDirectoryCategory(segments[1]);
-  }
-  return route;
+  return routeParser.parseRoute(window.location.pathname, window.location.search);
 }
 
 function ensureHubOption(city) {
@@ -2404,6 +2315,11 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   // A marketplace, auth, dashboard or post product page owns the tab title and
   // the meta description while it is on screen; the directory must not overwrite
   // them, or a late refresh retitles the page the buyer is reading.
+  // The router is the authority on which page is current: only a directory
+  // route may retitle the tab, so a late listing refresh cannot rename the
+  // sign-in gate or the dashboard.
+  const routeKind = window.sfRouter?.current?.()?.kind;
+  if (routeKind && routeKind !== "directory") return;
   if (window.marketplaceActive?.() === true || currentDirectoryRoute.mkt ||
     !document.getElementById("view-auth")?.classList.contains("hidden") ||
     !document.getElementById("view-dashboard")?.classList.contains("hidden") ||
@@ -2662,8 +2578,8 @@ function setDirectoryHomeVisibility(hidden) {
 
 // The dashboard is a page, so the URL follows the click and a reload keeps it.
 // Each section is its own URL as well, so the long stacked page became five
-// addresses a vendor can bookmark and link to.
-const DASHBOARD_SECTIONS = ["overview", "edit-shop", "products", "wallet", "verify", "plans"];
+// addresses a vendor can bookmark and link to. The section list and the
+// path ⇄ section mapping live in services/routes.mjs.
 const DASHBOARD_SECTION_TITLES = {
   "overview": "My dashboard | SwiftFind HQ",
   "edit-shop": "Edit business profile | SwiftFind HQ",
@@ -2674,59 +2590,92 @@ const DASHBOARD_SECTION_TITLES = {
 };
 
 function dashboardSectionFromPath(path = window.location.pathname) {
-  const clean = String(path || "").toLowerCase().replace(/\/+$/, "");
-  if (clean === "/dashboard" || clean === "") return "overview";
-  const match = clean.match(/^\/dashboard\/([a-z-]+)$/);
-  return match && DASHBOARD_SECTIONS.includes(match[1]) ? match[1] : "overview";
+  return dashboardSectionForPath(path);
 }
 
-function initializeDirectoryRouting() {
-  restoreSpaFallbackPath();
-  normalizeDirectoryPath();
-  const parsedRoute = parseDirectoryRoute();
-  const authPath = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (authPath === "/dashboard" || /^\/dashboard\/[a-z-]+$/.test(authPath)) {
-    // This runs once at module load, before window.showView is assigned, and
-    // again from DOMContentLoaded; the optional calls keep the first pass from
-    // throwing and killing the rest of the module.
-    window.closeMarketplaceViews?.();
-    if (currentUser) {
-      window.showView?.("dashboard");
-      window.applyDashboardSection?.(dashboardSectionFromPath(authPath));
-    } else {
-      window.showView?.("auth");
-      window.openAuth?.(false);
-    }
-    document.title = DASHBOARD_SECTION_TITLES[dashboardSectionFromPath(authPath)] || "My dashboard | SwiftFind HQ";
-    return;
-  }
-  if (authPath === "/login" || authPath === "/register") {
-    window.closeMarketplaceViews?.();
+// --- The router -------------------------------------------------------------
+// One controller decides where the visitor is and paints it. Boot, Back/forward,
+// link clicks, the dashboard buttons, sign-in and sign-out all call into it, so
+// there is a single guard decision and a single history write per navigation.
+const sfRouter = createRouter({
+  parse: (pathname, search) => routeParser.parseRoute(pathname, search),
+  classify: ({ path, route }) => routeParser.classifyRoute({ path, route }),
+  prepare: () => {
+    restoreSpaFallbackPath();
+    normalizeDirectoryPath();
+  },
+  session,
+  logger: logger.child("router"),
+  events
+});
+window.sfRouter = sfRouter;
+
+// A protected page waits for the provider instead of guessing "signed out" and
+// bouncing. Known visitors (session hint) never see the form flash.
+function renderSessionPending() {
+  const pending = document.getElementById("sf-session-pending");
+  pending?.classList.remove("hidden");
+  if (!currentDirectoryRoute) return;
+  if (session.hint()) return;
+  window.showView?.("auth");
+  window.openAuth?.(false);
+}
+
+function clearSessionPending() {
+  document.getElementById("sf-session-pending")?.classList.add("hidden");
+}
+
+function renderDashboardRoute({ status, gen }) {
+  window.closeMarketplaceViews?.();
+  if (status === ROUTE_STATUS.GATE) {
+    // The URL keeps the section the visitor asked for, so signing in returns
+    // them to that panel instead of a generic page.
     window.showView?.("auth");
-    window.openAuth?.(authPath === "/register");
-    document.title = authPath === "/register" ? "Create your free SwiftFind account" : "Log in | SwiftFind HQ";
-    return;
+    window.openAuth?.(false);
+  } else if (currentUser) {
+    window.showView?.("dashboard");
+    window.applyDashboardSection?.(dashboardSectionFromPath());
+    loadUserDashboard();
+    window.refreshVendorWallet?.();
+  } else {
+    // Resolved, signed out, and the guard has not run yet (first paint).
+    window.showView?.("auth");
+    window.openAuth?.(false);
   }
-  if (parsedRoute.mkt) {
-    // A marketplace page replaces the directory grid, so the directory views
-    // are settled first; renderMarketplaceRoute() decides what is painted.
-    currentDirectoryRoute = { ...parsedRoute };
-    ["home", "feed", "dashboard", "post-product", "review", "auth"].forEach(view =>
-      document.getElementById("view-" + view)?.classList.add("hidden"));
-    updateDirectoryMetadata();
-    // marketplace.js is a second module, so the first paint of a deep link may
-    // land before it exists. The route is parked for it to pick up on boot.
-    window.sfPendingMarketplaceRoute = parsedRoute.mkt;
-    window.renderMarketplaceRoute?.(parsedRoute.mkt);
-    return;
-  }
+  document.title = DASHBOARD_SECTION_TITLES[dashboardSectionFromPath()] || "My dashboard | SwiftFind HQ";
+  return gen;
+}
+
+function renderAuthRoute({ path }) {
+  window.closeMarketplaceViews?.();
+  window.showView?.("auth");
+  window.openAuth?.(isAuthPath(path) && path.toLowerCase().includes("register"));
+  document.title = path.toLowerCase().includes("register")
+    ? "Create your free SwiftFind account"
+    : "Log in | SwiftFind HQ";
+}
+
+function renderMarketplaceRoute({ route }) {
+  // A marketplace page replaces the directory grid, so the directory views are
+  // settled first; renderMarketplaceRoute() decides what is painted.
+  currentDirectoryRoute = { ...route };
+  ["home", "feed", "dashboard", "post-product", "review", "auth"].forEach(view =>
+    document.getElementById("view-" + view)?.classList.add("hidden"));
+  updateDirectoryMetadata();
+  // marketplace.js is a second module, so the first paint of a deep link may
+  // land before it exists. The route is parked for it to pick up on boot.
+  window.sfPendingMarketplaceRoute = route.mkt;
+  window.renderMarketplaceRoute?.(route.mkt);
+}
+
+function renderDirectoryRoute({ route, gen }) {
   window.closeMarketplaceViews?.();
   // Back out of the auth gate must not leave the sign-in card painted over the
-  // directory: /login and /register have already returned above.
+  // directory: /login and /register are their own route.
   document.getElementById("view-auth")?.classList.add("hidden");
   populateHubOptions();
   populateCountryOptions();
-  applyDirectoryRoute(parsedRoute);
+  applyDirectoryRoute(route);
   renderCategoryStrip();
   populateLocationOptions();
   renderFooterCountryFlags();
@@ -2746,59 +2695,71 @@ function initializeDirectoryRouting() {
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
   updateDirectoryMetadata();
   if (currentDirectoryRoute.postProduct) {
-    window.setTimeout(() => renderPostProductPage(), 0);
+    window.setTimeout(() => {
+      if (sfRouter.isCurrent(gen)) renderPostProductPage();
+    }, 0);
   }
   if (currentDirectoryRoute.productSlug) {
-    window.setTimeout(() => openProductRoute(), 0);
+    window.setTimeout(() => {
+      if (sfRouter.isCurrent(gen)) openProductRoute();
+    }, 0);
   }
   if (new URLSearchParams(window.location.search).get("request") === "1" &&
     (currentDirectoryRoute.city || currentDirectoryRoute.category)) {
-    window.setTimeout(() => window.openBuyerRequestModal(), 350);
+    window.setTimeout(() => {
+      if (sfRouter.isCurrent(gen)) window.openBuyerRequestModal();
+    }, 350);
   }
   window.mountHomeListings?.();
+  window.renderLiveDirectory?.();
+}
+
+// The single render entry point. Everything the old boot function did inline is
+// now one branch per route kind, driven by the router's decision.
+function renderResolvedRoute(state) {
+  const { kind, status, route, gen } = state;
+  if (status === ROUTE_STATUS.PENDING) {
+    renderSessionPending();
+    return;
+  }
+  clearSessionPending();
+  if (status === ROUTE_STATUS.FALLBACK) {
+    renderDirectoryRoute({ route, gen });
+    return;
+  }
+  if (kind === "dashboard") {
+    renderDashboardRoute({ status, gen });
+    return;
+  }
+  if (kind === "auth") {
+    renderAuthRoute({ path: state.path });
+    return;
+  }
+  if (kind === "marketplace") {
+    renderMarketplaceRoute({ route, gen });
+    return;
+  }
+  renderDirectoryRoute({ route, gen });
 }
 
 window.handleDirectoryFilterChange = async () => {
   const nextPath = routePathFromFilters();
-  window.history.pushState({}, "", nextPath);
-  applyDirectoryRoute(parseDirectoryRoute());
+  sfRouter.navigate(nextPath, { reason: "filter" });
   await window.refreshDirectoryFromServer?.({ reset: true });
   window.renderLiveDirectory?.();
 };
 
-window.addEventListener("popstate", () => {
-  initializeDirectoryRouting();
-  window.renderLiveDirectory?.();
-});
-
 document.addEventListener("click", event => {
   const link = event.target.closest('a[href^="/"]');
   if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (link.target && link.target !== "_self") return;
+  if (link.hasAttribute("download")) return;
   const targetUrl = new URL(link.href, window.location.origin);
-  const pathSegments = targetUrl.pathname.split("/").filter(Boolean);
-  const isDirectoryRoute = pathSegments.length === 0 ||
-    pathSegments[0] === "category" ||
-    pathSegments[0] === "country" ||
-    pathSegments[0] === "state" ||
-    pathSegments[0] === "business" ||
-    pathSegments[0] === "review" ||
-    pathSegments[0] === "product" ||
-    pathSegments[0] === "listings" ||
-    pathSegments[0] === "vendor" ||
-    pathSegments[0] === "messages" ||
-    pathSegments[0] === "checkout" ||
-    pathSegments[0] === "order" ||
-    pathSegments[0] === "notifications" ||
-    pathSegments[0] === "admin" ||
-    pathSegments[0] === "login" ||
-    pathSegments[0] === "register" ||
-    DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
-  if (!isDirectoryRoute) return;
+  // The router owns the route table, so any same-origin page link is handled
+  // here; assets (".js", ".json", ".xml" …) keep their normal navigation.
+  if (!sfRouter.isAppPath(targetUrl.pathname)) return;
   event.preventDefault();
-  if (pathSegments[0] === "login" || pathSegments[0] === "register") rememberAuthReturn();
-  window.history.pushState({}, "", `${targetUrl.pathname}${targetUrl.search}`);
-  initializeDirectoryRouting();
-  window.renderLiveDirectory?.();
+  sfRouter.navigate(`${targetUrl.pathname}${targetUrl.search}`, { reason: "link" });
 });
 
 [document.getElementById("biz-category"), document.getElementById("filter-category")].forEach(sel => {
@@ -2816,7 +2777,7 @@ document.getElementById("biz-cac")?.addEventListener("input", (event) => {
     ? ""
     : "Enter a CAC registration number in RC or BN format, such as BN 3490123.");
 });
-initializeDirectoryRouting();
+sfRouter.start({ render: renderResolvedRoute });
 (function () {
   const CACHE_KEY = "swiftfind_dir_cache_v1";
 
@@ -3144,116 +3105,11 @@ window.loadMoreListings = async () => {
     }
   }
 };
-// --- Where a finished sign-in lands -----------------------------------------
-// Exactly one of these runs per sign-in, from onAuthStateChanged. The auth view
-// is a gate, never a page to sit on: it is hidden first and then a single
-// routing pass paints the destination, so the screen cannot flash between the
-// post-product form, the dashboard and the homepage.
-const AUTH_RETURN_VIEWS = ["post-product", "dashboard", "home", "stay"];
-
-function normalizeAuthView(view) {
-  const value = String(view || "");
-  return AUTH_RETURN_VIEWS.includes(value) ? value : "";
-}
-
-function authViewVisible(view) {
-  const node = document.getElementById(`view-${view}`);
-  return Boolean(node) && !node.classList.contains("hidden");
-}
-
-function authSurfaceVisible() {
-  if (authViewVisible("auth")) return true;
-  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  return path === "/login" || path === "/register";
-}
-
-// The page under the auth form is the default landing. /login and /register are
-// gates, so a sign-in that started there lands on the homepage instead.
-function authReturnFromScreen() {
-  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (path === "/post-product" || authViewVisible("post-product")) return { view: "post-product" };
-  if (path === "/dashboard" || /^\/dashboard\/[a-z-]+$/.test(path) || authViewVisible("dashboard")) return { view: "dashboard" };
-  if (path === "/login" || path === "/register" || path === "") return { view: "home" };
-  return { view: "stay", path: `${window.location.pathname}${window.location.search}` };
-}
-
-// A Log in / Create account link leaves the page it was clicked from behind the
-// auth form, so that page — not the /login gate — is what the visitor returns to.
-function rememberAuthReturn() {
-  const here = `${window.location.pathname}${window.location.search}`;
-  if (!here || here === "/login" || here === "/register") return;
-  authReturnTarget = { view: "stay", path: here };
-}
-
-
-function resolveAuthReturn(intent) {
-  const explicit = normalizeAuthView(intent);
-  if (explicit) return { view: explicit };
-  if (authReturnTarget) return authReturnTarget;
-  return authReturnFromScreen();
-}
-
-function landOnPostProduct() {
-  if (window.location.pathname !== "/post-product") {
-    try {
-      window.history.replaceState(null, "", "/post-product");
-    } catch (error) {
-      console.warn("Could not open the post product route:", error);
-    }
-  }
-  currentDirectoryRoute = {
-    ...currentDirectoryRoute,
-    country: "", city: "", state: "", category: "", businessSlug: "", businessId: "",
-    reviewSlug: "", productSlug: "", productCity: "", postProduct: true
-  };
-  window.showView("post-product");
-  document.title = POST_PRODUCT_TITLE;
-  document.getElementById("post-product-success")?.classList.add("hidden");
-  renderPostProductPage();
-}
-
-function landOnDashboard() {
-  document.getElementById("view-auth")?.classList.add("hidden");
-  if (typeof window.goToDashboard === "function") window.goToDashboard(dashboardSectionFromPath());
-  else window.showView("dashboard");
-}
-
-function hidePageViews() {
-  ["home", "auth", "dashboard", "feed", "post-product", "review"].forEach(view =>
-    document.getElementById("view-" + view)?.classList.add("hidden"));
-}
-
-function landOnRoute(path) {
-  const target = String(path || "/");
-  const here = `${window.location.pathname}${window.location.search}`;
-  if (here !== target) {
-    try {
-      window.history.replaceState(null, "", target);
-    } catch (error) {
-      console.warn("Could not reopen the page the visitor left for sign-in:", error);
-    }
-  }
-  // Every page view is dropped before the destination is painted, so no second
-  // page can stay alive underneath and steal the next rendering pass.
-  hidePageViews();
-  initializeDirectoryRouting();
-}
-
-function landAfterAuth() {
-  const target = resolveAuthReturn(null);
-  authReturnTarget = null;
-  if (target.view === "post-product") {
-    landOnPostProduct();
-    return;
-  }
-  if (target.view === "dashboard") {
-    landOnDashboard();
-    return;
-  }
-  landOnRoute(target.view === "home" ? "/" : target.path || "/");
-}
-
-
+// --- Sign-in ---------------------------------------------------------------
+// The session store decides who is signed in; the router decides where they
+// land. This listener only wires the provider into both and refreshes the
+// chrome. It never paints a page itself, so there is no second writer to fight
+// the router — the cause of the old Home → Dashboard → Home → Product loop.
 function initializeFirebaseAuth() {
   authPersistenceReady.then(() => {
     onAuthStateChanged(auth, (user) => {
@@ -3261,24 +3117,26 @@ function initializeFirebaseAuth() {
         ownerListingUnsubscribe();
         ownerListingUnsubscribe = null;
       }
-      currentUser = user;
-      const justSignedIn = Boolean(user) && lastLandedUid !== user.uid;
-      lastLandedUid = user ? user.uid : "";
-      if (!user) authReturnTarget = null;
+      const wasSignedIn = session.isSignedIn();
+      session.setUser(user, { reason: "provider" });
+
       if (user) {
-        // The listener, not the submit handler, owns the landing: one writer,
-        // one transition, whatever order Firebase reports the sign-in in.
-        if (justSignedIn && authSurfaceVisible()) landAfterAuth();
-        else window.handleDashboardDeepLink?.();
-        flushPendingClaimRequest()
-          .catch(err => console.warn("Could not send the pending claim request:", err));
+        if (!wasSignedIn) {
+          // Exactly one landing per sign-in, and it goes through the router.
+          sfRouter.landAfterSignIn();
+          flushPendingClaimRequest()
+            .catch(err => logger.warn("claim.flush_failed", { message: err?.message || String(err) }));
+        } else {
+          sfRouter.refresh({ reason: "session-refresh" });
+        }
         expireOwnTopVerifiedBadge()
-          .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
-      } else if (/^\/(dashboard(\/[a-z-]+)?|admin)$/.test(window.location.pathname)) {
-        // A signed-out visitor on a dashboard section keeps the section in the
-        // URL so sign-in returns them to the panel they asked for.
-        window.openAuth(false);
+          .catch(err => logger.warn("badge.expiry_check_failed", { message: err?.message || String(err) }));
+      } else if (wasSignedIn) {
+        // A sign-out keeps the visitor on a public page; a protected URL falls
+        // back to the gate through the guard, not through a redirect chain.
+        sfRouter.refresh({ reason: "signed-out" });
       }
+
       const nav = document.getElementById("nav-actions");
       if (isAuthorizedAdmin(user)) {
         startAdminControlCenter();
@@ -3297,7 +3155,9 @@ function initializeFirebaseAuth() {
       }
     });
   }).catch((err) => {
-    console.error("Could not configure persistent sign-in:", err);
+    logger.error("auth.persistence_failed", { message: err?.message || String(err) });
+    // The app stays usable signed-out instead of hanging on a pending guard.
+    session.forceResolve(null, "persistence-error");
     showToast("Sign-In Setup Error", authErrorMessage(err, "Could not prepare sign-in. Reload the page and try again."), "error");
   });
 }
@@ -3316,7 +3176,6 @@ window.showView = (v) => {
   });
   const target = document.getElementById("view-" + v);
   if (target) target.classList.remove("hidden");
-  if (v !== "auth" && !currentUser) authReturnTarget = null;
   document.body.classList.toggle("sf-focus-page", ["auth", "dashboard", "post-product"].includes(v));
   const directoryTab = document.getElementById("nav-tab-directory");
   const feedTab = document.getElementById("nav-tab-feed");
@@ -3386,23 +3245,9 @@ window.applyDashboardSection = (section = dashboardSectionFromPath()) => {
 };
 
 window.goToDashboard = (section = "overview") => {
-  const active = DASHBOARD_SECTIONS.includes(String(section).replace(/^\//, "")) ? String(section).replace(/^\//, "") : "overview";
-  const path = active === "overview" ? "/dashboard" : `/dashboard/${active}`;
-  if (window.location.pathname !== path) {
-    try {
-      window.history.pushState({}, "", path);
-    } catch (error) {
-      console.warn("Could not open the dashboard route:", error);
-    }
-  }
-  if (currentUser) {
-    window.showView("dashboard");
-    window.applyDashboardSection(active);
-  } else {
-    window.showView("auth");
-    window.openAuth(false);
-  }
-  document.title = DASHBOARD_SECTION_TITLES[active];
+  // One navigation: the router pushes the URL (or re-renders it in place) and
+  // the guard decides between the dashboard and the sign-in gate.
+  sfRouter.navigate(dashboardPath(section), { reason: "dashboard" });
 };
 
 window.handleDashboardDeepLink = () => {
@@ -3437,21 +3282,7 @@ function leavePostProductRoute() {
 // The "+ Post Product" CTA opens the dedicated page. Signed-out visitors are
 // sent through sign-in first and land back on the page; nothing fails silently.
 window.goToPostProduct = () => {
-  if (window.location.pathname !== "/post-product") {
-    try {
-      window.history.pushState({}, "", "/post-product");
-    } catch (error) {
-      console.warn("Could not open the post product route:", error);
-    }
-  }
-  currentDirectoryRoute = {
-    country: "", city: "", state: "", category: "", businessSlug: "", businessId: "",
-    reviewSlug: "", productSlug: "", productCity: "", postProduct: true
-  };
-  window.showView("post-product");
-  document.title = POST_PRODUCT_TITLE;
-  document.getElementById("post-product-success")?.classList.add("hidden");
-  renderPostProductPage();
+  sfRouter.navigate("/post-product", { reason: "post-product" });
   window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
@@ -3535,9 +3366,21 @@ window.startClaimListingFromFooter = () => {
   window.showToast?.("Claim your listing free", "Search your business name, open the card and tap Claim this listing.", "success");
 };
 
+function intentToReturn(intent) {
+  const value = String(intent || "").trim();
+  if (value === "post-product") return { kind: "post-product", path: "/post-product" };
+  if (value === "dashboard") return { kind: "dashboard", path: dashboardPath(dashboardSectionFromPath()) };
+  if (value === "home") return { kind: "home", path: "/" };
+  if (value.startsWith("/")) return { kind: "stay", path: value };
+  return sfRouter.intentFromCurrentScreen();
+}
+
+// Opens the sign-in card. `intent` names an explicit destination ("dashboard",
+// "post-product"); without one the page under the form is remembered, so a
+// finished sign-in returns the visitor to where they were.
 window.openAuth = (signup = true, intent = null) => {
   isSignupMode = signup;
-  authReturnTarget = resolveAuthReturn(intent);
+  session.rememberReturn(intent ? intentToReturn(intent) : sfRouter.intentFromCurrentScreen());
   const title = document.getElementById("auth-title");
   const submitBtn = document.getElementById("auth-submit-btn");
   const toggleText = document.getElementById("auth-toggle-text");
@@ -3608,10 +3451,14 @@ window.handleEmailAuth = async (e) => {
       await signInWithEmailAndPassword(auth, email, pass);
       showToast("Welcome Back!", "You are logged into your business dashboard.");
     }
-    // onAuthStateChanged performs the single landing. If it has not run yet (a
-    // slow listener must never strand the visitor on the auth form), the same
-    // landing runs here; the visibility check keeps it to exactly one.
-    if (authSurfaceVisible()) landAfterAuth();
+    // onAuthStateChanged owns the landing. If the provider has not answered yet
+    // (a slow listener must never strand the visitor on the form), wait for the
+    // session to resolve: the same single landing then runs, exactly once.
+    if (!session.isResolved()) {
+      session.waitUntilResolved().then(() => {
+        if (session.isSignedIn()) sfRouter.landAfterSignIn();
+      });
+    }
   } catch (err) {
     showToast(
       signingUp ? "Could Not Create Account" : "Could Not Log In",
@@ -3631,9 +3478,10 @@ window.handleEmailAuth = async (e) => {
 window.logoutUser = async () => {
   await authPersistenceReady;
   await signOut(auth);
-  authReturnTarget = null;
+  session.clearReturn();
+  session.markSignedOut("logout");
   showToast("Logged Out", "You have been signed out safely.");
-  landOnRoute("/");
+  sfRouter.navigate("/", { replace: true, reason: "logout" });
 };
 
 function setDashboardMetric(id, value) {
@@ -9237,10 +9085,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
 // The first routing pass runs while this module is still being evaluated, so
 // showView() and openAuth() do not exist yet for /login, /register and
-// /dashboard. The pass is repeated once the module and the marketplace module
-// have both finished, which is what makes a shared deep link land on its page.
+// /dashboard. The pass is repeated once the module has finished, which is what
+// makes a shared deep link land on its page.
+function refreshRouterWhenShellIsReady() {
+  sfRouter.refresh({ reason: "shell-ready" });
+}
 if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", () => initializeDirectoryRouting(), { once: true });
+  document.addEventListener("DOMContentLoaded", refreshRouterWhenShellIsReady, { once: true });
 } else {
-  initializeDirectoryRouting();
+  refreshRouterWhenShellIsReady();
 }

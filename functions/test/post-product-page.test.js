@@ -18,22 +18,25 @@ test("the Post Product button opens a dedicated page instead of an in-page jump"
   assert.match(index, /id="post-product-cta"[^>]*onclick="startPostProductFlow\(\)"/);
   assert.doesNotMatch(index, /href="#"[^>]*>\s*\+?\s*Post Product/i, "the CTA must not be a placeholder link");
 
+  // The page is a router route, so one call both writes the URL and paints it.
   const owner = read("owner.js");
   const route = owner.slice(owner.indexOf("window.goToPostProduct = () => {"));
-  assert.match(route.slice(0, 700), /history\.pushState\(\{\}, "", "\/post-product"\)/);
+  assert.match(route.slice(0, 300), /sfRouter\.navigate\("\/post-product", \{ reason: "post-product" \}\)/);
 });
 
 test("/post-product parses as its own route, not a city filter", () => {
-  const owner = read("owner.js");
-  const parseStart = owner.indexOf("function parseDirectoryRoute()");
-  const parse = owner.slice(parseStart, owner.indexOf("function ", parseStart + 10));
+  const routes = read("services/routes.mjs");
+  const parseStart = routes.indexOf("function parseRoute(pathname = \"/\", search = \"\") {");
+  assert.ok(parseStart > -1, "parseRoute moved; update this test");
+  const parse = routes.slice(parseStart, routes.indexOf("\n  }", parseStart));
   assert.match(parse, /segments\[0\] === "post-product"/);
   assert.match(parse, /route\.postProduct = true/);
   assert.ok(
-    parse.indexOf('segments[0] === "post-product"') < parse.indexOf("knownCityNames()"),
+    parse.indexOf('segments[0] === "post-product"') < parse.indexOf("cityLookup("),
     "the post product guard must run before the city fallback"
   );
-  assert.match(owner, /postProduct: false \};/);
+  assert.match(routes, /postProduct: false,/);
+  assert.match(routes, /if \(route\.postProduct\) return "post-product";/);
 });
 
 test("every field the form promises is on the page", () => {
@@ -62,16 +65,16 @@ test("the page shows a sign-in gate and comes back after login", () => {
   assert.match(view, /id="post-product-gate"/);
   assert.match(view, /id="post-product-gate-auth"[^>]*onclick="openAuth\(false\)"/);
 
-  // The landing helper, not the Firebase callback, repaints the page after the
-  // sign-in; the callback only calls landAfterAuth() once.
+  // The router, not the Firebase callback, repaints the page after sign-in: the
+  // callback hands one landing to the router and paints nothing itself.
   const owner = read("owner.js");
-  const landing = owner.slice(owner.indexOf("function landOnPostProduct() {"), owner.indexOf("function landOnDashboard() {"));
-  assert.match(landing, /window\.showView\("post-product"\)/);
-  assert.match(landing, /renderPostProductPage\(\)/);
-  assert.match(landing, /postProduct: true/);
-  const authStart = owner.indexOf('onAuthStateChanged(auth, (user) => {');
+  const renderer = owner.slice(owner.indexOf("function renderDirectoryRoute("), owner.indexOf("function renderResolvedRoute("));
+  assert.match(renderer, /window\.showView\?\.\("post-product"\)/);
+  assert.match(renderer, /renderPostProductPage\(\)/);
+  assert.match(renderer, /if \(currentDirectoryRoute\.postProduct\) \{/);
+  const authStart = owner.indexOf("onAuthStateChanged(auth, (user) => {");
   const auth = owner.slice(authStart, authStart + 2600);
-  assert.match(auth, /if \(justSignedIn && authSurfaceVisible\(\)\) landAfterAuth\(\);/);
+  assert.match(auth, /sfRouter\.landAfterSignIn\(\)/);
   assert.doesNotMatch(auth, /showView\("post-product"\)/, "a second redirect inside the callback shakes the screen");
 });
 

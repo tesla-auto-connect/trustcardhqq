@@ -69,8 +69,9 @@ test("the active filter pill is emerald and the card CTAs keep emerald vs royal 
 
 test("the Home and Saved tabs return to the national first page", () => {
   const owner = read("owner.js");
-  assert.match(owner, /function resetDirectoryToHomeRoute\(\) \{\n  window\.history\.replaceState\(null, "", "\/"\);/);
-  assert.match(owner, /initializeDirectoryRouting\(\);\n  window\.refreshDirectoryFromServer\?\.\(\{ reset: true \}\)/);
+  // One navigation brings the address bar, the views and the grid back home.
+  assert.match(owner, /function resetDirectoryToHomeRoute\(\) \{\n  sfRouter\.navigate\("\/", \{ replace: true, reason: "home" \}\);/);
+  assert.match(owner, /sfRouter\.navigate\("\/", \{ replace: true, reason: "home" \}\);\n  window\.refreshDirectoryFromServer\?\.\(\{ reset: true \}\)/);
   const home = owner.slice(owner.indexOf('if (tab === "home")'), owner.indexOf('if (tab === "sell")'));
   assert.match(home, /resetDirectoryToHomeRoute\(\);/);
   assert.equal((home.match(/resetDirectoryToHomeRoute\(\);/g) || []).length, 2, "Home and Saved both reset");
@@ -87,8 +88,9 @@ test("the location picker is dynamic and defaults to All Nigeria", () => {
   // the picker is refreshed whenever the catalogue or a route changes
   assert.match(owner, /if \(current && countries\.has\(current\)\) countrySelect\.value = current;\n  populateLocationOptions\(\);/);
   assert.match(owner, /hubSelect\.classList\.toggle\("hidden", !country \|\| cities\.size === 0\);\n  populateLocationOptions\(\);/);
-  assert.match(owner, /const parsedRoute = parseDirectoryRoute\(\);/);
-  assert.match(owner, /applyDirectoryRoute\(parsedRoute\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
+  // The router hands the renderer an already-parsed route.
+  assert.match(owner, /function renderDirectoryRoute\(\{ route, gen \}\) \{/);
+  assert.match(owner, /applyDirectoryRoute\(route\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
   // a deep link such as /onitsha must survive the option rebuild
   assert.match(
     owner,

@@ -27,17 +27,20 @@ test("every escrow page is a full page with its own section and renderer", () =>
 });
 
 test("the router parses every marketplace route before the directory rules", () => {
-  assert.match(owner, /function parseMarketplaceRoute\(segments\) \{/);
+  const routes = readRepoFile("services/routes.mjs");
+  assert.match(routes, /export function parseMarketplaceRoute\(rawSegments = \[\]\) \{/);
   for (const head of ["listings", "notifications", "admin", "messages", "checkout", "order", "vendor", "product"]) {
-    assert.match(owner, new RegExp(`head === "${head}"`), `parseMarketplaceRoute must handle /${head}`);
+    assert.match(routes, new RegExp(`head === "${head}"`), `parseMarketplaceRoute must handle /${head}`);
   }
-  const parse = /function parseDirectoryRoute\(\) \{([\s\S]*?)\n\}/.exec(owner);
-  assert.ok(parse, "parseDirectoryRoute moved; update this test");
-  const mktAt = parse[1].indexOf("parseMarketplaceRoute(rawSegments)");
+  const parse = /function parseRoute\(pathname = "\/", search = ""\) \{([\s\S]*?)\n  \}/.exec(routes);
+  assert.ok(parse, "parseRoute moved; update this test");
+  const mktAt = parse[1].indexOf("parseMarketplaceRoute(splitPath(pathname))");
   const cityAt = parse[1].indexOf("segments[0]");
   assert.ok(mktAt > -1 && cityAt > -1 && mktAt < cityAt, "marketplace routes win over the city fallback");
-  assert.match(owner, /if \(parsedRoute\.mkt\) \{/, "initializeDirectoryRouting must delegate marketplace routes");
-  assert.match(owner, /window\.renderMarketplaceRoute\?\.\(parsedRoute\.mkt\)/);
+  // classifyRoute sends a marketplace route to its own renderer, never to the grid.
+  assert.match(routes, /if \(route\.mkt\) return "marketplace";/);
+  assert.match(owner, /if \(kind === "marketplace"\) \{\n    renderMarketplaceRoute\(\{ route, gen \}\);/);
+  assert.match(owner, /window\.renderMarketplaceRoute\?\.\(route\.mkt\)/);
 });
 
 test("marketplace ids survive the path normaliser", () => {
@@ -147,11 +150,16 @@ test("the dashboard wallet, notifications and admin console are reachable pages"
 });
 
 test("/login and /register are real routes that reuse the auth view", () => {
-  assert.match(owner, /if \(authPath === "\/login" \|\| authPath === "\/register"\) \{/);
-  assert.match(owner, /window\.openAuth\?\.\(authPath === "\/register"\)/);
+  const routes = readRepoFile("services/routes.mjs");
+  assert.match(routes, /export function isAuthPath\(pathname = "\/"\) \{/);
+  assert.match(routes, /return clean === "\/login" \|\| clean === "\/register";/);
+  assert.match(routes, /if \(isAuthPath\(path\)\) return "auth";/);
+  assert.match(owner, /function renderAuthRoute\(\{ path \}\) \{/);
+  assert.match(owner, /window\.openAuth\?\.\(isAuthPath\(path\) && path\.toLowerCase\(\)\.includes\("register"\)\)/);
   // /dashboard and its five sections are one route family, so a vendor can
   // bookmark /dashboard/wallet and land on that panel.
-  assert.match(owner, /authPath === "\/dashboard" \|\| \/\^\\\/dashboard\\\/\[a-z-\]\+\$\/\.test\(authPath\)/);
+  assert.match(routes, /if \(isDashboardPath\(path\)\) return "dashboard";/);
+  assert.match(routes, /export function dashboardSectionFromPath\(pathname = "\/"\) \{/);
   assert.match(owner, /window\.goToDashboard = \(section = "overview"\) => \{/);
   assert.match(owner, /window\.applyDashboardSection = /);
 });

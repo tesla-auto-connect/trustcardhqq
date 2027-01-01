@@ -47,10 +47,11 @@ test("the post flow opens /post-product and sends guests through sign-in", () =>
 
   const routeStart = owner.indexOf("window.goToPostProduct = () => {");
   assert.ok(routeStart > 0, "goToPostProduct is missing");
-  const route = owner.slice(routeStart, routeStart + 700);
-  assert.match(route, /history\.pushState\(\{\}, "", "\/post-product"\)/);
-  assert.match(route, /showView\("post-product"\)/);
-  assert.match(route, /renderPostProductPage\(\)/);
+  const route = owner.slice(routeStart, routeStart + 300);
+  assert.match(route, /sfRouter\.navigate\("\/post-product", \{ reason: "post-product" \}\)/, "one call writes the URL and paints the page");
+  const renderer = owner.slice(owner.indexOf("function renderDirectoryRoute("), owner.indexOf("function renderResolvedRoute("));
+  assert.match(renderer, /window\.showView\?\.\("post-product"\)/);
+  assert.match(renderer, /renderPostProductPage\(\)/);
 
   // The page itself explains the two free gates instead of failing silently.
   const page = owner.slice(owner.indexOf("async function renderPostProductPage"), owner.indexOf("window.renderPostProductPage"));

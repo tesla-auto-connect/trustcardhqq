@@ -17,7 +17,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=100">
+    <link rel="modulepreload" href="/owner.js?v=101">
   <link rel="modulepreload" href="/marketplace.js?v=4">
   
   <meta property="og:type" content="website" />
@@ -1774,6 +1774,14 @@
   <div id="toast" class="hidden fixed bottom-5 right-5 bg-slate-900 text-white text-xs font-medium px-4 py-3 rounded-xl shadow-lg z-50">
     <span id="toast-msg">Saved!</span>
   </div>
+  <!-- SESSION RESOLVING: shown only while a protected page waits for the auth
+       provider, so a guard never guesses "signed out" and redirects. -->
+  <div id="sf-session-pending" class="hidden fixed inset-x-0 top-0 z-[60] flex justify-center pointer-events-none" role="status" aria-live="polite">
+    <div class="mt-2 flex items-center gap-2 rounded-full bg-[#0B132B] px-4 py-2 text-[11px] font-semibold text-white shadow-lg ring-1 ring-white/15">
+      <span class="sf-pending-dot inline-block h-2 w-2 rounded-full bg-emerald-400"></span>
+      Checking your session…
+    </div>
+  </div>
 <!-- REFERRAL BOX -->
 <section class="max-w-5xl mx-auto px-4 my-8">
   <div class="bg-white rounded-2xl p-6 shadow-sm border border-slate-200">
@@ -2268,7 +2276,7 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=100"></script>
+<script type="module" src="/owner.js?v=101"></script>
   <script type="module" src="/marketplace.js?v=4"></script>
   
   
