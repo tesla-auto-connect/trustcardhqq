@@ -179,11 +179,26 @@ Firebase web SDK config already embedded in `owner.js`.
   `owner.js`. Never make a badge, a listing or a claim depend on a payment, and
   never let a client write `planTier` / `leadCreditsBalance` — the columns are
   service-role only and `businesses_sync_plan_state()` mirrors them into `data`.
-- Checkout is off until a payment key is configured: `PAYMENTS_ENABLED` in
-  `owner.js` is `false` and `startPlanUpgrade()` then tells the owner to ask an
-  admin. Turning it on means adding the Paystack webhook function, setting
-  `PAYSTACK_SECRET_KEY`, and calling `grant_plan()` from that webhook — the RPC
-  already dedupes on the payment reference.
+- Paystack is live (2026-12-30). The publishable key, the inline SDK URL and the
+  hosted subscription link live in `services/payments.mjs`; the secret key lives
+  only in the `paystack-webhook` Edge Function environment
+  (`supabase secrets set PAYSTACK_SECRET_KEY=...`). `startPlanUpgrade()` opens
+  `PAYSTACK_SUBSCRIPTION_URL` (the hosted plan page) — never a card form inside
+  the app — and the webhook writes the resulting plan status by customer email.
+- An escrow order is created `AWAITING_PAYMENT` and only becomes
+  `FUNDS_HELD_IN_ESCROW` through `public.escrow_mark_paid(...)`, which the
+  `paystack-webhook` function calls after it verifies an HMAC-SHA512 signature or
+  a Paystack `transaction/verify` response. The browser never writes the paid
+  status, and `onClose` from the Paystack popup charges nothing. `mark_paid`
+  refuses an amount that does not equal the order total and is idempotent, so a
+  webhook retry cannot fund an order twice.
+- Simulated escrow is a local-only aid: the radio appears only on a dev host with
+  `?simulate=1` (or `swiftfind_simulated_payments=on`), and `createOrder` refuses
+  `paymentProvider: "simulated"` unless the caller is an admin or the database
+  setting `app.allow_simulated_payments` is `on`. Production never sets it.
+- The checkout calls the `paystack-webhook` `{action:"status"}` preflight before
+  it opens the popup, so a buyer is never charged while the server has no key to
+  verify the charge with.
 - The Verified badge is free and admin-approved. `adminGrantVerifiedBadge()` in
   `owner.js` writes the full badge set and is authorised by
   `adminFreeBadgeActivation()` / `isAdmin()` in `firestore.rules`. No payment
@@ -721,13 +736,14 @@ Firebase web SDK config already embedded in `owner.js`.
   marketplace routes first (`parseMarketplaceRoute`) and calls
   `window.renderMarketplaceRoute(route)`; anything it does not recognise falls
   through to the directory rules.
-- Every escrow write goes through one Postgres function,
+- Every buyer/vendor escrow write goes through one Postgres function,
   `public.escrow_gateway(p_action, p_token, p_payload)` in `supabase/escrow.sql`.
   It verifies the Firebase ID token itself (`supabase/functions/db`'s verifier
   logic), decides money and roles on the server and is the only `execute`
-  grant to `anon`/`authenticated`. There is no escrow Edge Function: the RPC
-  is the backend, so the wallet, release, dispute and refund cannot be forged
-  from the browser.
+  grant to `anon`/`authenticated`. The one exception is money arriving:
+  `escrow_mark_paid` and `escrow_apply_subscription_event` are `service_role`
+  only and are called by `supabase/functions/paystack-webhook`, so the wallet,
+  release, dispute and refund still cannot be forged from the browser.
 - `escrow-proofs` is a **private** storage bucket; dispatch photos and dispute
   photos are compressed in-browser and stored as `data:image/` payloads that the
   gateway validates and caps at 1.6 MB each before they reach the order record.

@@ -109,7 +109,8 @@ test("the escrow gateway owns every write and no helper is callable by a browser
 
 test("money and roles are decided on the server, never in the browser", () => {
   // the browser may display the fee, but createOrder recomputes it in Postgres
-  assert.match(marketplace, /const ESCROW_FEE_RATE = 0\.05;/);
+  assert.match(marketplace, /escrowTotals/);
+  assert.match(readRepoFile("services/payments.mjs"), /export const ESCROW_FEE_RATE = 0\.05;/);
   assert.match(escrowSql, /v_fee := round\(v_price \* 0\.05\);/);
   assert.doesNotMatch(escrowSql, /p_payload->>'fee'|p_payload->>'total'/, "the client cannot name the price");
   for (const guard of [

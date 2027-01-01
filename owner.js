@@ -254,7 +254,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "49";
+const SW_ASSET_VERSION = "50";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -363,10 +363,10 @@ const PLAN_PRICING = Object.freeze({
   top_verified: Object.freeze({ label: "★ Top Verified", monthly: 5000, annual: 50000 }),
   enterprise: Object.freeze({ label: "Enterprise", monthly: 25000, annual: 250000 })
 });
-// Checkout stays off until a Paystack key is configured and this flag is turned
-// on. Until then the plan card tells the owner to ask an admin, which is also
-// how a bank transfer is activated.
-const PAYMENTS_ENABLED = false;
+// The paid plan is sold on Paystack's own hosted subscription page, so there is
+// no card form in the app and nothing to switch on here: the CTA opens that
+// page. Listing, claiming and the Verified badge stay free.
+const PAYSTACK_SUBSCRIPTION_LINK = "https://paystack.shop/pay/uk-kek6qc1";
 const ENGAGEMENT_TYPES = ["profile_view", "whatsapp_click", "call_click"];
 // Trust card layout, in canvas pixels. The pending stamp is tilted, so it needs
 // a 136px footprint: centre it in the gap between the status pill and the first
@@ -3679,14 +3679,9 @@ function renderOwnerPlanCard(listing) {
 
 window.startPlanUpgrade = () => {
   const price = `₦${PLAN_PRICING.top_verified.monthly.toLocaleString("en-NG")}/month`;
-  if (!PAYMENTS_ENABLED) {
-    showToast(
-      "★ Top Verified · activation",
-      `Card checkout is not switched on yet. Message the admin on WhatsApp and the plan is activated for you at ${price} — your free listing and Tier 1 badge never change.`
-    );
-    return;
-  }
-  showToast("★ Top Verified", "Opening secure checkout…");
+  showToast("★ Top Verified", `Opening Paystack — ${price}. Your free listing and Tier 1 badge never change.`);
+  const opened = window.open(PAYSTACK_SUBSCRIPTION_LINK, "_blank", "noopener,noreferrer");
+  if (!opened) window.location.assign(PAYSTACK_SUBSCRIPTION_LINK);
 };
 
 // The dashboard overview is a shop card, two balances and four doors. The

@@ -89,7 +89,7 @@ test("claiming and verification stay free while escrow lives outside the directo
   }
   const marketplace = readRepoFile("marketplace.js");
   assert.match(marketplace, /escrow_gateway/, "the marketplace talks to the escrow gateway");
-  assert.match(marketplace, /ESCROW_FEE_RATE = 0\.05/, "the 5% escrow fee is a named constant");
+  assert.match(readRepoFile("services/payments.mjs"), /ESCROW_FEE_RATE = 0\.05/, "the 5% escrow fee is a named constant");
 });
 
 test("claim flow is free from first click to admin review", () => {

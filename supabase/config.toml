@@ -4,3 +4,9 @@ project_id = "smrympbavogsjzauzudq"
 # verifies the Firebase token itself, so Supabase JWT verification is disabled.
 [functions.db]
 verify_jwt = false
+
+# Paystack signs its webhook with HMAC-SHA512 and cannot present a Supabase JWT,
+# so JWT verification is off and the function verifies the signature itself. The
+# browser confirmation path carries a Firebase ID token instead.
+[functions.paystack-webhook]
+verify_jwt = false

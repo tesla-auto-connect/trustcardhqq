@@ -207,6 +207,7 @@ declare
   v_notes jsonb;
   v_unread_chats int := 0;
   v_paid_statuses text[] := array['FUNDS_HELD_IN_ESCROW', 'DISPATCHED_IN_TRANSIT', 'COMPLETED_RELEASED', 'DISPUTED', 'REFUNDED'];
+  v_provider text;
   v_nin text;
   v_full_name text;
   v_payout_name text;
@@ -465,6 +466,45 @@ begin
       end if;
       v_fee := round(v_price * 0.05);
       v_total := v_price + v_fee;
+
+      v_provider := coalesce(nullif(v_payload->>'paymentProvider', ''), 'paystack');
+      -- Simulated escrow is a local development aid. Production never sets
+      -- app.allow_simulated_payments, so the only way to fund an order there is
+      -- a verified Paystack charge.
+      if v_provider = 'simulated' then
+        if not v_admin and coalesce(current_setting('app.allow_simulated_payments', true), '') <> 'on' then
+          raise exception 'Simulated payments are disabled.';
+        end if;
+      elsif v_provider <> 'paystack' then
+        v_provider := 'paystack';
+      end if;
+
+      -- A retry, a second tab or a reload must reuse the order that is still
+      -- waiting for money instead of opening a second reference.
+      if v_provider = 'paystack' then
+        select o.data || jsonb_build_object('id', o.id) into v_order
+        from public.orders o
+        where o.buyer_uid = v_uid
+          and o.product_id = v_product->>'id'
+          and o.status = 'AWAITING_PAYMENT'
+          and o.updated_at > now() - interval '24 hours'
+        order by o.updated_at desc
+        limit 1;
+        if v_order is not null then
+          return jsonb_build_object(
+            'orderId', v_order->>'id',
+            'status', 'AWAITING_PAYMENT',
+            'price', coalesce(nullif(v_order->>'price', '')::numeric, v_price),
+            'fee', coalesce(nullif(v_order->>'fee', '')::numeric, v_fee),
+            'total', coalesce(nullif(v_order->>'total', '')::numeric, v_total),
+            'amountKobo', round(coalesce(nullif(v_order->>'total', '')::numeric, v_total) * 100),
+            'email', coalesce(nullif(v_order->>'buyerEmail', ''), v_email),
+            'paymentProvider', 'paystack',
+            'reused', true
+          );
+        end if;
+      end if;
+
       v_chat_id := 'chat_' || (v_product->>'id') || '_' || v_uid;
       v_order_id := 'ord_' || replace(gen_random_uuid()::text, '-', '');
       insert into public.orders (id, data, created_at, updated_at)
@@ -484,9 +524,16 @@ begin
           'vendorId', coalesce(v_product->>'business_id', ''),
           'vendorName', coalesce(nullif(v_business->>'name', ''), 'Vendor'),
           'chatId', v_chat_id,
-          'status', 'FUNDS_HELD_IN_ESCROW',
-          'paymentProvider', coalesce(nullif(v_payload->>'paymentProvider', ''), 'simulated'),
-          'paymentReference', coalesce(nullif(v_payload->>'paymentReference', ''), 'SIM-' || upper(left(replace(gen_random_uuid()::text, '-', ''), 8))),
+          'status', case when v_provider = 'simulated' then 'FUNDS_HELD_IN_ESCROW' else 'AWAITING_PAYMENT' end,
+          'paymentProvider', v_provider,
+          -- The reference is the order id for Paystack, so the webhook can match
+          -- a charge without trusting anything the browser sent. A simulated
+          -- order keeps its own SIM- marker so it can never be mistaken for a
+          -- real payment.
+          'paymentReference', case
+            when v_provider = 'simulated' then 'SIM-' || upper(left(replace(gen_random_uuid()::text, '-', ''), 8))
+            else v_order_id
+          end,
           'createdAt', now(),
           'updatedAt', now()
         ),
@@ -511,22 +558,29 @@ begin
         now(), now(), now()
       )
       on conflict (id) do nothing;
-      perform public.escrow_notify(
-        v_seller, 'escrow_payment', 'Escrow payment received',
-        'NGN ' || to_char(v_total, 'FM999,999,999') || ' is held for ' || coalesce(v_product->>'title', 'your item') || '. Dispatch it and upload the waybill.',
-        '/order/' || v_order_id
-      );
-      perform public.escrow_notify(
-        v_uid, 'escrow_payment', 'Your payment is protected',
-        'Funds for ' || coalesce(v_product->>'title', 'this item') || ' are held in escrow until you confirm the goods.',
-        '/order/' || v_order_id
-      );
+      -- A Paystack order is not funded yet, so nobody is told that money moved.
+      -- escrow_mark_paid sends those two notifications after the charge clears.
+      if v_provider = 'simulated' then
+        perform public.escrow_notify(
+          v_seller, 'escrow_payment', 'Escrow payment received',
+          'NGN ' || to_char(v_total, 'FM999,999,999') || ' is held for ' || coalesce(v_product->>'title', 'your item') || '. Dispatch it and upload the waybill.',
+          '/order/' || v_order_id
+        );
+        perform public.escrow_notify(
+          v_uid, 'escrow_payment', 'Your payment is protected',
+          'Funds for ' || coalesce(v_product->>'title', 'this item') || ' are held in escrow until you confirm the goods.',
+          '/order/' || v_order_id
+        );
+      end if;
       return jsonb_build_object(
         'orderId', v_order_id,
-        'status', 'FUNDS_HELD_IN_ESCROW',
+        'status', case when v_provider = 'simulated' then 'FUNDS_HELD_IN_ESCROW' else 'AWAITING_PAYMENT' end,
         'price', v_price,
         'fee', v_fee,
-        'total', v_total
+        'total', v_total,
+        'amountKobo', round(v_total * 100),
+        'email', v_email,
+        'paymentProvider', v_provider
       );
     end if;
 
@@ -1066,6 +1120,229 @@ as $$
     end
   );
 $$;
+
+-- ---------------------------------------------------------------------------
+-- Money in. Only the Paystack Edge Function calls this, with the service role,
+-- after it has verified an HMAC signature or a Paystack verify response.
+-- ---------------------------------------------------------------------------
+create or replace function public.escrow_mark_paid(
+  p_order_id text,
+  p_reference text,
+  p_amount_kobo bigint default null,
+  p_source text default 'webhook',
+  p_event_id text default '',
+  p_payload jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_order jsonb;
+  v_status text;
+  v_total_kobo bigint;
+  v_reference text;
+  v_event_id text;
+begin
+  if coalesce(p_order_id, '') = '' then
+    return jsonb_build_object('ok', false, 'reason', 'order_missing');
+  end if;
+
+  select o.data || jsonb_build_object('id', o.id) into v_order
+  from public.orders o where o.id = p_order_id for update;
+  if v_order is null then
+    return jsonb_build_object('ok', false, 'reason', 'order_not_found');
+  end if;
+
+  v_status := coalesce(v_order->>'status', '');
+  v_reference := coalesce(nullif(p_reference, ''), p_order_id);
+  v_total_kobo := round(coalesce(nullif(v_order->>'total', '')::numeric, 0) * 100);
+
+  -- The charge must cover exactly what the order asked for.
+  if coalesce(p_amount_kobo, 0) > 0 and v_total_kobo > 0 and p_amount_kobo <> v_total_kobo then
+    return jsonb_build_object('ok', false, 'reason', 'amount_mismatch', 'expectedKobo', v_total_kobo);
+  end if;
+
+  v_event_id := 'pe_' || md5(coalesce(p_event_id, '') || '|' || v_reference || '|' || p_order_id);
+
+  if v_status = 'FUNDS_HELD_IN_ESCROW' then
+    return jsonb_build_object('ok', true, 'alreadyPaid', true, 'status', v_status, 'reference', v_order->>'paymentReference');
+  end if;
+  if v_status <> 'AWAITING_PAYMENT' then
+    return jsonb_build_object('ok', false, 'reason', 'order_not_payable', 'status', v_status);
+  end if;
+
+  update public.orders
+     set data = (v_order - 'id') || jsonb_build_object(
+           'status', 'FUNDS_HELD_IN_ESCROW',
+           'paymentProvider', 'paystack',
+           'paymentReference', v_reference,
+           'paystackReference', v_reference,
+           'paidAmountKobo', coalesce(nullif(p_amount_kobo::text, ''), v_total_kobo::text)::bigint,
+           'paymentSource', coalesce(nullif(p_source, ''), 'webhook'),
+           'paidAt', now(),
+           'updatedAt', now()
+         ),
+         updated_at = now()
+   where id = p_order_id and status = 'AWAITING_PAYMENT';
+
+  -- A concurrent webhook retry won the row: it already funded the order, so
+  -- this call must not notify anyone a second time.
+  if not found then
+    return jsonb_build_object('ok', true, 'alreadyPaid', true, 'status', 'FUNDS_HELD_IN_ESCROW', 'reference', v_reference);
+  end if;
+
+  insert into public.payment_events (id, data, created_at)
+  values (
+    v_event_id,
+    jsonb_build_object(
+      'provider', 'paystack',
+      'eventType', coalesce(nullif(p_source, ''), 'webhook'),
+      'reference', v_reference,
+      'status', 'paid',
+      'amount', v_total_kobo::numeric / 100,
+      'orderId', p_order_id,
+      'payload', coalesce(p_payload, '{}'::jsonb)
+    ),
+    now()
+  )
+  on conflict (id) do nothing;
+
+  perform public.escrow_notify(
+    coalesce(v_order->>'sellerUid', ''), 'escrow_payment', 'Escrow payment received',
+    'NGN ' || to_char(coalesce(nullif(v_order->>'total', '')::numeric, 0), 'FM999,999,999')
+      || ' is held for ' || coalesce(v_order->>'productTitle', 'your item') || '. Dispatch it and upload the waybill.',
+    '/order/' || p_order_id
+  );
+  perform public.escrow_notify(
+    coalesce(v_order->>'buyerUid', ''), 'escrow_payment', 'Your payment is protected',
+    'Paystack confirmed your payment. Funds for ' || coalesce(v_order->>'productTitle', 'this item')
+      || ' are held in escrow until you confirm the goods.',
+    '/order/' || p_order_id
+  );
+
+  return jsonb_build_object(
+    'ok', true,
+    'status', 'FUNDS_HELD_IN_ESCROW',
+    'reference', v_reference,
+    'amountKobo', v_total_kobo,
+    'orderId', p_order_id
+  );
+end;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Subscription lifecycle. Paystack identifies the subscriber by email, so the
+-- row is keyed by (provider, email) and linked to a shop when that email owns
+-- one. Replays land on the same row.
+-- ---------------------------------------------------------------------------
+create or replace function public.escrow_apply_subscription_event(
+  p_provider text,
+  p_event text,
+  p_email text,
+  p_status text,
+  p_reference text default '',
+  p_plan text default '',
+  p_amount_kobo bigint default 0,
+  p_currency text default 'NGN',
+  p_period_end_ms bigint default 0,
+  p_event_id text default '',
+  p_payload jsonb default '{}'::jsonb
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_email text := lower(trim(coalesce(p_email, '')));
+  v_id text;
+  v_business_id text := '';
+  v_owner_uid text := '';
+  v_existing jsonb;
+  v_event_id text;
+begin
+  if v_email = '' then
+    return jsonb_build_object('ok', false, 'reason', 'email_missing');
+  end if;
+
+  select b.id, coalesce(nullif(b.data->>'ownerUid', ''), nullif(b.data->>'owner_uid', ''), '')
+    into v_business_id, v_owner_uid
+  from public.businesses b
+  where lower(coalesce(b.data->>'ownerEmail', '')) = v_email
+  order by b.updated_at desc
+  limit 1;
+
+  v_id := 'sub_' || md5(coalesce(nullif(p_provider, ''), 'paystack') || '|' || v_email);
+
+  select s.data into v_existing from public.subscriptions s where s.id = v_id for update;
+
+  insert into public.subscriptions (id, data, created_at, updated_at)
+  values (
+    v_id,
+    jsonb_build_object(
+      'ownerEmail', v_email,
+      'businessId', coalesce(v_business_id, ''),
+      'ownerUid', coalesce(v_owner_uid, ''),
+      'planTier', coalesce(nullif(p_plan, ''), coalesce(v_existing->>'planTier', 'top_verified')),
+      'status', coalesce(nullif(p_status, ''), 'active'),
+      'provider', coalesce(nullif(p_provider, ''), 'paystack'),
+      'providerReference', coalesce(nullif(p_reference, ''), coalesce(v_existing->>'providerReference', '')),
+      'amount', coalesce(p_amount_kobo, 0)::numeric / 100,
+      'currency', coalesce(nullif(p_currency, ''), 'NGN'),
+      'interval', coalesce(v_existing->>'interval', 'monthly'),
+      'currentPeriodEndMs', greatest(coalesce(p_period_end_ms, 0), 0),
+      'lastEvent', coalesce(p_event, ''),
+      'lastEventAt', now(),
+      'updatedAt', now()
+    ),
+    now(), now()
+  )
+  on conflict (id) do update
+    set data = (public.subscriptions.data - 'createdAt') || jsonb_build_object(
+          'ownerEmail', v_email,
+          'businessId', case when coalesce(v_business_id, '') <> '' then v_business_id else public.subscriptions.data->>'businessId' end,
+          'ownerUid', case when coalesce(v_owner_uid, '') <> '' then v_owner_uid else public.subscriptions.data->>'ownerUid' end,
+          'status', coalesce(nullif(p_status, ''), 'active'),
+          'providerReference', coalesce(nullif(p_reference, ''), public.subscriptions.data->>'providerReference'),
+          'amount', coalesce(p_amount_kobo, 0)::numeric / 100,
+          'currency', coalesce(nullif(p_currency, ''), 'NGN'),
+          'currentPeriodEndMs', greatest(coalesce(p_period_end_ms, 0), coalesce((nullif(public.subscriptions.data->>'currentPeriodEndMs', ''))::bigint, 0)),
+          'lastEvent', coalesce(p_event, ''),
+          'lastEventAt', now(),
+          'updatedAt', now()
+        ),
+        updated_at = now();
+
+  v_event_id := 'pe_' || md5(coalesce(p_event_id, p_event) || '|' || v_email);
+  insert into public.payment_events (id, data, created_at)
+  values (
+    v_event_id,
+    jsonb_build_object(
+      'provider', coalesce(nullif(p_provider, ''), 'paystack'),
+      'eventType', coalesce(p_event, ''),
+      'reference', coalesce(nullif(p_reference, ''), v_email),
+      'status', coalesce(nullif(p_status, ''), 'active'),
+      'amount', coalesce(p_amount_kobo, 0)::numeric / 100,
+      'ownerEmail', v_email,
+      'payload', coalesce(p_payload, '{}'::jsonb)
+    ),
+    now()
+  )
+  on conflict (id) do nothing;
+
+  return jsonb_build_object('ok', true, 'id', v_id, 'status', coalesce(nullif(p_status, ''), 'active'), 'businessId', v_business_id);
+end;
+$$;
+
+create index if not exists businesses_owner_email_idx
+  on public.businesses (lower(coalesce(data->>'ownerEmail', '')));
+
+revoke all on function public.escrow_mark_paid(text, text, bigint, text, text, jsonb) from public, anon, authenticated;
+revoke all on function public.escrow_apply_subscription_event(text, text, text, text, text, text, bigint, text, bigint, text, jsonb) from public, anon, authenticated;
+grant execute on function public.escrow_mark_paid(text, text, bigint, text, text, jsonb) to service_role;
+grant execute on function public.escrow_apply_subscription_event(text, text, text, text, text, text, bigint, text, bigint, text, jsonb) to service_role;
 
 revoke all on function public.escrow_gateway(text, jsonb, text) from public;
 grant execute on function public.escrow_gateway(text, jsonb, text) to anon, authenticated;

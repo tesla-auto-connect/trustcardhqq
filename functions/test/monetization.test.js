@@ -195,10 +195,13 @@ test("the dashboard and the admin centre render the new numbers", () => {
   }
 });
 
-test("checkout stays off until a payment key is configured", () => {
-  assert.match(owner, /const PAYMENTS_ENABLED = false;/);
+test("the paid plan is sold on Paystack's hosted page, with no card form in the app", () => {
+  assert.match(owner, /const PAYSTACK_SUBSCRIPTION_LINK = "https:\/\/paystack\.shop\/pay\/uk-kek6qc1";/);
   const upgrade = owner.slice(owner.indexOf("window.startPlanUpgrade"));
-  assert.match(upgrade.slice(0, 700), /if \(!PAYMENTS_ENABLED\)/);
+  assert.match(upgrade.slice(0, 700), /window\.open\(PAYSTACK_SUBSCRIPTION_LINK/);
+  // No card fields, no secret key and no SDK in the directory module.
+  assert.doesNotMatch(owner, /card-number|cardNumber|cvv|sk_live_/i);
+  assert.doesNotMatch(indexHtml, /js\.paystack\.co/);
 });
 
 test("the public copy keeps listing and verification free", () => {

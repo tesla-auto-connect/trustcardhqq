@@ -7,10 +7,21 @@ import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
 import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
 import { walletSummary, canWithdraw } from "/services/escrow.mjs";
+import {
+  PAYSTACK_INLINE_SRC,
+  buildInlineConfig,
+  escrowTotals,
+  isPaidStatus,
+  simulatedPaymentsEnabled,
+  validateInlineConfig
+} from "/services/payments.mjs";
 import { events, EVENTS } from "/services/events.mjs";
 
 const ESCROW_RPC = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/escrow_gateway`;
-const ESCROW_FEE_RATE = 0.05;
+// The only endpoint that may mark an order paid. It holds the Paystack secret.
+const PAYSTACK_VERIFY_URL = `${SUPABASE_URL.replace(/\/$/, "")}/functions/v1/paystack-webhook`;
+const SIMULATED_PAYMENTS_KEY = "swiftfind_simulated_payments";
+let paystackInlinePromise = null;
 
 const PAGES = ["listings", "product", "vendor", "messages", "chat", "checkout", "order", "notifications", "admin"];
 
@@ -690,9 +701,15 @@ async function renderCheckout(productId) {
     body.innerHTML = requireSignIn("Escrow checkout needs an account so we know whose money is held.");
     return;
   }
-  const price = Number(product.price) || 0;
-  const fee = Math.round(price * ESCROW_FEE_RATE);
-  const total = price + fee;
+  state.product = product;
+  const { price, fee, total } = escrowTotals(product.price);
+  const simulation = simulatedPaymentsEnabled({
+    hostname: window.location.hostname,
+    search: window.location.search,
+    storedFlag: (() => {
+      try { return window.localStorage.getItem(SIMULATED_PAYMENTS_KEY) || ""; } catch (error) { return ""; }
+    })()
+  });
   document.title = `Escrow checkout · ${product.title} | SwiftFind HQ`;
   body.innerHTML = `
     ${escrowStrip("Your money is held by Swift Find, not the seller.", "Nothing is released until you confirm the item matches the dispatch photos.")}
@@ -716,38 +733,153 @@ async function renderCheckout(productId) {
       <h2 class="text-sm font-extrabold text-slate-900">Payment method</h2>
       <div class="mt-2 space-y-2">
         <label class="flex items-center gap-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3 text-xs font-extrabold text-emerald-900">
-          <input type="radio" name="escrow-provider" value="simulated" checked class="h-4 w-4" />
-          Simulated escrow payment (testing)
+          <input type="radio" name="escrow-provider" value="paystack" checked class="h-4 w-4" />
+          Card, bank transfer or USSD via Paystack
+          <span class="ml-auto rounded-full bg-emerald-600 px-2 py-0.5 text-[9px] font-extrabold uppercase text-white">Secure</span>
         </label>
-        <label class="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-xs font-extrabold text-slate-700">
-          <input type="radio" name="escrow-provider" value="paystack" class="h-4 w-4" />
-          Paystack card payment
-          <span class="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-extrabold uppercase text-slate-500">Hook ready</span>
-        </label>
-        <label class="flex items-center gap-2 rounded-xl border border-slate-200 p-3 text-xs font-extrabold text-slate-700">
-          <input type="radio" name="escrow-provider" value="flutterwave" class="h-4 w-4" />
-          Flutterwave
-          <span class="ml-auto rounded-full bg-slate-100 px-2 py-0.5 text-[9px] font-extrabold uppercase text-slate-500">Hook ready</span>
-        </label>
+        ${simulation ? `
+        <label class="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-extrabold text-amber-900">
+          <input type="radio" name="escrow-provider" value="simulated" class="h-4 w-4" />
+          Simulated escrow payment (local testing only)
+          <span class="ml-auto rounded-full bg-amber-200 px-2 py-0.5 text-[9px] font-extrabold uppercase text-amber-900">Dev</span>
+        </label>` : ""}
       </div>
-      <button type="button" onclick="payWithEscrow('${escapeHtml(product.id)}')" class="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white transition hover:bg-emerald-700">Pay ${money(total)} into escrow</button>
+      <button type="button" id="checkout-pay-btn" onclick="payWithEscrow('${escapeHtml(product.id)}')" class="mt-3 flex min-h-[48px] w-full items-center justify-center rounded-xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white transition hover:bg-emerald-700">Pay ${money(total)} into escrow</button>
       <p id="checkout-status" class="mt-2 text-center text-[11px] font-semibold text-rose-700" role="status" aria-live="polite"></p>
-      <p class="mt-2 text-center text-[10px] text-slate-500">Card details never touch SwiftFind. Escrow releases to the vendor only after your inspection.</p>
+      <p class="mt-2 text-center text-[10px] text-slate-500">Card details never touch SwiftFind. Paystack confirms the charge before the funds count as held.</p>
     </div>`;
 }
 
+// Paystack Inline is loaded on demand so the directory never pays for it and a
+// blocked third-party script cannot stop the page from rendering.
+function loadPaystackInline() {
+  if (window.PaystackPop?.setup) return Promise.resolve(window.PaystackPop);
+  if (paystackInlinePromise) return paystackInlinePromise;
+  paystackInlinePromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = PAYSTACK_INLINE_SRC;
+    script.async = true;
+    script.onload = () => (window.PaystackPop?.setup ? resolve(window.PaystackPop) : reject(new Error("Paystack did not start.")));
+    script.onerror = () => reject(new Error("Paystack could not load. Check your connection and try again."));
+    document.head.appendChild(script);
+  }).catch((error) => {
+    paystackInlinePromise = null;
+    throw error;
+  });
+  return paystackInlinePromise;
+}
+
+// The browser never marks an order paid: it asks the server, which verifies the
+// charge with Paystack before the order leaves AWAITING_PAYMENT.
+async function confirmPaystackPayment(orderId, reference) {
+  const token = await idToken();
+  const response = await fetch(PAYSTACK_VERIFY_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action: "verify", orderId, reference, firebaseToken: token })
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok && data?.ok === true, status: data?.status || "", reason: data?.reason || "" };
+}
+
+// A charge is only taken when the server can verify it. Without this guard a
+// buyer could pay while the webhook has no Paystack key and the order would
+// never leave AWAITING_PAYMENT.
+async function paymentProviderReady() {
+  try {
+    const response = await fetch(PAYSTACK_VERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+      body: JSON.stringify({ action: "status" })
+    });
+    if (!response.ok) return false;
+    const data = await response.json().catch(() => ({}));
+    return data?.configured === true;
+  } catch (error) {
+    return false;
+  }
+}
+
+async function waitForEscrowFunding(orderId, attempts = 6, delayMs = 1500) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const { order } = await escrow("getOrder", { orderId });
+    if (isPaidStatus(order.status)) return order;
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+  return null;
+}
+
 window.payWithEscrow = async (productId) => {
-  const provider = document.querySelector('input[name="escrow-provider"]:checked')?.value || "simulated";
-  formMessage("checkout-status", "Holding your payment in escrow…", "info");
-  const button = document.querySelector("#checkout-body button");
+  const provider = document.querySelector('input[name="escrow-provider"]:checked')?.value || "paystack";
+  const button = el("checkout-pay-btn");
   if (button) button.disabled = true;
   try {
-    const result = await escrow("createOrder", { productId, paymentProvider: provider });
-    toast("Funds held in escrow", "The vendor has been asked to dispatch your item.");
-    navigate(`/order/${result.orderId}`);
+    if (provider !== "simulated") {
+      const ready = await paymentProviderReady();
+      if (!ready) {
+        formMessage("checkout-status", "Card payments are being switched on. Nothing was charged — please try again shortly.", "error");
+        if (button) button.disabled = false;
+        return;
+      }
+    }
+    formMessage("checkout-status", "Creating your escrow order…", "info");
+    const order = await escrow("createOrder", { productId, paymentProvider: provider });
+
+    if (provider === "simulated") {
+      toast("Funds held in escrow", "Local test order created — no money moved.");
+      navigate(`/order/${order.orderId}`);
+      return;
+    }
+
+    const email = String(state.user?.email || order.email || "").trim();
+    const config = buildInlineConfig({
+      orderId: order.orderId,
+      email,
+      amountNaira: order.total,
+      amountKobo: order.amountKobo,
+      productId,
+      vendorId: state.product?.vendor?.id || "",
+      onSuccess: (response) => {
+        formMessage("checkout-status", "Paystack confirmed the charge. Verifying with the server…", "info");
+        confirmPaystackPayment(order.orderId, String(response?.reference || order.orderId))
+          .then(async (verification) => {
+            if (!verification.ok) {
+              const funded = await waitForEscrowFunding(order.orderId, 4, 1500);
+              if (!funded) {
+                formMessage("checkout-status", "Payment received. We are still confirming it with Paystack — open the order to see the latest status.", "info");
+                toast("Payment confirming", "Paystack has your payment; the order updates the moment it clears.");
+                navigate(`/order/${order.orderId}`);
+                return;
+              }
+            }
+            toast("Funds held in escrow", "The vendor has been asked to dispatch your item.");
+            navigate(`/order/${order.orderId}`);
+          })
+          .catch(() => {
+            formMessage("checkout-status", "Payment received but confirmation failed. Nothing is lost — open the order to check the status.", "info");
+            navigate(`/order/${order.orderId}`);
+          });
+      },
+      onClose: () => {
+        // Closing the popup is not a payment. The order stays AWAITING_PAYMENT.
+        formMessage("checkout-status", "Paystack closed before the charge completed. Nothing was charged.", "error");
+        if (button) button.disabled = false;
+      }
+    });
+
+    const check = validateInlineConfig(config);
+    if (!check.ok) {
+      formMessage("checkout-status", check.issues.includes("email_missing")
+        ? "Your account needs an email address before you can pay."
+        : "This order cannot be paid right now. Please reload and try again.", "error");
+      return;
+    }
+
+    formMessage("checkout-status", "Opening Paystack…", "info");
+    const paystack = await loadPaystackInline();
+    paystack.setup(config).openIframe();
   } catch (error) {
-    formMessage("checkout-status", error.message, "error");
-  } finally {
+    formMessage("checkout-status", error.message || "Payment could not start.", "error");
     if (button) button.disabled = false;
   }
 };
@@ -758,6 +890,7 @@ window.payWithEscrow = async (productId) => {
 // ---------------------------------------------------------------------------
 
 const STATUS_LABELS = {
+  AWAITING_PAYMENT: "⏳ Awaiting Paystack confirmation",
   FUNDS_HELD_IN_ESCROW: "🛡️ Funds held in escrow",
   DISPATCHED_IN_TRANSIT: "🚚 Dispatched — inspect on arrival",
   COMPLETED_RELEASED: "✅ Completed — funds released",
@@ -881,6 +1014,11 @@ async function renderOrder(orderId) {
         ${statusPill(order.status)}
       </div>
       <div class="mt-3">${orderEscrowStrip(order)}</div>
+      ${order.status === "AWAITING_PAYMENT" ? `<div class="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
+        <p class="text-xs font-extrabold text-amber-900">This order is waiting for a Paystack payment.</p>
+        <p class="mt-1 text-[11px] font-semibold text-amber-800">Nothing is held until Paystack confirms the charge. If you already paid, this page updates as soon as the confirmation arrives.</p>
+        <a href="/checkout/${encodeURIComponent(order.productId)}" class="mt-2 inline-flex min-h-[40px] items-center rounded-xl bg-emerald-600 px-4 py-2 text-[11px] font-extrabold text-white">Complete payment</a>
+      </div>` : ""}
       <div class="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
         ${order.productImage ? `<img src="${escapeHtml(order.productImage)}" alt="" class="h-16 w-16 rounded-xl object-cover" />` : ""}
         <div class="min-w-0 flex-1">
