@@ -125,10 +125,17 @@ test("the sample badge is styled with the cream and green theme", () => {
 });
 
 test("the shipped bundle cache-busts the new module", () => {
+  // GitHub Pages ignores the Firebase no-cache rules, so the ?v= query is the
+  // only lever: the script, its preload and the service worker must agree on
+  // one current version each, or a stale owner.js keeps running live.
   const index = read("index.html");
-  assert.match(index, /<script type="module" src="\/owner\.js\?v=99"><\/script>/);
-  assert.match(index, /<script type="module" src="\/marketplace\.js\?v=4"><\/script>/);
-  assert.match(index, /<link rel="modulepreload" href="\/owner\.js\?v=99">/);
-  assert.match(index, /<link rel="modulepreload" href="\/marketplace\.js\?v=4">/);
-  assert.match(read("owner.js"), /const SW_ASSET_VERSION = "44";/);
+  const ownerVersion = /<script type="module" src="\/owner\.js\?v=(\d+)"><\/script>/.exec(index);
+  assert.ok(ownerVersion, "owner.js is still a versioned module");
+  assert.match(index, new RegExp(`<link rel="modulepreload" href="/owner\\.js\\?v=${ownerVersion[1]}">`), "the preload matches the script version");
+  const marketplaceVersion = /<script type="module" src="\/marketplace\.js\?v=(\d+)"><\/script>/.exec(index);
+  assert.ok(marketplaceVersion, "marketplace.js is still a versioned module");
+  assert.match(index, new RegExp(`<link rel="modulepreload" href="/marketplace\\.js\\?v=${marketplaceVersion[1]}">`), "the preload matches the script version");
+  const swVersion = /const SW_ASSET_VERSION = "(\d+)";/.exec(read("owner.js"))[1];
+  assert.match(read("sw.js"), new RegExp(`searchParams\\.get\\("v"\\) \\|\\| "${swVersion}";`), "an unversioned /sw.js must not stay on an older build");
+  assert.ok(Number(ownerVersion[1]) > 0 && Number(swVersion) > 0, "both versions are real numbers");
 });

@@ -103,7 +103,7 @@ test("the sign-in view is a centred white card with the same logo and bold legal
 });
 
 test("the auth card copy follows the sign-in and sign-up modes", () => {
-  const openAuth = ownerFunction("window.openAuth = (signup = true) => {", "window.sendPasswordReset");
+  const openAuth = ownerFunction("window.openAuth = (signup = true, intent = null) => {", "window.sendPasswordReset");
   assert.match(openAuth, /signup \? "Create your Swift Find HQ account" : "Sign in to Swift Find HQ"/);
   assert.match(openAuth, /const subtitle = document\.getElementById\("auth-subtitle"\);/);
   assert.match(read("owner.js"), /let isSignupMode = false;/, "the card opens in sign-in mode");

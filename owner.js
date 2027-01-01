@@ -188,6 +188,11 @@ const CATEGORY_ROUTE_ALIASES = Object.freeze({
 // The sign-in card opens in sign-in mode; + List Business switches to sign-up.
 let isSignupMode = false;
 let currentUser = null;
+// Sign-in is a detour, not a destination. openAuth() records the page the
+// visitor was on and onAuthStateChanged replays it exactly once, so a finished
+// login never ping-pongs between the post-product page, the dashboard and home.
+let authReturnTarget = null;
+let lastLandedUid = "";
 setSupabaseAuthTokenProvider(() => currentUser ? currentUser.getIdToken() : "");
 let firebaseBusinesses = [];
 // Mirror of the current server page, declared up here because the header's
@@ -235,7 +240,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "44";
+const SW_ASSET_VERSION = "45";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -710,7 +715,7 @@ window.handleBottomNav = (tab) => {
     return;
   }
   if (tab === "sell") {
-    window.startAddBusinessFlow();
+    window.startPostProductFlow();
     return;
   }
   if (tab === "messages") {
@@ -2396,10 +2401,13 @@ const PLATFORM_TITLE = "Businesses & Services Across Africa | Swift Find";
 const POST_PRODUCT_TITLE = "Post a Product Free | SwiftFind HQ";
 
 function updateDirectoryMetadata(listedBusinesses = []) {
-  // A marketplace or auth page owns the tab title and the meta description
-  // while it is on screen; the directory must not overwrite them.
+  // A marketplace, auth, dashboard or post product page owns the tab title and
+  // the meta description while it is on screen; the directory must not overwrite
+  // them, or a late refresh retitles the page the buyer is reading.
   if (window.marketplaceActive?.() === true || currentDirectoryRoute.mkt ||
-    !document.getElementById("view-auth")?.classList.contains("hidden")) return;
+    !document.getElementById("view-auth")?.classList.contains("hidden") ||
+    !document.getElementById("view-dashboard")?.classList.contains("hidden") ||
+    !document.getElementById("view-post-product")?.classList.contains("hidden")) return;
   const { country, city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
   const countryLabel = country || "";
   const cityLabel = city || "";
@@ -2713,6 +2721,9 @@ function initializeDirectoryRouting() {
     return;
   }
   window.closeMarketplaceViews?.();
+  // Back out of the auth gate must not leave the sign-in card painted over the
+  // directory: /login and /register have already returned above.
+  document.getElementById("view-auth")?.classList.add("hidden");
   populateHubOptions();
   populateCountryOptions();
   applyDirectoryRoute(parsedRoute);
@@ -2722,7 +2733,15 @@ function initializeDirectoryRouting() {
   const isReviewRoute = Boolean(currentDirectoryRoute.reviewSlug);
   // Settle the dedicated page before the home visibility is decided, otherwise
   // a Back press out of /post-product leaves the form on screen under "/".
-  document.getElementById("view-post-product")?.classList.toggle("hidden", !currentDirectoryRoute.postProduct);
+  if (currentDirectoryRoute.postProduct) {
+    // showView keeps one page on screen; the class toggle is the module-load
+    // fallback for the pass that runs before window.showView exists.
+    if (window.showView) window.showView?.("post-product");
+    else document.getElementById("view-post-product")?.classList.remove("hidden");
+    document.title = POST_PRODUCT_TITLE;
+  } else {
+    document.getElementById("view-post-product")?.classList.add("hidden");
+  }
   setDirectoryHomeVisibility(isReviewRoute);
   document.getElementById("view-review")?.classList.toggle("hidden", !isReviewRoute);
   updateDirectoryMetadata();
@@ -2776,6 +2795,7 @@ document.addEventListener("click", event => {
     DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
   if (!isDirectoryRoute) return;
   event.preventDefault();
+  if (pathSegments[0] === "login" || pathSegments[0] === "register") rememberAuthReturn();
   window.history.pushState({}, "", `${targetUrl.pathname}${targetUrl.search}`);
   initializeDirectoryRouting();
   window.renderLiveDirectory?.();
@@ -3124,6 +3144,116 @@ window.loadMoreListings = async () => {
     }
   }
 };
+// --- Where a finished sign-in lands -----------------------------------------
+// Exactly one of these runs per sign-in, from onAuthStateChanged. The auth view
+// is a gate, never a page to sit on: it is hidden first and then a single
+// routing pass paints the destination, so the screen cannot flash between the
+// post-product form, the dashboard and the homepage.
+const AUTH_RETURN_VIEWS = ["post-product", "dashboard", "home", "stay"];
+
+function normalizeAuthView(view) {
+  const value = String(view || "");
+  return AUTH_RETURN_VIEWS.includes(value) ? value : "";
+}
+
+function authViewVisible(view) {
+  const node = document.getElementById(`view-${view}`);
+  return Boolean(node) && !node.classList.contains("hidden");
+}
+
+function authSurfaceVisible() {
+  if (authViewVisible("auth")) return true;
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  return path === "/login" || path === "/register";
+}
+
+// The page under the auth form is the default landing. /login and /register are
+// gates, so a sign-in that started there lands on the homepage instead.
+function authReturnFromScreen() {
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path === "/post-product" || authViewVisible("post-product")) return { view: "post-product" };
+  if (path === "/dashboard" || /^\/dashboard\/[a-z-]+$/.test(path) || authViewVisible("dashboard")) return { view: "dashboard" };
+  if (path === "/login" || path === "/register" || path === "") return { view: "home" };
+  return { view: "stay", path: `${window.location.pathname}${window.location.search}` };
+}
+
+// A Log in / Create account link leaves the page it was clicked from behind the
+// auth form, so that page — not the /login gate — is what the visitor returns to.
+function rememberAuthReturn() {
+  const here = `${window.location.pathname}${window.location.search}`;
+  if (!here || here === "/login" || here === "/register") return;
+  authReturnTarget = { view: "stay", path: here };
+}
+
+
+function resolveAuthReturn(intent) {
+  const explicit = normalizeAuthView(intent);
+  if (explicit) return { view: explicit };
+  if (authReturnTarget) return authReturnTarget;
+  return authReturnFromScreen();
+}
+
+function landOnPostProduct() {
+  if (window.location.pathname !== "/post-product") {
+    try {
+      window.history.replaceState(null, "", "/post-product");
+    } catch (error) {
+      console.warn("Could not open the post product route:", error);
+    }
+  }
+  currentDirectoryRoute = {
+    ...currentDirectoryRoute,
+    country: "", city: "", state: "", category: "", businessSlug: "", businessId: "",
+    reviewSlug: "", productSlug: "", productCity: "", postProduct: true
+  };
+  window.showView("post-product");
+  document.title = POST_PRODUCT_TITLE;
+  document.getElementById("post-product-success")?.classList.add("hidden");
+  renderPostProductPage();
+}
+
+function landOnDashboard() {
+  document.getElementById("view-auth")?.classList.add("hidden");
+  if (typeof window.goToDashboard === "function") window.goToDashboard(dashboardSectionFromPath());
+  else window.showView("dashboard");
+}
+
+function hidePageViews() {
+  ["home", "auth", "dashboard", "feed", "post-product", "review"].forEach(view =>
+    document.getElementById("view-" + view)?.classList.add("hidden"));
+}
+
+function landOnRoute(path) {
+  const target = String(path || "/");
+  const here = `${window.location.pathname}${window.location.search}`;
+  if (here !== target) {
+    try {
+      window.history.replaceState(null, "", target);
+    } catch (error) {
+      console.warn("Could not reopen the page the visitor left for sign-in:", error);
+    }
+  }
+  // Every page view is dropped before the destination is painted, so no second
+  // page can stay alive underneath and steal the next rendering pass.
+  hidePageViews();
+  initializeDirectoryRouting();
+}
+
+function landAfterAuth() {
+  const target = resolveAuthReturn(null);
+  authReturnTarget = null;
+  if (target.view === "post-product") {
+    landOnPostProduct();
+    return;
+  }
+  if (target.view === "dashboard") {
+    landOnDashboard();
+    return;
+  }
+  landOnRoute(target.view === "home" ? "/" : target.path || "/");
+}
+
+
 function initializeFirebaseAuth() {
   authPersistenceReady.then(() => {
     onAuthStateChanged(auth, (user) => {
@@ -3132,12 +3262,18 @@ function initializeFirebaseAuth() {
         ownerListingUnsubscribe = null;
       }
       currentUser = user;
+      const justSignedIn = Boolean(user) && lastLandedUid !== user.uid;
+      lastLandedUid = user ? user.uid : "";
+      if (!user) authReturnTarget = null;
       if (user) {
-        expireOwnTopVerifiedBadge()
-          .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
+        // The listener, not the submit handler, owns the landing: one writer,
+        // one transition, whatever order Firebase reports the sign-in in.
+        if (justSignedIn && authSurfaceVisible()) landAfterAuth();
+        else window.handleDashboardDeepLink?.();
         flushPendingClaimRequest()
           .catch(err => console.warn("Could not send the pending claim request:", err));
-        window.handleDashboardDeepLink?.();
+        expireOwnTopVerifiedBadge()
+          .catch(err => console.warn("Could not check the signed-in business badge expiry:", err));
       } else if (/^\/(dashboard(\/[a-z-]+)?|admin)$/.test(window.location.pathname)) {
         // A signed-out visitor on a dashboard section keeps the section in the
         // URL so sign-in returns them to the panel they asked for.
@@ -3155,17 +3291,6 @@ function initializeFirebaseAuth() {
       const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-slate-500/80 px-3 py-1.5 text-[11px] font-extrabold text-slate-100 transition hover:border-slate-400 hover:bg-white/10 sm:px-4 sm:py-2 sm:text-xs">My Dashboard</button>`;
       if (user) {
         nav.innerHTML = dashboardButton("goToDashboard()");
-        if (!document.getElementById("view-auth").classList.contains("hidden")) {
-          // A sign-in started from /post-product returns to that page, not to
-          // the dashboard, so the click the buyer started is never lost.
-          if (currentDirectoryRoute.postProduct) {
-            window.showView("post-product");
-            renderPostProductPage();
-          } else {
-            // Signing in from /login lands on the dashboard page, URL included.
-            window.goToDashboard?.() ?? window.showView("dashboard");
-          }
-        }
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
       } else {
         nav.innerHTML = dashboardButton("openAuth(false)");
@@ -3191,6 +3316,7 @@ window.showView = (v) => {
   });
   const target = document.getElementById("view-" + v);
   if (target) target.classList.remove("hidden");
+  if (v !== "auth" && !currentUser) authReturnTarget = null;
   document.body.classList.toggle("sf-focus-page", ["auth", "dashboard", "post-product"].includes(v));
   const directoryTab = document.getElementById("nav-tab-directory");
   const feedTab = document.getElementById("nav-tab-feed");
@@ -3235,7 +3361,7 @@ window.switchGuideTab = (tab) => {
   });
 };
 
-window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
+window.startAddBusinessFlow = () => currentUser ? window.goToDashboard() : window.openAuth(true, "dashboard");
 
 // Panels keep their own `hidden` state (a claim panel only appears while a shop
 // is being claimed), so the section router toggles a separate class.
@@ -3262,10 +3388,12 @@ window.applyDashboardSection = (section = dashboardSectionFromPath()) => {
 window.goToDashboard = (section = "overview") => {
   const active = DASHBOARD_SECTIONS.includes(String(section).replace(/^\//, "")) ? String(section).replace(/^\//, "") : "overview";
   const path = active === "overview" ? "/dashboard" : `/dashboard/${active}`;
-  try {
-    window.history.pushState({}, "", path);
-  } catch (error) {
-    console.warn("Could not open the dashboard route:", error);
+  if (window.location.pathname !== path) {
+    try {
+      window.history.pushState({}, "", path);
+    } catch (error) {
+      console.warn("Could not open the dashboard route:", error);
+    }
   }
   if (currentUser) {
     window.showView("dashboard");
@@ -3331,7 +3459,7 @@ window.startPostProductFlow = () => {
   window.goToPostProduct();
   if (currentUser) return;
   showToast("Sign in to post", "Posting is free. Sign in and the post product page opens right after.", "info");
-  window.setTimeout(() => window.openAuth(false), 150);
+  window.openAuth(false, "post-product");
 };
 
 window.openProductsFeed = () => {
@@ -3407,8 +3535,9 @@ window.startClaimListingFromFooter = () => {
   window.showToast?.("Claim your listing free", "Search your business name, open the card and tap Claim this listing.", "success");
 };
 
-window.openAuth = (signup = true) => {
+window.openAuth = (signup = true, intent = null) => {
   isSignupMode = signup;
+  authReturnTarget = resolveAuthReturn(intent);
   const title = document.getElementById("auth-title");
   const submitBtn = document.getElementById("auth-submit-btn");
   const toggleText = document.getElementById("auth-toggle-text");
@@ -3429,6 +3558,7 @@ window.openAuth = (signup = true) => {
   if (resetButton) resetButton.classList.toggle("hidden", signup);
   if (resetFeedback) resetFeedback.classList.add("hidden");
 
+  document.title = signup ? "Create your free SwiftFind account" : "Log in | SwiftFind HQ";
   window.showView("auth");
 };
 
@@ -3478,7 +3608,10 @@ window.handleEmailAuth = async (e) => {
       await signInWithEmailAndPassword(auth, email, pass);
       showToast("Welcome Back!", "You are logged into your business dashboard.");
     }
-    window.showView("dashboard");
+    // onAuthStateChanged performs the single landing. If it has not run yet (a
+    // slow listener must never strand the visitor on the auth form), the same
+    // landing runs here; the visibility check keeps it to exactly one.
+    if (authSurfaceVisible()) landAfterAuth();
   } catch (err) {
     showToast(
       signingUp ? "Could Not Create Account" : "Could Not Log In",
@@ -3498,8 +3631,9 @@ window.handleEmailAuth = async (e) => {
 window.logoutUser = async () => {
   await authPersistenceReady;
   await signOut(auth);
+  authReturnTarget = null;
   showToast("Logged Out", "You have been signed out safely.");
-  window.showView("home");
+  landOnRoute("/");
 };
 
 function setDashboardMetric(id, value) {
@@ -8498,7 +8632,7 @@ window.startBusinessClaim = async (businessId, name, hub, category) => {
     return;
   }
   if (!currentUser) {
-    window.openAuth(true);
+    window.openAuth(true, "dashboard");
     return;
   }
   window.showView("dashboard");

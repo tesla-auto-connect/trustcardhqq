@@ -62,12 +62,17 @@ test("the page shows a sign-in gate and comes back after login", () => {
   assert.match(view, /id="post-product-gate"/);
   assert.match(view, /id="post-product-gate-auth"[^>]*onclick="openAuth\(false\)"/);
 
+  // The landing helper, not the Firebase callback, repaints the page after the
+  // sign-in; the callback only calls landAfterAuth() once.
   const owner = read("owner.js");
+  const landing = owner.slice(owner.indexOf("function landOnPostProduct() {"), owner.indexOf("function landOnDashboard() {"));
+  assert.match(landing, /window\.showView\("post-product"\)/);
+  assert.match(landing, /renderPostProductPage\(\)/);
+  assert.match(landing, /postProduct: true/);
   const authStart = owner.indexOf('onAuthStateChanged(auth, (user) => {');
   const auth = owner.slice(authStart, authStart + 2600);
-  assert.match(auth, /currentDirectoryRoute\.postProduct/);
-  assert.match(auth, /showView\("post-product"\)/);
-  assert.match(auth, /renderPostProductPage\(\)/);
+  assert.match(auth, /if \(justSignedIn && authSurfaceVisible\(\)\) landAfterAuth\(\);/);
+  assert.doesNotMatch(auth, /showView\("post-product"\)/, "a second redirect inside the callback shakes the screen");
 });
 
 test("submitting needs auth, a claimed shop and a valid WhatsApp number", () => {

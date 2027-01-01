@@ -149,6 +149,18 @@ Firebase web SDK config already embedded in `owner.js`.
 - Firebase Auth stays. `setSupabaseAuthTokenProvider(() => currentUser.getIdToken())`
   feeds the Edge Function. Do not replace it with Supabase Auth without also
   migrating every account and the admin email check.
+- Sign-in is a detour, not a destination. `openAuth(signup, intent)` records the
+  page the visitor came from (`authReturnTarget`, or `rememberAuthReturn()` when a
+  `/login` link is clicked) and `landAfterAuth()` replays it exactly once from
+  `onAuthStateChanged`; `handleEmailAuth` must never navigate on its own, or two
+  writers fight over the view and the screen shakes. Landings: `post-product` →
+  `/post-product`, `dashboard` → `/dashboard`, `home` (the `/login` and
+  `/register` gates) → `/`, otherwise the page the visitor left. Every landing
+  hides `view-auth` and rewrites the URL with `replaceState`, so the address bar
+  never names a page other than the one on screen. The listener lands once per
+  uid (`lastLandedUid`), so a signed-in reload never redirects, and the bottom
+  `Sell` tab and the `+ Post Product` CTA both open `/post-product` through
+  `startPostProductFlow()`.
 - The directory, claiming and Tier 1 verification are free and must stay free:
   no payment may ever gate a listing, a claim or the badge. Since 2026-12-30
   there is an optional paid plan on top (`plan_tier` = `free` / `top_verified` /

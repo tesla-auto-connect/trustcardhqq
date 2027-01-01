@@ -42,7 +42,7 @@ test("the post flow opens /post-product and sends guests through sign-in", () =>
 
   assert.match(source, /window\.goToPostProduct\(\)/);
   assert.match(source, /if \(currentUser\) return;/);
-  assert.match(source, /window\.openAuth\(false\)/);
+  assert.match(source, /window\.openAuth\(false, "post-product"\)/, "the gate remembers the post page, not the dashboard");
   assert.doesNotMatch(source, /showView\("dashboard"\)/, "guests must land on the post page, not the dashboard");
 
   const routeStart = owner.indexOf("window.goToPostProduct = () => {");
