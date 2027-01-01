@@ -874,6 +874,19 @@ Firebase web SDK config already embedded in `owner.js`.
   `functions/sitemap.js` rejects `generated: true` / `source: "ai_catalog"`,
   because 4–6 templates repeated across 1,578 shops would be 7,000 doorway
   pages. Only a vendor's own listing earns a `/product` URL.
+- `BUSINESS_PHOTO_RULES` matches `health`, `food` and `hospitality` before the
+  catch-all `provisions`/`services` families, so a pharmacy never shows a repair
+  bench and a restaurant never shows a supermarket shelf. A new category gets a
+  family here, not a new asset: every cover is a shipped `/images/products/` file.
+- A shipped photo is a stand-in even when it sits on the row.
+  `productPhotoSource()` returns `sample: true` for any `src` under
+  `/images/products/`, because the catalogue backfill writes those paths into
+  `image_url`; only a vendor upload (`data:`) clears the `Sample photo` chip.
+- The products feed orders by the table's own `created_at` column, not by
+  `data`, so `scripts/ai-catalog-plan.mjs` stamps each generated row with a
+  `createdAt` that `scripts/backfill-ai-catalog.py` writes into the column.
+  Rows are staggered by `FEED_STAGGER_MS` across shops; one shared timestamp
+  stacked a single shop's whole shelf on the first page.
 - `productRouteId()` (identical in `functions/sitemap.js` and `owner.js`) is a
   six-character tail of an FNV-1a hash of the whole product id. Truncating the
   id itself made every product of a shop whose id ends in the same word
