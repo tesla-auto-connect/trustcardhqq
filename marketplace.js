@@ -6,6 +6,8 @@ import { getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.j
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
 import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
+import { walletSummary, canWithdraw } from "/services/escrow.mjs";
+import { events, EVENTS } from "/services/events.mjs";
 
 const ESCROW_RPC = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/escrow_gateway`;
 const ESCROW_FEE_RATE = 0.05;
@@ -1262,12 +1264,14 @@ window.refreshVendorWallet = async () => {
   try {
     const { wallet = {}, payoutAccount = null, identity = null } = await escrow("wallet");
     state.wallet = wallet;
-    if (el("wallet-pending")) el("wallet-pending").textContent = money(wallet.pending);
-    if (el("wallet-available")) el("wallet-available").textContent = money(wallet.available);
-    if (el("wallet-disputed")) el("wallet-disputed").textContent = money(wallet.disputed);
-    if (el("wallet-withdrawn")) el("wallet-withdrawn").textContent = money(wallet.withdrawn);
-    if (el("overview-pending")) el("overview-pending").textContent = money(wallet.pending);
-    if (el("overview-available")) el("overview-available").textContent = money(wallet.available);
+    const summary = walletSummary(wallet);
+    if (el("wallet-pending")) el("wallet-pending").textContent = summary.pendingLabel;
+    if (el("wallet-available")) el("wallet-available").textContent = summary.availableLabel;
+    if (el("wallet-disputed")) el("wallet-disputed").textContent = money(summary.disputed);
+    if (el("wallet-withdrawn")) el("wallet-withdrawn").textContent = money(summary.withdrawn);
+    if (el("overview-pending")) el("overview-pending").textContent = summary.pendingLabel;
+    if (el("overview-available")) el("overview-available").textContent = summary.availableLabel;
+    events.emit(EVENTS.WALLET_UPDATED, { available: summary.available, pending: summary.pending });
     if (payoutAccount) {
       if (el("payout-bank")) el("payout-bank").value = payoutAccount.bankName || "";
       if (el("payout-account-number")) el("payout-account-number").value = payoutAccount.accountNumber || "";
@@ -1330,11 +1334,20 @@ window.savePayoutAccount = async () => {
 // look broken. The gateway is the real gate, including the identity check.
 let withdrawalArmed = false;
 window.requestWithdrawal = async () => {
-  const available = Number(state.wallet?.available || 0);
   const status = el("payout-status");
   const button = el("withdraw-button");
-  if (!(available > 0)) {
+  const gate = canWithdraw(state.wallet);
+  const available = gate.amount;
+  if (gate.reason === "no_available_balance") {
     toast("Nothing to withdraw", "Released escrow funds appear here first.", "error");
+    return false;
+  }
+  if (gate.reason === "payout_account_missing") {
+    toast("Save your payout account", "Add the bank account the payout should land in, then withdraw.", "error");
+    return false;
+  }
+  if (!gate.ok) {
+    toast("Withdrawal blocked", "The amount is not available to withdraw right now.", "error");
     return false;
   }
   if (!withdrawalArmed) {
@@ -1354,6 +1367,7 @@ window.requestWithdrawal = async () => {
     await escrow("requestWithdrawal", { amount: available });
     if (status) status.textContent = "Withdrawal requested.";
     toast("Withdrawal requested", "The admin queues your payout to the saved account.");
+    events.emit(EVENTS.ESCROW_CHANGED, { orderId: "", state: "released", amount: available });
     await window.refreshVendorWallet();
   } catch (error) {
     if (status) status.textContent = error.message;

@@ -757,3 +757,39 @@ Firebase web SDK config already embedded in `owner.js`.
   square 900px JPEGs (one asset per grid, gallery and thumbnail). Bump
   `product-photos.js?v=`, `/owner.js?v=` + `/marketplace.js?v=` in
   `index.html`, `SW_ASSET_VERSION` and the `sw.js` fallback together.
+- `services/` is layered: `router.mjs`, `routes.mjs` and `session.mjs` are the
+  frozen navigation core, and `contracts.mjs`, `catalogue.mjs`,
+  `marketplace.mjs`, `escrow.mjs`, `pipelines.mjs`, `boundary.mjs` and
+  `health.mjs` are the domain layer. The core never imports the domain and the
+  domain never imports the core; `functions/test/service-wiring.test.js` and
+  `SYSTEM_ARCHITECTURE.md` describe and enforce the split.
+- Every value crossing a boundary is validated by `services/contracts.mjs`
+  (`validateBusiness`, `validateProduct`, `validateWallet`,
+  `validateDirectoryFilters`, `validateSlug`, `validateSessionUser`). Validators
+  return `{ ok, value, issues }`, never throw, and sanitise instead of passing a
+  raw row through — a nameless row is dropped, not painted blank.
+- Directory reads go through `createCatalogueClient` in
+  `services/catalogue.mjs`: a 60 s TTL cache keyed by the filter shape plus
+  in-flight de-duplication, so `/onitsha → /lagos → /onitsha` costs two
+  requests. `window.sfCatalogue.stats()` reports hits/misses/deduped. The
+  directory merge is `mergeListings` from the same module; do not reintroduce a
+  local merge.
+- Background work is an event-driven workflow in `services/pipelines.mjs`
+  (`createCorePipelines`), never a `setTimeout` chain in a click handler. Each
+  workflow has a cooldown that collapses bursts, runs on a microtask so it never
+  delays the emitting action, and only touches caches, the wallet and the audit
+  log. `window.sfPipelines.stats()/history()` are the diagnostics.
+- `services/boundary.mjs` wraps the router render callback. The first throw is
+  logged; the second consecutive throw for the same scope paints
+  `#sf-route-recovery` with one retry action and never changes the URL. Async
+  data calls use `guardAsync()` so a failure returns a fallback instead of
+  rejecting into a blank page.
+- `window.sfHealth()` (`services/health.mjs`) is the support diagnostic: router,
+  session, event bus, recent log errors and optional live auth/Supabase probes,
+  each with a timeout. A probe that never answers is reported, never awaited
+  forever.
+- The product row is built by `buildProductDraft()` and checked by
+  `validateDraft()` in `services/marketplace.mjs`; `publishProductListing()` is
+  the only product writer. Listing moderation (`validateListing`) and the wallet
+  maths (`walletSummary`, `canWithdraw` in `services/escrow.mjs`) live in the
+  domain layer too, so `owner.js` and `marketplace.js` keep only the DOM.

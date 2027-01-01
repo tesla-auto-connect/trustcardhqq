@@ -9,8 +9,13 @@ import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
 import { DASHBOARD_SECTIONS, createRouteParser, dashboardPath, dashboardSectionFromPath as dashboardSectionForPath, isAuthPath, parseMarketplaceRoute } from "/services/routes.mjs";
 import { createSessionStore } from "/services/session.mjs";
 import { createRouter, ROUTE_STATUS } from "/services/router.mjs";
-import { events } from "/services/events.mjs";
+import { events, EVENTS } from "/services/events.mjs";
 import { logger } from "/services/log.mjs";
+import { createCatalogueClient, mergeListings } from "/services/catalogue.mjs";
+import { validateListing, buildProductDraft, validateDraft } from "/services/marketplace.mjs";
+import { createPipelineEngine, createCorePipelines } from "/services/pipelines.mjs";
+import { createBoundary, recoveryMarkup } from "/services/boundary.mjs";
+import { checkHealth } from "/services/health.mjs";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -60,7 +65,6 @@ function authErrorMessage(error, fallback = "Something went wrong. Please try ag
 }
 const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
-const PRODUCT_BANNED_PHRASES = ["pay outside", "no buyer protection", "telegram", "deposit before delivery"];
 
 function injectTopSafetyTicker() {
   if (document.getElementById("swift-top-ticker")) return;
@@ -250,7 +254,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "46";
+const SW_ASSET_VERSION = "47";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -2714,9 +2718,40 @@ function renderDirectoryRoute({ route, gen }) {
   window.renderLiveDirectory?.();
 }
 
+// A render that throws must not take the router down with it: the boundary logs
+// the failure and, on a repeat, paints a recovery card the visitor can retry.
+const renderBoundary = createBoundary({
+  logger: logger.child("render"),
+  events,
+  notify: (scope, info) => paintRouteRecovery(info)
+});
+
+function paintRouteRecovery(info = {}) {
+  const host = document.getElementById("view-home") || document.querySelector("main") || document.body;
+  if (!host) return;
+  let node = document.getElementById("sf-route-recovery");
+  if (!node) {
+    node = document.createElement("div");
+    node.id = "sf-route-recovery";
+    host.prepend(node);
+  }
+  node.innerHTML = recoveryMarkup({ detail: "We could not finish loading this page. Your account and listings are safe." });
+  node.querySelector("[data-sf-recovery-retry]")?.addEventListener("click", () => {
+    node.remove();
+    renderBoundary.clear("route");
+    sfRouter.refresh({ reason: "recovery-retry" });
+  }, { once: true });
+  logger.warn("render.recovery_shown", { message: info.message || "" });
+}
+
 // The single render entry point. Everything the old boot function did inline is
 // now one branch per route kind, driven by the router's decision.
 function renderResolvedRoute(state) {
+  const outcome = renderBoundary.guard("route", () => renderRouteForState(state));
+  if (!outcome.ok && outcome.degraded) paintRouteRecovery(outcome.error);
+}
+
+function renderRouteForState(state) {
   const { kind, status, route, gen } = state;
   if (status === ROUTE_STATUS.PENDING) {
     renderSessionPending();
@@ -2778,6 +2813,18 @@ document.getElementById("biz-cac")?.addEventListener("input", (event) => {
     : "Enter a CAC registration number in RC or BN format, such as BN 3490123.");
 });
 sfRouter.start({ render: renderResolvedRoute });
+
+// `window.sfHealth()` is the diagnostic a support session or a smoke test runs:
+// router state, auth readiness and Supabase reachability in one report.
+window.sfHealth = (options = {}) => checkHealth({
+  router: sfRouter,
+  session,
+  events,
+  logger,
+  auth: () => Promise.resolve(auth.currentUser ? "signed-in" : "signed-out"),
+  supabase: () => fetchBusinessPage({ pageSize: 1 }),
+  ...options
+});
 (function () {
   const CACHE_KEY = "swiftfind_dir_cache_v1";
 
@@ -2859,14 +2906,7 @@ sfRouter.start({ render: renderResolvedRoute });
   }
 
   function mergeDirectoryListings(existing, incoming) {
-    const bySlug = new Map();
-    [...(existing || []), ...(incoming || [])].forEach((item) => {
-      if (!item || (!item.id && !item.slug && !item.name)) return;
-      const key = businessSlugFor(item) || String(item.id || item.name);
-      const previous = bySlug.get(key);
-      if (!previous || (previous.static && !item.static)) bySlug.set(key, item);
-    });
-    return [...bySlug.values()];
+    return mergeListings(existing, incoming);
   }
 
   function applyStaticDirectoryFeed({ persist = true } = {}) {
@@ -2952,7 +2992,16 @@ sfRouter.start({ render: renderResolvedRoute });
     };
   }
 
-  async function refreshDirectoryFromServer({ reset = false, render = true } = {}) {
+  // One client for the whole page: the TTL cache makes a repeat visit to
+  // /onitsha instant and the in-flight map collapses a double-tap on a filter
+  // into a single request.
+  const catalogueClient = createCatalogueClient({
+    fetchPage: (filters) => fetchBusinessPage(filters),
+    logger: logger.child("catalogue")
+  });
+  window.sfCatalogue = catalogueClient;
+
+  async function refreshDirectoryFromServer({ reset = false, render = true, fresh = false } = {}) {
     const filters = currentDirectoryServerFilters();
     const key = JSON.stringify(filters);
     if (!reset && key !== directoryServerFiltersKey) reset = true;
@@ -2963,11 +3012,11 @@ sfRouter.start({ render: renderResolvedRoute });
       directoryServerFiltersKey = key;
     }
     try {
-      const page = await fetchBusinessPage({
+      const page = await catalogueClient.page({
         ...filters,
         offset: directoryOffset,
         pageSize: DIRECTORY_PAGE_SIZE
-      });
+      }, { fresh });
       directoryTotal = page.total;
       directoryOffset += page.rows.length;
       directoryServerOffline = false;
@@ -2981,11 +3030,13 @@ sfRouter.start({ render: renderResolvedRoute });
       hasMoreBusinesses = hasMoreOrderedBusinesses || lastFilteredBusinessCount > visibleDirectoryLimit;
       populateLocationOptions();
       if (render) triggerDirectoryRender();
+      events.emit(EVENTS.DIRECTORY_LOADED, { path: currentDirectoryRoute.city || currentDirectoryRoute.category || "/", rows: page.rows.length, cached: page.cached === true });
       return page;
     } catch (error) {
       directoryServerOffline = true;
       directoryServerMode = false;
-      console.warn("Supabase directory page failed; using the offline feed:", error);
+      logger.warn("catalogue.page_failed", { message: error?.message || String(error) });
+      events.emit(EVENTS.DIRECTORY_FAILED, { message: error?.message || String(error) });
       if (reset) {
         serverDirectoryRows = [];
         directoryLocationRows = [];
@@ -2998,6 +3049,29 @@ sfRouter.start({ render: renderResolvedRoute });
   }
 
   window.refreshDirectoryFromServer = refreshDirectoryFromServer;
+
+  // Background workflows. They only touch caches and the audit log, so a failed
+  // job can never block the action that published the event.
+  const pipelineEngine = createPipelineEngine({ events, logger: logger.child("pipeline") });
+  createCorePipelines({
+    engine: pipelineEngine,
+    logger,
+    audit: (event, data) => logger.info(`audit.${event}`, data),
+    refreshFeed: () => {
+      catalogueClient.invalidate();
+      feedLoaded = false;
+    },
+    syncSearchIndex: () => loadProductSearchIndex().catch(error => logger.warn("pipeline.search_index_failed", { message: error?.message || String(error) })),
+    refreshWallet: () => window.refreshVendorWallet?.({ reason: "pipeline" }),
+    // Warm the page the route will ask for, so the next filter change to this
+    // city paints from the cache. It only fills the cache; nothing renders.
+    catalogue: async ({ path }) => {
+      const filters = currentDirectoryServerFilters();
+      await catalogueClient.page({ ...filters, offset: 0, pageSize: DIRECTORY_PAGE_SIZE });
+      logger.debug("catalogue.warmed", { path });
+    }
+  });
+  window.sfPipelines = pipelineEngine;
   window.handleDirectorySearchInput = () => {
     window.renderLiveDirectory?.();
     clearTimeout(directorySearchTimer);
@@ -7053,16 +7127,10 @@ function computeImageDHash(dataUrl) {
   });
 }
 
+// The rules live in services/marketplace.mjs; this keeps the page's call site
+// and its messages unchanged.
 function scanProductListing({ title, description, price }) {
-  const reasons = [];
-  const text = `${title}\n${description}`.toLowerCase();
-  if (PRODUCT_BANNED_PHRASES.some(phrase => text.includes(phrase))) reasons.push("off_platform_payment");
-  if (/https?:\/\/|www[.]/i.test(text)) reasons.push("external_link");
-  const digits = text.replace(/\D/g, "");
-  if (/0[789][01]\d{8}|234[789][01]\d{9}/.test(digits)) reasons.push("phone_number");
-  if (!Number.isInteger(price) || price < 1000) reasons.push("price_below_minimum");
-  if (price > 50000000) reasons.push("price_outlier");
-  return reasons;
+  return validateListing({ title, description, price });
 }
 
 async function findDuplicateProductImage(hash, businessId) {
@@ -7612,33 +7680,36 @@ async function publishProductListing({ title, description, category, condition, 
   }
   const itemLocation = String(location || businessCityLabel(resolvedBusiness) || resolvedBusiness.hub || resolvedBusiness.city || "").slice(0, 80);
   const contactWhatsApp = whatsAppMobileNumber(whatsapp || resolvedBusiness.whatsapp || resolvedBusiness.phone || "") || "";
-  const created = await addDoc(collection(db, "products"), {
+  const draft = buildProductDraft({
     title,
     description,
     price,
-    currency: "NGN",
     category,
     condition,
-    image_urls: [image],
-    image_url: image,
-    image_hashes: imageHash ? [imageHash] : [],
-    status: "active",
-    moderation_reasons: [],
-    kyc_status: sellerKyc?.kyc_status === "verified" ? "verified" : "claimed_owner",
-    business_id: resolvedRef.id,
-    sellerUid: currentUser.uid,
-    business_name: String(resolvedBusiness.name || "").slice(0, 160),
-    business_city: itemLocation,
-    business_address: String(resolvedBusiness.address || "").slice(0, 240),
-    business_trust_status: ["probation", "verified", "suspended"].includes(resolvedBusiness.trust_status) ? resolvedBusiness.trust_status : "probation",
+    image,
+    imageHash,
     location: itemLocation,
-    contact_whatsapp: contactWhatsApp,
-    in_stock: true,
-    expires_at: Timestamp.fromMillis(Date.now() + PRODUCT_EXPIRY_MS),
+    whatsapp: contactWhatsApp,
+    businessId: resolvedRef.id,
+    businessName: String(resolvedBusiness.name || "").slice(0, 160),
+    businessAddress: String(resolvedBusiness.address || "").slice(0, 240),
+    businessTrustStatus: resolvedBusiness.trust_status,
+    sellerUid: currentUser.uid,
+    kycStatus: sellerKyc?.kyc_status === "verified" ? "verified" : "claimed_owner"
+  });
+  const checked = validateDraft(draft);
+  if (!checked.ok) {
+    logger.warn("product.draft_rejected", { issues: checked.issues });
+    throw new Error("Some details are missing or invalid. Check the title, price, photo and description.");
+  }
+  const created = await addDoc(collection(db, "products"), {
+    ...draft,
+    expires_at: Timestamp.fromMillis(draft.expires_at),
     created_at: serverTimestamp(),
     updated_at: serverTimestamp()
   });
   feedLoaded = false;
+  events.emit(EVENTS.PRODUCT_CREATED, { id: created.id, businessId: resolvedRef.id, location: itemLocation });
   await refreshMyInventory();
   await loadProductSearchIndex();
   return { id: created.id, title, location: itemLocation, whatsapp: contactWhatsApp };

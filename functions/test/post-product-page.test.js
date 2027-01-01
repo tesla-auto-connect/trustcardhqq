@@ -109,10 +109,16 @@ test("a posted item carries its own location and WhatsApp for the feed card", ()
   const owner = read("owner.js");
   const publish = owner.slice(owner.indexOf("async function publishProductListing("));
   const body = publish.slice(0, publish.indexOf("\nfunction populatePostProductCategories"));
+  // The row itself is built in services/marketplace.mjs now; owner.js must pass
+  // the item's own location and number into it.
   assert.match(body, /location: itemLocation/);
-  assert.match(body, /contact_whatsapp: contactWhatsApp/);
-  assert.match(body, /business_city: itemLocation/);
+  assert.match(body, /whatsapp: contactWhatsApp/);
   assert.match(body, /whatsAppMobileNumber\(whatsapp \|\| resolvedBusiness\.whatsapp/);
+
+  const draft = read("services/marketplace.mjs").slice(read("services/marketplace.mjs").indexOf("export function buildProductDraft("));
+  assert.match(draft, /location,/, "the row keeps the item location");
+  assert.match(draft, /contact_whatsapp: whatsapp/, "the row keeps the item WhatsApp");
+  assert.match(draft, /business_city: location/, "the feed card reads business_city");
 
   const handlers = owner.slice(owner.indexOf("function attachProductFeedHandlers"));
   assert.match(
