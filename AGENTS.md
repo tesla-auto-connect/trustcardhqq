@@ -587,6 +587,17 @@ Firebase web SDK config already embedded in `owner.js`.
   `create policy`), so re-running it on the live database is the supported way to
   confirm all 17 tables, 28 policies, generated columns and the `apply_db_ops` /
   `platform_buyer_totals` RPCs are present.
+- `+ Post Product` opens the dedicated `/post-product` page (`#view-post-product`),
+  never the dashboard inventory form. `goToPostProduct()` pushes the path,
+  `parseDirectoryRoute()` sets `postProduct` before the city fallback can swallow
+  the segment, and a sign-in started there returns to the page. The router
+  settles the page's visibility before `setDirectoryHomeVisibility()` runs, so
+  Back cannot leave the form on screen under `/`.
+- One create path for product listings: the dashboard form and the
+  `/post-product` page both call `publishProductListing()`. An item stores its
+  own `location` and `contact_whatsapp`, and the feed card prefers
+  `contact_whatsapp` over the shop number, so a branch post still reaches the
+  right WhatsApp.
 - The vendor share kit (`copyWhatsAppTrustPitch`, `downloadVerifiedStatusCard`,
   `downloadBusinessTrustCard`) builds the WhatsApp bio and the 1080×1920 Trust
   Card in-browser with canvas + `/vendor/qrcode.js`; `businessVerificationUrl`
