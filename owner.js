@@ -104,7 +104,7 @@ function injectTopSafetyTicker() {
   `;
   document.head.appendChild(style);
 
-  const msg = '<span class="badge-warn">Buyer Safety Notice</span> Before making any payment or purchasing any product from a seller, please inspect the item in person at their physical shop or request a live video verification first. SwiftFind HQ connects buyers directly with independent vendors and does not process product payments.';
+  const msg = '<span class="badge-warn">Buyer Safety Notice</span> Buy products through SwiftFind escrow so your money is held until you confirm the goods. Never send a bank transfer to a vendor outside the app, and inspect the item against the dispatch photos before you release funds.';
 
   const ticker = document.createElement("div");
   ticker.id = "swift-top-ticker";
@@ -714,16 +714,11 @@ window.handleBottomNav = (tab) => {
     return;
   }
   if (tab === "messages") {
-    if (typeof window.openBuyerRequestModal === "function") window.openBuyerRequestModal();
-    else {
-      window.showView?.("home");
-      window.switchMarketplaceView?.("feed");
-    }
+    window.goToMessages?.();
     return;
   }
   if (tab === "profile") {
-    if (currentUser) window.showView?.("dashboard");
-    else window.openAuth?.(false);
+    window.goToDashboard?.();
   }
 };
 
@@ -1600,7 +1595,7 @@ function normalizeDirectoryPath() {
     const params = new URLSearchParams(search);
     const hasId = Boolean(params.get("id") || params.get("biz") || params.get("shop") || params.get("business"));
     next = slug ? `/business/${slug}` : hasId ? "/business" : "/";
-  } else if (pathname !== pathname.toLowerCase()) {
+  } else if (!parseMarketplaceRoute(segments) && pathname !== pathname.toLowerCase()) {
     next = pathname.toLowerCase();
   }
   if (next === pathname) return;
@@ -1624,10 +1619,36 @@ async function lookupDirectoryBusinessBySlug(slug) {
   }
   return null;
 }
+// Escrow marketplace pages own their own sections in index.html and their own
+// renderer in marketplace.js. Parsing them here keeps one router, so Back,
+// forward and a shared deep link all behave the same everywhere.
+function parseMarketplaceRoute(segments) {
+  const head = String(segments[0] || "").toLowerCase();
+  const second = segments[1] || "";
+  const third = segments[2] || "";
+  if (head === "listings") return { name: "listings", param: "" };
+  if (head === "notifications") return { name: "notifications", param: "" };
+  if (head === "admin") return { name: "admin", param: "" };
+  if (head === "messages") return second ? { name: "chat", param: second } : { name: "messages", param: "" };
+  if (head === "checkout" && second) return { name: "checkout", param: second };
+  if (head === "order" && second) return { name: "order", param: second };
+  if (head === "vendor" && second) return { name: "vendor", param: second };
+  // /product/<id> is the dedicated item page. /product/<city>/<slug> is the
+  // crawlable page from the sitemap and keeps its own feed behaviour below.
+  if (head === "product" && second && !third) return { name: "product", param: second };
+  return null;
+}
+
 function parseDirectoryRoute() {
   const segments = window.location.pathname.split("/").filter(Boolean).map(segment => segment.toLowerCase());
   const params = new URLSearchParams(window.location.search);
-  const route = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "", productSlug: "", productCity: "", postProduct: false };
+  const route = { country: "", city: "", state: "", category: "", businessSlug: "", businessId: "", reviewSlug: "", productSlug: "", productCity: "", postProduct: false, mkt: null };
+  const rawSegments = window.location.pathname.split("/").filter(Boolean);
+  const marketplaceRoute = parseMarketplaceRoute(rawSegments);
+  if (marketplaceRoute) {
+    route.mkt = marketplaceRoute;
+    return route;
+  }
 
   // /post-product is its own page, not a directory filter, so it is parsed
   // before the city and category fallbacks swallow the first segment.
@@ -2268,6 +2289,10 @@ const PLATFORM_TITLE = "Businesses & Services Across Africa | Swift Find";
 const POST_PRODUCT_TITLE = "Post a Product Free | SwiftFind HQ";
 
 function updateDirectoryMetadata(listedBusinesses = []) {
+  // A marketplace or auth page owns the tab title and the meta description
+  // while it is on screen; the directory must not overwrite them.
+  if (window.marketplaceActive?.() === true || currentDirectoryRoute.mkt ||
+    !document.getElementById("view-auth")?.classList.contains("hidden")) return;
   const { country, city, category, businessSlug, businessId, reviewSlug, state } = currentDirectoryRoute;
   const countryLabel = country || "";
   const cityLabel = city || "";
@@ -2512,17 +2537,54 @@ function updateDirectoryMetadata(listedBusinesses = []) {
 // also yank a buyer out of the products feed (or a /product/... deep link) when
 // a late directory refresh lands. The feed keeps home hidden while it is open.
 function setDirectoryHomeVisibility(hidden) {
-  const feedOpen = document.getElementById("view-feed")?.classList.contains("hidden") === false;
-  const postProductOpen = document.getElementById("view-post-product")?.classList.contains("hidden") === false;
-  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(hidden) || feedOpen || postProductOpen);
+  // The directory keeps loading after a deep link has already chosen a page, so
+  // every other view is checked before home is allowed back on screen.
+  const otherViewOpen = ["feed", "post-product", "auth", "dashboard", "review"].some(view =>
+    document.getElementById("view-" + view)?.classList.contains("hidden") === false);
+  const marketplaceOpen = window.marketplaceActive?.() === true;
+  document.getElementById("view-home")?.classList.toggle("hidden", Boolean(hidden) || otherViewOpen || marketplaceOpen);
 }
 
 function initializeDirectoryRouting() {
   restoreSpaFallbackPath();
   normalizeDirectoryPath();
+  const parsedRoute = parseDirectoryRoute();
+  const authPath = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (authPath === "/dashboard") {
+    window.closeMarketplaceViews?.();
+    if (currentUser) {
+      window.showView("dashboard");
+    } else {
+      window.showView("auth");
+      window.openAuth?.(false);
+    }
+    document.title = "My dashboard | SwiftFind HQ";
+    return;
+  }
+  if (authPath === "/login" || authPath === "/register") {
+    window.closeMarketplaceViews?.();
+    window.showView?.("auth");
+    window.openAuth?.(authPath === "/register");
+    document.title = authPath === "/register" ? "Create your free SwiftFind account" : "Log in | SwiftFind HQ";
+    return;
+  }
+  if (parsedRoute.mkt) {
+    // A marketplace page replaces the directory grid, so the directory views
+    // are settled first; renderMarketplaceRoute() decides what is painted.
+    currentDirectoryRoute = { ...parsedRoute };
+    ["home", "feed", "dashboard", "post-product", "review", "auth"].forEach(view =>
+      document.getElementById("view-" + view)?.classList.add("hidden"));
+    updateDirectoryMetadata();
+    // marketplace.js is a second module, so the first paint of a deep link may
+    // land before it exists. The route is parked for it to pick up on boot.
+    window.sfPendingMarketplaceRoute = parsedRoute.mkt;
+    window.renderMarketplaceRoute?.(parsedRoute.mkt);
+    return;
+  }
+  window.closeMarketplaceViews?.();
   populateHubOptions();
   populateCountryOptions();
-  applyDirectoryRoute(parseDirectoryRoute());
+  applyDirectoryRoute(parsedRoute);
   renderCategoryStrip();
   populateLocationOptions();
   renderFooterCountryFlags();
@@ -2543,6 +2605,7 @@ function initializeDirectoryRouting() {
     (currentDirectoryRoute.city || currentDirectoryRoute.category)) {
     window.setTimeout(() => window.openBuyerRequestModal(), 350);
   }
+  window.mountHomeListings?.();
 }
 
 window.handleDirectoryFilterChange = async () => {
@@ -2570,6 +2633,15 @@ document.addEventListener("click", event => {
     pathSegments[0] === "business" ||
     pathSegments[0] === "review" ||
     pathSegments[0] === "product" ||
+    pathSegments[0] === "listings" ||
+    pathSegments[0] === "vendor" ||
+    pathSegments[0] === "messages" ||
+    pathSegments[0] === "checkout" ||
+    pathSegments[0] === "order" ||
+    pathSegments[0] === "notifications" ||
+    pathSegments[0] === "admin" ||
+    pathSegments[0] === "login" ||
+    pathSegments[0] === "register" ||
     DIRECTORY_CITIES.some(city => directorySlug(city) === pathSegments[0]);
   if (!isDirectoryRoute) return;
   event.preventDefault();
@@ -2949,7 +3021,7 @@ function initializeFirebaseAuth() {
       // right; listing a shop lives in the Sell tab of the bottom navigation.
       const dashboardButton = (action) => `<button type="button" onclick="${action}" class="shrink-0 whitespace-nowrap rounded-full border border-slate-500/80 px-3 py-1.5 text-[11px] font-extrabold text-slate-100 transition hover:border-slate-400 hover:bg-white/10 sm:px-4 sm:py-2 sm:text-xs">My Dashboard</button>`;
       if (user) {
-        nav.innerHTML = dashboardButton("showView('dashboard')");
+        nav.innerHTML = dashboardButton("goToDashboard()");
         if (!document.getElementById("view-auth").classList.contains("hidden")) {
           // A sign-in started from /post-product returns to that page, not to
           // the dashboard, so the click the buyer started is never lost.
@@ -2957,7 +3029,8 @@ function initializeFirebaseAuth() {
             window.showView("post-product");
             renderPostProductPage();
           } else {
-            window.showView("dashboard");
+            // Signing in from /login lands on the dashboard page, URL included.
+            window.goToDashboard?.() ?? window.showView("dashboard");
           }
         }
         if (window.renderAdminFollowUpPanel) window.renderAdminFollowUpPanel();
@@ -2978,12 +3051,14 @@ if (document.readyState === "loading") {
 }
 
 window.showView = (v) => {
+  window.closeMarketplaceViews?.();
   ["home", "auth", "dashboard", "feed", "post-product"].forEach(id => {
     const el = document.getElementById("view-" + id);
     if (el) el.classList.add("hidden");
   });
   const target = document.getElementById("view-" + v);
   if (target) target.classList.remove("hidden");
+  document.body.classList.toggle("sf-focus-page", ["auth", "dashboard", "post-product"].includes(v));
   const directoryTab = document.getElementById("nav-tab-directory");
   const feedTab = document.getElementById("nav-tab-feed");
   if (directoryTab && feedTab) {
@@ -2995,7 +3070,10 @@ window.showView = (v) => {
     attachProductFeedHandlers();
     loadProductsFeed();
   }
-  if (v === "dashboard" && currentUser) loadUserDashboard();
+  if (v === "dashboard" && currentUser) {
+    loadUserDashboard();
+    window.refreshVendorWallet?.();
+  }
   markBottomTab(v === "dashboard" ? "profile" : v === "feed" ? "messages" : v === "post-product" ? "sell" : "home");
   window.syncMarketplaceChrome?.();
 };
@@ -3024,6 +3102,37 @@ window.switchGuideTab = (tab) => {
 };
 
 window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
+
+// The dashboard is a page, so the URL follows the click and a reload keeps it.
+window.goToDashboard = () => {
+  try {
+    window.history.pushState({}, "", "/dashboard");
+  } catch (error) {
+    console.warn("Could not open the dashboard route:", error);
+  }
+  if (currentUser) {
+    window.showView("dashboard");
+  } else {
+    window.showView("auth");
+    window.openAuth(false);
+  }
+  document.title = "My dashboard | SwiftFind HQ";
+};
+
+window.handleDashboardDeepLink = () => {
+  const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (path === "/dashboard") window.goToDashboard();
+};
+
+window.goToMessages = () => {
+  try {
+    window.history.pushState({}, "", "/messages");
+  } catch (error) {
+    window.location.assign("/messages");
+    return;
+  }
+  window.dispatchEvent(new PopStateEvent("popstate"));
+};
 
 // Drops the /post-product path when the visitor walks back into the directory,
 // the feed or a product deep link so the URL never lies about the screen.
@@ -8625,3 +8734,14 @@ document.addEventListener("DOMContentLoaded", function () {
     window.addEventListener(evt, loadDeferredScripts, { once: true, passive: true });
   });
 });
+
+
+// The first routing pass runs while this module is still being evaluated, so
+// showView() and openAuth() do not exist yet for /login, /register and
+// /dashboard. The pass is repeated once the module and the marketplace module
+// have both finished, which is what makes a shared deep link land on its page.
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => initializeDirectoryRouting(), { once: true });
+} else {
+  initializeDirectoryRouting();
+}

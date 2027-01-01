@@ -103,7 +103,7 @@ test("verification is free and admin-only", () => {
 
 test("every inline UI handler resolves to a shipped function", () => {
   const index = readRepoFile("index.html");
-  const client = `${readRepoFile("owner.js")}\n${readRepoFile("app.js")}\n${index}`;
+  const client = `${readRepoFile("owner.js")}\n${readRepoFile("app.js")}\n${readRepoFile("marketplace.js")}\n${index}`;
   const handlers = new Set(
     [...index.matchAll(/on(?:click|change|input|submit)="([A-Za-z_$][\w$]*)\s*\(/g)].map(match => match[1])
   );

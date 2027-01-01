@@ -26,8 +26,10 @@ test("owner.js restores ?route= before it parses the directory route", () => {
   assert.ok(boot, "initializeDirectoryRouting moved; update this test");
   const body = boot[1];
   const restoreAt = body.indexOf("restoreSpaFallbackPath()");
-  const parseAt = body.indexOf("applyDirectoryRoute(parseDirectoryRoute())");
-  assert.ok(restoreAt > -1 && parseAt > -1, "the boot sequence must restore the path and then route");
+  const parseAt = body.indexOf("applyDirectoryRoute(parsedRoute)");
+  const parseCallAt = body.indexOf("parseDirectoryRoute()");
+  assert.ok(restoreAt > -1 && parseCallAt > -1 && parseAt > -1, "the boot sequence must restore the path and then route");
+  assert.ok(restoreAt < parseCallAt, "?route= must be rewritten before the route is parsed");
   assert.ok(restoreAt < parseAt, "?route= must be rewritten before the route is parsed");
 
   const restore = /function restoreSpaFallbackPath\(\) \{([\s\S]*?)\n\}/.exec(owner)[1];

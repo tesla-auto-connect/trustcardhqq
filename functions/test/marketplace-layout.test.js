@@ -54,7 +54,7 @@ test("the header is a deep navy block with the emerald pin and a My Dashboard pi
   assert.match(index, /sf-brand-mark[\s\S]*?<use href="#brand-pin-check"><\/use>/);
   assert.match(index, /text-\[15px\] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</);
   assert.match(owner, /const dashboardButton = \(action\) => `<button type="button" onclick="\$\{action\}" class="[^"]*rounded-full border border-slate-500\/80[^"]*">My Dashboard<\/button>`/, "the dashboard pill is outlined in dark slate");
-  assert.match(owner, /nav\.innerHTML = dashboardButton\("showView\('dashboard'\)"\);/);
+  assert.match(owner, /nav\.innerHTML = dashboardButton\("goToDashboard\(\)"\);/);
   assert.match(owner, /nav\.innerHTML = dashboardButton\("openAuth\(false\)"\);/);
   assert.doesNotMatch(owner, /const listButton = /, "the top bar keeps one pill; listing lives in the Sell tab");
 });
@@ -87,7 +87,8 @@ test("the location picker is dynamic and defaults to All Nigeria", () => {
   // the picker is refreshed whenever the catalogue or a route changes
   assert.match(owner, /if \(current && countries\.has\(current\)\) countrySelect\.value = current;\n  populateLocationOptions\(\);/);
   assert.match(owner, /hubSelect\.classList\.toggle\("hidden", !country \|\| cities\.size === 0\);\n  populateLocationOptions\(\);/);
-  assert.match(owner, /applyDirectoryRoute\(parseDirectoryRoute\(\)\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
+  assert.match(owner, /const parsedRoute = parseDirectoryRoute\(\);/);
+  assert.match(owner, /applyDirectoryRoute\(parsedRoute\);\n  renderCategoryStrip\(\);\n  populateLocationOptions\(\);/);
   // a deep link such as /onitsha must survive the option rebuild
   assert.match(
     owner,

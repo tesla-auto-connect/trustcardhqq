@@ -1309,3 +1309,121 @@ exception when others then
   raise notice 'pg_cron scheduling skipped: %', sqlerrm;
 end;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- Escrow marketplace: orders, in-app chat, notifications, payouts.
+-- Every row keeps the full document in `data jsonb` like the catalogue tables;
+-- the generated columns are the hot filters the escrow Edge Function reads.
+-- Nothing here is readable with the publishable key: the escrow function holds
+-- the service role and filters by the verified Firebase uid, so contact
+-- details can never leak before funds are held.
+-- ---------------------------------------------------------------------------
+
+create table if not exists public.orders (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  product_id text generated always as (coalesce(data->>'productId', '')) stored,
+  buyer_uid text generated always as (coalesce(data->>'buyerUid', '')) stored,
+  seller_uid text generated always as (coalesce(data->>'sellerUid', '')) stored,
+  vendor_id text generated always as (coalesce(data->>'vendorId', '')) stored,
+  chat_id text generated always as (coalesce(data->>'chatId', '')) stored,
+  status text generated always as (coalesce(data->>'status', '')) stored,
+  total_amount numeric generated always as (coalesce(nullif(data->>'total', '')::numeric, 0)) stored,
+  fee_amount numeric generated always as (coalesce(nullif(data->>'fee', '')::numeric, 0)) stored,
+  price_amount numeric generated always as (coalesce(nullif(data->>'price', '')::numeric, 0)) stored
+);
+
+create index if not exists orders_status_idx on public.orders (status, updated_at desc);
+create index if not exists orders_buyer_idx on public.orders (buyer_uid, updated_at desc);
+create index if not exists orders_seller_idx on public.orders (seller_uid, updated_at desc);
+create index if not exists orders_chat_idx on public.orders (chat_id);
+
+create table if not exists public.chats (
+  id text primary key,
+  data jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  product_id text generated always as (coalesce(data->>'productId', '')) stored,
+  buyer_uid text generated always as (coalesce(data->>'buyerUid', '')) stored,
+  seller_uid text generated always as (coalesce(data->>'sellerUid', '')) stored,
+  vendor_id text generated always as (coalesce(data->>'vendorId', '')) stored,
+  last_message_at timestamptz
+);
+
+create index if not exists chats_buyer_idx on public.chats (buyer_uid, updated_at desc);
+create index if not exists chats_seller_idx on public.chats (seller_uid, updated_at desc);
+create unique index if not exists chats_pair_product_idx on public.chats (product_id, buyer_uid, seller_uid);
+
+create table if not exists public.chat_messages (
+  id text primary key,
+  chat_id text not null,
+  sender_uid text not null default '',
+  sender_role text not null default 'buyer',
+  body text not null default '',
+  created_at timestamptz not null default now(),
+  read_at timestamptz
+);
+
+create index if not exists chat_messages_chat_idx on public.chat_messages (chat_id, created_at desc);
+
+create table if not exists public.app_notifications (
+  id text primary key,
+  uid text not null,
+  type text not null default 'system',
+  title text not null default '',
+  body text not null default '',
+  link text not null default '',
+  read boolean not null default false,
+  created_at timestamptz not null default now(),
+  data jsonb not null default '{}'::jsonb
+);
+
+create index if not exists app_notifications_uid_idx on public.app_notifications (uid, created_at desc);
+
+create table if not exists public.vendor_payout_accounts (
+  uid text primary key,
+  bank_name text not null default '',
+  account_number text not null default '',
+  account_name text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.payout_requests (
+  id text primary key,
+  uid text not null,
+  amount numeric not null default 0,
+  status text not null default 'requested',
+  created_at timestamptz not null default now(),
+  data jsonb not null default '{}'::jsonb
+);
+
+create index if not exists payout_requests_uid_idx on public.payout_requests (uid, created_at desc);
+
+alter table public.orders enable row level security;
+alter table public.chats enable row level security;
+alter table public.chat_messages enable row level security;
+alter table public.app_notifications enable row level security;
+alter table public.vendor_payout_accounts enable row level security;
+alter table public.payout_requests enable row level security;
+
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['orders', 'chats', 'chat_messages', 'app_notifications',
+                           'vendor_payout_accounts', 'payout_requests'] loop
+    execute format('drop policy if exists %I on public.%I', t || '_admin_all', t);
+    execute format(
+      'create policy %I on public.%I for all using (public.is_admin()) with check (public.is_admin())',
+      t || '_admin_all', t
+    );
+  end loop;
+end;
+$$;
+
+-- Visual proof photos are compressed in the browser and stored inside the
+-- order document, so the buyer, the vendor and the admin render the same proof
+-- without a signed URL or a public bucket. Only escrow_gateway() may write them,
+-- and it caps each photo at 1.2 MB after compression.

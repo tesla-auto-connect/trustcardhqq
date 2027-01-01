@@ -66,23 +66,30 @@ test("the promo box between the tabs and the directory heading is gone", () => {
   assert.match(index, /Businesses &amp; Services/);
 });
 
-test("all payment, escrow and featured placement UI is gone", () => {
+// Escrow is now the marketplace's product, but the directory, the free claim
+// and the Verified badge stay free: no card form, no payment SDK in the page
+// and no self-serve badge checkout. The escrow code lives in marketplace.js and
+// the escrow gateway, never inside the directory module.
+test("claiming and verification stay free while escrow lives outside the directory", () => {
   const index = readRepoFile("index.html");
   const owner = readRepoFile("owner.js");
   for (const pattern of [
-    /Paystack/i, /Flutterwave/i, /Escrow/i, /Top Featured/i,
-    /Claim Payment Settings/i, /admin-paystack-link/i, /admin-bank-name/i,
-    /claim-plan/i, /payout-gate-modal/i, /verify-modal/i, /service-request-modal/i
+    /Top Featured/i, /Claim Payment Settings/i, /admin-paystack-link/i,
+    /admin-bank-name/i, /claim-plan/i, /payout-gate-modal/i, /verify-modal/i,
+    /service-request-modal/i, /js\.paystack\.co/i, /checkout\.paystack\.com/i
   ]) {
     assert.doesNotMatch(index, pattern, `index.html must not contain ${pattern}`);
   }
   for (const symbol of [
-    "PAYSTACK_PUBLIC_KEY", "ESCROW_FEE_RATE", "openEscrowModal",
-    "startTopVerifiedCheckout", "activateSelfServeBadge", "renderAdminPaymentSettings",
-    "saveAdminPaymentSettings", "savePayoutAccount", "openServiceRequest"
+    "PAYSTACK_PUBLIC_KEY", "startTopVerifiedCheckout", "activateSelfServeBadge",
+    "renderAdminPaymentSettings", "saveAdminPaymentSettings", "openServiceRequest",
+    "ESCROW_FEE_RATE", "createOrder", "escrow_gateway"
   ]) {
     assert.ok(!owner.includes(symbol), `owner.js must not contain ${symbol}`);
   }
+  const marketplace = readRepoFile("marketplace.js");
+  assert.match(marketplace, /escrow_gateway/, "the marketplace talks to the escrow gateway");
+  assert.match(marketplace, /ESCROW_FEE_RATE = 0\.05/, "the 5% escrow fee is a named constant");
 });
 
 test("claim flow is free from first click to admin review", () => {
@@ -155,14 +162,21 @@ test("the rules let a free admin badge write publish the trust marker", () => {
   assert.match(rules, /function ownerVerificationPriority\(\)/);
 });
 
-test("the loaded script is cache-busted and JS is served no-cache", () => {
+test("the loaded scripts are cache-busted and JS is served no-cache", () => {
   const index = readRepoFile("index.html");
   assert.match(index, /<script type="module" src="\/owner\.js\?v=\d+"><\/script>/);
+  assert.match(index, /<script type="module" src="\/marketplace\.js\?v=\d+"><\/script>/);
   const preloads = index.match(/<link rel="modulepreload" href="([^"]+)"/g) || [];
-  assert.equal(preloads.length, 1);
+  assert.equal(preloads.length, 2);
   assert.match(preloads[0], /\/owner\.js\?v=\d+"/);
+  assert.match(preloads[1], /\/marketplace\.js\?v=\d+"/);
   assert.doesNotMatch(index, /app\.js\?v=/);
   assert.doesNotMatch(index, /js\.paystack\.co/);
+  // Both module tags must carry the same version as their preload, or a deploy
+  // can mix an old script with a new one.
+  const scriptVersion = index.match(/src="\/owner\.js\?v=(\d+)"/)?.[1];
+  const preloadVersion = index.match(/modulepreload" href="\/owner\.js\?v=(\d+)"/)?.[1];
+  assert.equal(scriptVersion, preloadVersion);
 });
 
 test("claiming an OpenStreetMap listing stores the free pending claim", async () => {

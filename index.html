@@ -17,7 +17,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=91">
+    <link rel="modulepreload" href="/owner.js?v=93">
+  <link rel="modulepreload" href="/marketplace.js?v=2">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -107,6 +108,11 @@
       border-radius: 8px;
     }
     /* Marketplace shell: navy header, search-first, floating category cards. */
+    /* On a focused page (marketplace, auth, dashboard) the header keeps the
+       brand and the account pills but drops the directory search, which belongs
+       to the home page and its city pages. */
+    body.sf-focus-page .sf-hero-question,
+    body.sf-focus-page .sf-search-row { display: none; }
     /* The sticky marketplace header is tall; anchored jumps must clear it. */
     #view-home h1,
     #view-home h2,
@@ -523,7 +529,18 @@
           <span class="sf-brand-mark" aria-hidden="true"><svg class="h-[26px] w-[26px] text-[#109B5A]" viewBox="0 0 24 24" focusable="false"><use href="#brand-pin-check"></use></svg></span>
           <span class="whitespace-nowrap text-[15px] font-extrabold tracking-tight text-white sm:text-xl">Swift Find HQ</span>
         </a>
-        <nav id="nav-actions" class="ml-auto flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Account and listing actions"></nav>
+        <div id="marketplace-actions" class="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <a href="/listings" class="rounded-full px-2.5 py-1.5 text-[11px] font-extrabold text-slate-200 transition hover:bg-white/10" aria-label="Browse the marketplace">Market</a>
+          <a id="header-messages" href="/messages" class="relative rounded-full p-2 text-slate-200 transition hover:bg-white/10" aria-label="Messages">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 11.5a8.4 8.4 0 0 1-8.5 8.5 8.9 8.9 0 0 1-4-1L3 20l1-4.5a8.4 8.4 0 0 1-1-4A8.4 8.4 0 0 1 11.5 3 8.4 8.4 0 0 1 21 11.5z"/></svg>
+            <span id="header-messages-badge" class="hidden absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-emerald-500 px-1 text-center text-[9px] font-extrabold leading-4 text-white"></span>
+          </a>
+          <a id="header-bell" href="/notifications" class="relative rounded-full p-2 text-slate-200 transition hover:bg-white/10" aria-label="Notifications">
+            <svg class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+            <span id="header-bell-badge" class="hidden absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-rose-500 px-1 text-center text-[9px] font-extrabold leading-4 text-white"></span>
+          </a>
+        </div>
+        <nav id="nav-actions" class="flex shrink-0 items-center gap-1 sm:gap-2" aria-label="Account and listing actions"></nav>
       </div>
 
       <h1 class="sf-hero-title sf-hero-question pb-2.5">What are you looking for?</h1>
@@ -554,6 +571,47 @@
 
   <!-- VIEW 1: HOMEPAGE -->
   <main id="view-home" class="mx-auto w-full max-w-3xl px-4 py-4 space-y-4 sm:px-6">
+
+    <!-- ESCROW PROTECTION HERO -->
+    <section id="escrow-hero" class="overflow-hidden rounded-2xl border border-emerald-200 bg-gradient-to-br from-[#0B132B] via-[#122a4a] to-[#0d3b2e] p-5 text-white shadow-lg" aria-labelledby="escrow-hero-title">
+      <p class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-300">🛡️ SwiftFind escrow</p>
+      <h2 id="escrow-hero-title" class="mt-1 text-lg font-extrabold sm:text-xl">Your money moves only when the goods arrive</h2>
+      <p class="mt-1 max-w-2xl text-xs text-slate-300">Pay into escrow, inspect the item against the seller's dispatch photos, then release. If anything is wrong, open a dispute and we freeze the funds.</p>
+      <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div class="rounded-xl bg-white/10 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-300">1 · Pay safely</p>
+          <p class="mt-1 text-[11px] text-slate-200">Checkout holds your payment. The seller never sees your card.</p>
+        </div>
+        <div class="rounded-xl bg-white/10 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-300">2 · Visual proof</p>
+          <p class="mt-1 text-[11px] text-slate-200">Sellers upload pre-shipment photos and the waybill before dispatch.</p>
+        </div>
+        <div class="rounded-xl bg-white/10 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-300">3 · Inspect &amp; release</p>
+          <p class="mt-1 text-[11px] text-slate-200">Confirm the item matches, then release. Or dispute with photo proof.</p>
+        </div>
+      </div>
+      <div class="mt-3 flex flex-wrap gap-2">
+        <a href="/listings" class="rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-600">Browse escrow listings</a>
+        <a href="/post-product" class="rounded-xl border border-white/40 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-white/10">Sell free</a>
+      </div>
+    </section>
+
+    <section id="home-featured" class="hidden space-y-2" aria-labelledby="home-featured-title">
+      <div class="flex items-center justify-between">
+        <h2 id="home-featured-title" class="text-sm font-extrabold text-slate-900">Featured listings</h2>
+        <a href="/listings" class="text-[11px] font-extrabold text-emerald-700 underline">See all</a>
+      </div>
+      <div id="home-featured-grid" class="grid grid-cols-2 gap-3 md:grid-cols-4"></div>
+    </section>
+
+    <section id="home-latest" class="hidden space-y-2" aria-labelledby="home-latest-title">
+      <div class="flex items-center justify-between">
+        <h2 id="home-latest-title" class="text-sm font-extrabold text-slate-900">Latest listings</h2>
+        <a href="/listings" class="text-[11px] font-extrabold text-emerald-700 underline">See all</a>
+      </div>
+      <div id="home-latest-grid" class="grid grid-cols-2 gap-3 md:grid-cols-4"></div>
+    </section>
 
     <!-- BROADCAST BUYER REQUEST BANNER -->
     <section id="buyer-request-banner" class="hidden overflow-hidden rounded-2xl border border-amber-300 bg-gradient-to-r from-[#0B132B] via-[#14213d] to-[#1e3a5f] p-5 text-white shadow-lg" aria-labelledby="buyer-request-banner-title">
@@ -806,6 +864,51 @@
         <button onclick="logoutUser()" class="px-3.5 py-2 text-xs font-semibold text-red-600 border border-red-200 bg-white rounded-xl">Log Out</button>
       </div>
     </div>
+
+    <section id="dashboard-escrow" class="bg-white border border-emerald-200 rounded-2xl p-4 mb-5 shadow-sm">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">🛡️ Escrow wallet</h2>
+        <a href="/notifications" class="text-[11px] font-extrabold text-emerald-700 underline">Notifications</a>
+      </div>
+      <div class="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div class="rounded-xl bg-amber-50 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">Pending escrow</p>
+          <p id="wallet-pending" class="mt-1 text-lg font-extrabold text-amber-900">₦0</p>
+        </div>
+        <div class="rounded-xl bg-emerald-50 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">Available</p>
+          <p id="wallet-available" class="mt-1 text-lg font-extrabold text-emerald-900">₦0</p>
+        </div>
+        <div class="rounded-xl bg-rose-50 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-rose-700">Frozen in disputes</p>
+          <p id="wallet-disputed" class="mt-1 text-lg font-extrabold text-rose-900">₦0</p>
+        </div>
+        <div class="rounded-xl bg-slate-50 p-3">
+          <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Withdrawn</p>
+          <p id="wallet-withdrawn" class="mt-1 text-lg font-extrabold text-slate-900">₦0</p>
+        </div>
+      </div>
+      <form id="payout-form" class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3" onsubmit="event.preventDefault(); savePayoutAccount()">
+        <label class="block">
+          <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Bank name</span>
+          <input id="payout-bank" type="text" required placeholder="GTBank" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block">
+          <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Account number</span>
+          <input id="payout-account-number" type="text" inputmode="numeric" required maxlength="10" placeholder="0123456789" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <label class="block">
+          <span class="text-[10px] font-extrabold uppercase tracking-wide text-slate-600">Account name</span>
+          <input id="payout-account-name" type="text" required placeholder="Your business name" class="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </label>
+        <div class="sm:col-span-3 flex flex-wrap items-center gap-2">
+          <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700">Save payout account</button>
+          <button type="button" onclick="return requestWithdrawal()" class="rounded-xl border border-emerald-300 bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800">Withdraw available balance</button>
+          <span id="payout-status" class="text-[11px] font-semibold text-slate-600" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+      <div id="vendor-orders" class="mt-3 space-y-2"></div>
+    </section>
 
     <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -1339,6 +1442,110 @@
     </div>
   </div>
 
+  <!-- ===================== ESCROW MARKETPLACE PAGES ===================== -->
+  <!-- Every route below is its own full page with the shared header, footer and
+       a working back control. marketplace.js renders the bodies. -->
+
+  <main id="view-listings" class="mkt-page hidden mx-auto w-full max-w-5xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="listings-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/" onclick="return goBackToHome(event)" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Home</a>
+      <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">Escrow protected</span>
+    </div>
+    <div>
+      <h1 id="listings-title" class="text-xl font-extrabold text-slate-900">Marketplace</h1>
+      <p class="mt-1 text-xs text-slate-600">Every item can be bought through SwiftFind escrow. Your money is held until you confirm the goods.</p>
+    </div>
+    <form id="listings-filters" class="grid grid-cols-1 gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:grid-cols-2 lg:grid-cols-4" onsubmit="event.preventDefault(); applyListingsFilters()">
+      <label class="lg:col-span-2 block">
+        <span class="sr-only">Search products</span>
+        <input id="listings-search" type="search" placeholder="Search laptop, generator, Ankara…" class="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm" />
+      </label>
+      <label class="block">
+        <span class="sr-only">Category</span>
+        <select id="listings-category" onchange="applyListingsFilters()" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">All categories</option></select>
+      </label>
+      <label class="block">
+        <span class="sr-only">Location</span>
+        <select id="listings-city" onchange="applyListingsFilters()" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">All locations</option></select>
+      </label>
+      <label class="block">
+        <span class="sr-only">Condition</span>
+        <select id="listings-condition" onchange="applyListingsFilters()" class="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Any condition</option></select>
+      </label>
+      <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 lg:col-span-3">Search listings</button>
+    </form>
+    <p id="listings-count" class="text-[11px] font-extrabold uppercase tracking-wide text-slate-500"></p>
+    <div id="listings-grid" class="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4"></div>
+  </main>
+
+  <main id="view-product" class="mkt-page hidden mx-auto w-full max-w-4xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="product-page-title">
+    <div class="flex items-center justify-between gap-3">
+      <button type="button" onclick="return marketplaceBack()" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Back</button>
+      <a href="/listings" class="text-[11px] font-extrabold text-emerald-700 underline">All listings</a>
+    </div>
+    <div id="product-page-body"></div>
+  </main>
+
+  <main id="view-vendor" class="mkt-page hidden mx-auto w-full max-w-5xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="vendor-page-title">
+    <div class="flex items-center justify-between gap-3">
+      <button type="button" onclick="return marketplaceBack()" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Back</button>
+      <a href="/listings" class="text-[11px] font-extrabold text-emerald-700 underline">All listings</a>
+    </div>
+    <div id="vendor-page-body"></div>
+  </main>
+
+  <main id="view-messages" class="mkt-page hidden mx-auto w-full max-w-3xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="messages-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/" onclick="return goBackToHome(event)" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Home</a>
+      <button type="button" onclick="return markAllNotificationsRead()" class="text-[11px] font-extrabold text-emerald-700 underline">Mark notifications read</button>
+    </div>
+    <h1 id="messages-title" class="text-xl font-extrabold text-slate-900">Messages</h1>
+    <p class="text-xs text-slate-600">Buyer–seller conversations about escrow-protected items. Phone numbers stay hidden until an order is funded.</p>
+    <div id="messages-body"></div>
+  </main>
+
+  <main id="view-chat" class="mkt-page hidden mx-auto w-full max-w-3xl px-4 py-4 space-y-3 sm:px-6" aria-labelledby="chat-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/messages" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Inbox</a>
+      <span id="chat-title" class="truncate text-[11px] font-extrabold uppercase tracking-wide text-slate-500"></span>
+    </div>
+    <div id="chat-body"></div>
+  </main>
+
+  <main id="view-checkout" class="mkt-page hidden mx-auto w-full max-w-2xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="checkout-title">
+    <div class="flex items-center justify-between gap-3">
+      <button type="button" onclick="return marketplaceBack()" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Back</button>
+      <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-emerald-700">🛡️ Escrow checkout</span>
+    </div>
+    <div id="checkout-body"></div>
+  </main>
+
+  <main id="view-order" class="mkt-page hidden mx-auto w-full max-w-3xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="order-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/dashboard" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Dashboard</a>
+      <a href="/messages" class="text-[11px] font-extrabold text-emerald-700 underline">Messages</a>
+    </div>
+    <div id="order-body"></div>
+  </main>
+
+  <main id="view-notifications" class="mkt-page hidden mx-auto w-full max-w-3xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="notifications-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/" onclick="return goBackToHome(event)" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Home</a>
+      <button type="button" onclick="return markAllNotificationsRead()" class="text-[11px] font-extrabold text-emerald-700 underline">Mark all read</button>
+    </div>
+    <h1 id="notifications-title" class="text-xl font-extrabold text-slate-900">Notifications</h1>
+    <div id="notifications-body"></div>
+  </main>
+
+  <main id="view-admin" class="mkt-page hidden mx-auto w-full max-w-6xl px-4 py-5 space-y-4 sm:px-6" aria-labelledby="admin-title">
+    <div class="flex items-center justify-between gap-3">
+      <a href="/" onclick="return goBackToHome(event)" class="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-extrabold text-slate-700 transition hover:bg-slate-100">&larr; Home</a>
+      <span class="text-[10px] font-extrabold uppercase tracking-[0.18em] text-rose-600">Admin only</span>
+    </div>
+    <h1 id="admin-title" class="text-xl font-extrabold text-slate-900">Escrow command centre</h1>
+    <div id="admin-body"></div>
+  </main>
+
   <section id="view-review" class="hidden mx-auto max-w-xl px-4 py-12">
     <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
       <a href="/" class="text-xs font-semibold text-blue-700 hover:underline">← Back to SwiftFind</a>
@@ -1463,6 +1670,10 @@
 
     <!-- BOLD TWO-COLUMN LINKS -->
     <nav aria-label="Swift Find HQ links" class="grid max-w-2xl grid-cols-2 gap-x-6 gap-y-2.5 text-[13px]">
+      <a href="/listings" class="sf-footer-link">Marketplace</a>
+      <a href="/messages" class="sf-footer-link">Messages</a>
+      <a href="/notifications" class="sf-footer-link">Notifications</a>
+      <a href="/post-product" class="sf-footer-link">Sell free</a>
       <a href="javascript:void(0)" onclick="openGuideManual('about')" class="sf-footer-link">About Swift Find</a>
       <a href="javascript:void(0)" onclick="openLegalModal('termsModal')" class="sf-footer-link">Terms of Service</a>
       <a href="javascript:void(0)" onclick="openLegalModal('privacyModal')" class="sf-footer-link">Privacy Policy</a>
@@ -1856,7 +2067,8 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=91"></script>
+<script type="module" src="/owner.js?v=93"></script>
+  <script type="module" src="/marketplace.js?v=2"></script>
   
   
 <!-- STICKY 5-TAB BOTTOM NAVIGATION -->
