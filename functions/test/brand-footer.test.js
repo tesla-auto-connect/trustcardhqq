@@ -129,10 +129,10 @@ test("the footer link grid is two columns of bold white links", () => {
   const nav = footer.slice(footer.indexOf('<nav aria-label="Swift Find HQ links"'), footer.indexOf("</nav>", footer.indexOf('<nav aria-label="Swift Find HQ links"')));
 
   assert.match(nav, /class="grid max-w-2xl grid-cols-2 gap-x-6 gap-y-2\.5 text-\[13px\]"/);
-  for (const label of ["About Swift Find", "Terms of Service", "Privacy Policy", "WhatsApp Support", "Email Us", "Guide Manual", "List Your Business", "Claim a Listing", "Marketplace", "Messages", "Notifications", "Sell free"]) {
+  for (const label of ["About Swift Find", "Terms of Service", "Privacy Policy", "WhatsApp Support", "Email Us", "Guide Manual", "List Your Business", "Claim a Listing", "Marketplace", "Messages", "Notifications", "Sell free", "Photo Credits"]) {
     assert.match(nav, new RegExp(`class="sf-footer-link">${label}<\\/a>`), `missing footer link ${label}`);
   }
-  assert.equal(nav.match(/class="sf-footer-link"/g).length, 12);
+  assert.equal(nav.match(/class="sf-footer-link"/g).length, 13);
   assert.match(index, /\.sf-footer-link \{\s*font-weight: 700;\s*color: #fff;/);
   assert.match(nav, /onclick="startAddBusinessFlow\(\)" class="sf-footer-link">List Your Business</);
   assert.match(nav, /onclick="startClaimListingFromFooter\(\)" class="sf-footer-link">Claim a Listing</);

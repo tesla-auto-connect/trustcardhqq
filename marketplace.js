@@ -5,6 +5,7 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
+import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
 
 const ESCROW_RPC = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/escrow_gateway`;
 const ESCROW_FEE_RATE = 0.05;
@@ -218,9 +219,11 @@ function requireSignIn(message = "Sign in to continue with escrow.") {
 // ---------------------------------------------------------------------------
 
 function productCard(product) {
-  const image = product.image
-    ? `<img src="${escapeHtml(product.image)}" alt="" class="h-32 w-full object-cover" loading="lazy" decoding="async" />`
-    : `<div class="flex h-32 w-full items-center justify-center bg-slate-100 text-[10px] font-extrabold uppercase text-slate-400">No photo</div>`;
+  const photo = productPhotoSource(product);
+  const image = `<div class="relative">
+      <img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title || "")}" class="h-32 w-full object-cover" loading="lazy" decoding="async" />
+      ${samplePhotoBadge(photo.sample)}
+    </div>`;
   const place = [product.city, product.state].filter(Boolean).join(", ");
   return `<a href="/product/${encodeURIComponent(product.id)}" class="group block overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
     ${image}
@@ -352,10 +355,12 @@ window.applyListingsFilters = () => {
 // ---------------------------------------------------------------------------
 
 function galleryHtml(product) {
-  const images = (product.images || []).filter(Boolean);
-  const main = images[0] || "";
-  const thumbs = images.length > 1
-    ? `<div class="mt-2 flex gap-2 overflow-x-auto pb-1">${images.map((src, index) => `
+  const images = (product.images || []).map(src => String(src || "").trim()).filter(Boolean);
+  const uploaded = productPhotoSource(product);
+  const photos = uploaded.sample ? [] : images;
+  const main = uploaded.src;
+  const thumbs = photos.length > 1
+    ? `<div class="mt-2 flex gap-2 overflow-x-auto pb-1">${photos.map((src, index) => `
         <button type="button" onclick="selectProductImage('${escapeHtml(src)}', this)"
           class="h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 ${index === 0 ? "border-emerald-500" : "border-transparent"}"
           aria-label="Show photo ${index + 1}">
@@ -363,9 +368,11 @@ function galleryHtml(product) {
         </button>`).join("")}</div>`
     : "";
   return `<div>
-    ${main
-      ? `<img id="product-main-image" src="${escapeHtml(main)}" alt="${escapeHtml(product.title)}" class="h-64 w-full rounded-2xl bg-slate-100 object-cover sm:h-96" />`
-      : `<div class="flex h-64 w-full items-center justify-center rounded-2xl bg-slate-100 text-xs font-extrabold uppercase text-slate-400">No photo uploaded</div>`}
+    <div class="relative">
+      <img id="product-main-image" src="${escapeHtml(main)}" alt="${escapeHtml(product.title)}" class="h-64 w-full rounded-2xl bg-slate-100 object-cover sm:h-96" />
+      ${samplePhotoBadge(uploaded.sample)}
+    </div>
+    ${uploaded.sample ? '<p class="mt-2 text-[11px] font-semibold text-slate-500">The seller has not uploaded a photo of this item yet. Ask for live photos in chat before you pay.</p>' : ""}
     ${thumbs}
   </div>`;
 }

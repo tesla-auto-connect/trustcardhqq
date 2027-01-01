@@ -5,6 +5,7 @@ import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/script
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
+import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
 
 const firebaseConfig = {
   apiKey: "AIzaSyCj7OPL2tq2gFR8jvgiaeagdMtWelkDErk",
@@ -234,7 +235,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "43";
+const SW_ASSET_VERSION = "44";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -7435,7 +7436,10 @@ async function loadProfileProducts(business) {
       ? `<div class="mb-2 flex items-center justify-between"><h4 class="text-xs font-extrabold text-slate-900">Products & Services</h4><span class="text-[10px] font-semibold text-slate-400">${products.length} listed</span></div>
          <div class="grid grid-cols-2 gap-2">${products.map(product => `
            <article class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-             ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title || "Product")}" loading="lazy" class="h-24 w-full object-cover" />` : ""}
+             ${(() => {
+               const photo = productPhotoSource(product);
+               return `<div class="relative"><img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title || "Product")}" loading="lazy" class="h-24 w-full object-cover" />${samplePhotoBadge(photo.sample)}</div>`;
+             })()}
              <div class="p-2">
                <p class="line-clamp-2 text-[11px] font-extrabold text-slate-900">${escapeHtml(product.title || "Product")}</p>
                <p class="mt-0.5 text-xs font-extrabold text-emerald-700">${formatNaira(product.price)}</p>
@@ -7497,7 +7501,10 @@ function renderMyInventory() {
       : product.status === "flagged" ? "bg-amber-100 text-amber-800" : "bg-red-100 text-red-700";
     return `
       <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
-        ${(product.image_url || product.image_urls?.[0]) ? `<img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg object-cover border" />` : ""}
+        ${(() => {
+          const photo = productPhotoSource(product);
+          return `<div class="relative h-16 w-20 shrink-0"><img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg border object-cover" />${samplePhotoBadge(photo.sample)}</div>`;
+        })()}
         <div class="min-w-0 flex-1">
           <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(product.title)}</p>
           <p class="text-[11px] text-slate-500">${formatNaira(product.price)} · ${escapeHtml(product.condition)} · expires ${new Date(timestampMillis(product.expires_at)).toLocaleDateString("en-NG")}</p>
@@ -8069,9 +8076,13 @@ function productFeedCardHtml(product) {
   const business = productSeller(product);
   const sellerName = business?.name || product.business_name || "Verified seller";
   const page = productPagePath(product);
+  const photo = productPhotoSource(product);
   return `
       <article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
-        ${(product.image_url || product.image_urls?.[0]) ? `<a href="${escapeHtml(page)}" class="block"><img src="${escapeHtml(product.image_url || product.image_urls[0])}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full object-cover border-b border-slate-100" /></a>` : ""}
+        <a href="${escapeHtml(page)}" class="relative block">
+          <img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full border-b border-slate-100 object-cover" />
+          ${samplePhotoBadge(photo.sample)}
+        </a>
         <div class="p-3 flex-1 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
             <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">${escapeHtml(product.condition)}</span>

@@ -1,0 +1,134 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const { pathToFileURL } = require("node:url");
+
+const repoRoot = path.join(__dirname, "..", "..");
+const read = (file) => fs.readFileSync(path.join(repoRoot, file), "utf8");
+const photos = () => import(pathToFileURL(path.join(repoRoot, "product-photos.js")).href);
+
+// Shipped demo rows in public.businesses/products; the card must show a photo
+// of the same product family for each of them.
+const DEMO_TITLES = [
+  ["Handcrafted oak dining set — table + 6 chairs", "Carpentry & Furniture Making", "furniture"],
+  ["Ankara two-piece set — made to measure", "Fashion Designer & Tailor", "fashion"],
+  ["Toyota Corolla 2012 front bumper — primed", "Auto Spare Parts & Accessories", "carParts"],
+  ["3.5kVA solar inverter + 200Ah battery", "Electronics & Gadgets", "solar"],
+  ["Dell Latitude 7490 — 16GB RAM, 512GB SSD", "Electronics & Gadgets", "laptop"],
+  ["iPhone 12 Pro Max 256GB — factory unlocked", "Phone & Laptop Repairs", "smartphone"]
+];
+
+test("every curated photo ships in the repo as a real JPEG", async () => {
+  const { PRODUCT_PHOTOS } = await photos();
+  for (const [key, src] of Object.entries(PRODUCT_PHOTOS)) {
+    assert.match(src, /^\/images\/products\/[a-z0-9-]+\.jpg$/, `${key} must be a local product photo`);
+    const file = path.join(repoRoot, src);
+    assert.ok(fs.existsSync(file), `${key}: ${src} is missing`);
+    const bytes = fs.readFileSync(file);
+    assert.ok(bytes.length > 20 * 1024, `${key}: ${src} looks like a stub`);
+    assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], `${key}: ${src} is not a JPEG`);
+  }
+});
+
+test("each demo product title maps to a photo of the same product family", async () => {
+  const { productPhotoKey } = await photos();
+  for (const [title, category, expected] of DEMO_TITLES) {
+    assert.equal(productPhotoKey({ title, category }), expected, `${title} mapped to the wrong photo`);
+  }
+});
+
+test("a description alone still resolves a product family", async () => {
+  const { productPhotoKey } = await photos();
+  assert.equal(productPhotoKey({ title: "Bulk order", description: "50kg bags of Portland cement delivered" }), "building");
+  assert.equal(productPhotoKey({ description: "Fresh jollof rice, grilled chicken and plantain" }), "food");
+  assert.equal(productPhotoKey({ description: "something nobody can classify" }), "marketplace");
+});
+
+test("description text cannot hijack a clearly named item", async () => {
+  const { productPhotoKey } = await photos();
+  assert.equal(
+    productPhotoKey({ title: "Dell Latitude 7490 — 16GB RAM", description: "5-hour battery, charger included" }),
+    "laptop"
+  );
+  assert.equal(
+    productPhotoKey({ title: "iPhone 12 Pro Max", description: "Battery health 91%" }),
+    "smartphone"
+  );
+});
+
+test("a seller's own upload always wins", async () => {
+  const { productPhotoSource } = await photos();
+  const uploaded = "https://cdn.example.com/listing/oak.jpg";
+  assert.deepEqual(productPhotoSource({ title: "Oak dining set", image_url: uploaded }), { src: uploaded, sample: false });
+  assert.deepEqual(productPhotoSource({ title: "Oak dining set", images: ["", uploaded] }), { src: uploaded, sample: false });
+  assert.deepEqual(
+    productPhotoSource({ title: "Oak dining set", image_urls: ["data:image/jpeg;base64,AAAA"] }),
+    { src: "data:image/jpeg;base64,AAAA", sample: false }
+  );
+});
+
+test("random-image placeholders are treated as no photo at all", async () => {
+  const { productPhotoSource } = await photos();
+  const placeholders = [
+    "https://picsum.photos/seed/dell7490/900/900",
+    "https://placehold.co/600x400",
+    "https://via.placeholder.com/300",
+    "https://source.unsplash.com/random/900x900",
+    "https://loremflickr.com/900/900/car"
+  ];
+  for (const image_url of placeholders) {
+    const photo = productPhotoSource({ title: "Toyota Corolla front bumper", image_url });
+    assert.equal(photo.sample, true, `${image_url} should not be trusted`);
+    assert.equal(photo.src, "/images/products/corolla-front-bumper.jpg");
+  }
+  assert.equal(productPhotoSource({ title: "iPhone 12 Pro Max", image: "" }).sample, true);
+});
+
+test("the marketplace cards, gallery and feed all use the shared resolver", () => {
+  const marketplace = read("marketplace.js");
+  assert.match(marketplace, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=1";/);
+  assert.match(marketplace, /function productCard\(product\) \{\n  const photo = productPhotoSource\(product\);/);
+  assert.match(marketplace, /const uploaded = productPhotoSource\(product\);/);
+  assert.match(marketplace, /samplePhotoBadge\(uploaded\.sample\)/);
+  assert.doesNotMatch(marketplace, /No photo uploaded/);
+
+  const owner = read("owner.js");
+  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=1";/);
+  assert.equal((owner.match(/const photo = productPhotoSource\(product\);/g) || []).length >= 2, true);
+  assert.match(owner, /samplePhotoBadge\(photo\.sample\)/);
+  assert.doesNotMatch(owner, /\(product\.image_url \|\| product\.image_urls\?\.\[0\]\)/);
+});
+
+test("every shipped product photo is credited in the footer credits page", () => {
+  const dir = path.join(repoRoot, "images/products");
+  const shipped = fs.readdirSync(dir).filter(name => name.endsWith(".jpg"));
+  const credits = read("credits.html");
+  assert.ok(shipped.length >= 20, "product photos went missing");
+  for (const file of shipped) {
+    assert.ok(credits.includes(`<code>${file}</code>`), `${file} is not credited`);
+  }
+  const credited = [...credits.matchAll(/<code>([a-z0-9-]+\.jpg)<\/code>/g)].map(match => match[1]);
+  for (const file of credited) {
+    assert.ok(shipped.includes(file), `credits.html names a missing file: ${file}`);
+  }
+  assert.match(read("index.html"), /<a href="\/credits\.html" class="sf-footer-link">Photo Credits<\/a>/);
+});
+
+test("the sample badge is styled with the cream and green theme", () => {
+  const index = read("index.html");
+  assert.match(index, /\.sf-sample-photo \{/);
+  const rule = index.slice(index.indexOf(".sf-sample-photo {"), index.indexOf("}", index.indexOf(".sf-sample-photo {")));
+  assert.match(rule, /background: #FDF7E3;/);
+  assert.match(rule, /color: #0B5D3B;/);
+  assert.match(rule, /border: 1px solid #CDE3D3;/);
+});
+
+test("the shipped bundle cache-busts the new module", () => {
+  const index = read("index.html");
+  assert.match(index, /<script type="module" src="\/owner\.js\?v=99"><\/script>/);
+  assert.match(index, /<script type="module" src="\/marketplace\.js\?v=4"><\/script>/);
+  assert.match(index, /<link rel="modulepreload" href="\/owner\.js\?v=99">/);
+  assert.match(index, /<link rel="modulepreload" href="\/marketplace\.js\?v=4">/);
+  assert.match(read("owner.js"), /const SW_ASSET_VERSION = "44";/);
+});

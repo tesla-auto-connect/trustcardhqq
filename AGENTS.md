@@ -708,3 +708,18 @@ Firebase web SDK config already embedded in `owner.js`.
   definition. `confirmGoodsReceived` shipped rendered-but-undefined once and
   the release button did nothing, so a new inline handler needs a test-visible
   global.
+- Product photos go through `product-photos.js`: `productPhotoSource(product)`
+  returns `{ src, sample }` and every card, the product gallery, the seller
+  inventory and the products feed use it. A listing with no upload must never
+  show a random picture, so the module maps the title/category (description
+  only as a second pass) onto a curated photo in `/images/products/` and the
+  card carries the cream `Sample photo` chip (`.sf-sample-photo` in
+  `index.html`). Placeholder hosts (`picsum.photos`, `placehold.co`, …) count as
+  "no photo", which is how the old demo rows were repaired. The demo rows in
+  `public.products` now carry site-relative `image_url`/`image_urls`.
+- Every file in `images/products/` must be credited in `credits.html`, which the
+  footer links as "Photo Credits"; `functions/test/product-photos.test.js`
+  enforces both directions and that each asset is a real JPEG. Photos are
+  square 900px JPEGs (one asset per grid, gallery and thumbnail). Bump
+  `product-photos.js?v=`, `/owner.js?v=` + `/marketplace.js?v=` in
+  `index.html`, `SW_ASSET_VERSION` and the `sw.js` fallback together.
