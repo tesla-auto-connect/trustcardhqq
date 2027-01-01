@@ -668,3 +668,34 @@ Firebase web SDK config already embedded in `owner.js`.
   against the whole table before any write, and the admin gets one
   `?claim=1` "Claim Your Shop" invitation per shop. It never adds a payment,
   a fee or a paid placement.
+
+## Escrow marketplace
+
+- `marketplace.js` is a second ES module: it renders the marketplace pages
+  (`/listings`, `/product/<id>`, `/vendor/<uid>`, `/checkout/<id>`,
+  `/order/<id>`, `/messages`, `/messages/<chatId>`, `/notifications`,
+  `/admin`) into `#view-<page>` sections of `index.html`. `owner.js` parses the
+  marketplace routes first (`parseMarketplaceRoute`) and calls
+  `window.renderMarketplaceRoute(route)`; anything it does not recognise falls
+  through to the directory rules.
+- Every escrow write goes through one Postgres function,
+  `public.escrow_gateway(p_action, p_token, p_payload)` in `supabase/escrow.sql`.
+  It verifies the Firebase ID token itself (`supabase/functions/db`'s verifier
+  logic), decides money and roles on the server and is the only `execute`
+  grant to `anon`/`authenticated`. There is no escrow Edge Function: the RPC
+  is the backend, so the wallet, release, dispute and refund cannot be forged
+  from the browser.
+- `escrow-proofs` is a **private** storage bucket; dispatch photos and dispute
+  photos are compressed in-browser and stored as `data:image/` payloads that the
+  gateway validates and caps at 1.6 MB each before they reach the order record.
+- `/messages/<chatId>` blocks phone numbers and WhatsApp links until an order is
+  `FUNDS_HELD_IN_ESCROW` or later; contact details live on the order page.
+- Releasing money and opening a dispute take a second explicit tap
+  (`confirmGoodsReceived` / `submitOrderIssue`), never `window.confirm` — a
+  native dialog is dismissed by automation and by some in-app browsers, which
+  silently swallowed the release click.
+- `functions/test/marketplace-pages.test.js` walks every `onclick`/`onchange` in
+  `index.html`, `marketplace.js` and `owner.js` and fails if a handler has no
+  definition. `confirmGoodsReceived` shipped rendered-but-undefined once and
+  the release button did nothing, so a new inline handler needs a test-visible
+  global.
