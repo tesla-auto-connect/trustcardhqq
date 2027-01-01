@@ -210,6 +210,17 @@ test("the browser asks the engine and never marks a transfer paid itself", () =>
   assert.doesNotMatch(marketplace, /transfer_code/, "the browser never writes a transfer code");
 });
 
+test("released orders that were never queued are backfilled", () => {
+  const start = PAYOUTS_SQL.indexOf("create or replace function public.payout_backfill");
+  assert.ok(start > 0);
+  const body = PAYOUTS_SQL.slice(start, PAYOUTS_SQL.indexOf("-- --------------------------------------------------------------- permissions", start));
+  assert.match(body, /where o\.status = 'COMPLETED_RELEASED'/);
+  assert.match(body, /jsonb_typeof\(o\.data -> 'dispute'\) is distinct from 'object'/);
+  assert.match(body, /not exists \(\s*select 1 from public\.payout_transfers/);
+  assert.match(body, /v_result := public\.payout_queue_order\(v_order\.id\)/);
+  assert.match(PAYOUTS_SQL, /v_queue := public\.payout_backfill\(50\)/, "the release sweep backfills as it goes");
+});
+
 test("the cron jobs run the engine without an admin", () => {
   assert.match(PAYOUTS_SQL, /cron\.schedule\('swiftfind-auto-release', '\*\/15 \* \* \* \*', 'select public\.escrow_auto_release\(\);'\)/);
   assert.match(PAYOUTS_SQL, /cron\.schedule\('swiftfind-payout-sweep', '\*\/15 \* \* \* \*'/);

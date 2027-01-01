@@ -472,7 +472,54 @@ begin
       v_queued := v_queued + 1;
     end if;
   end loop;
-  return jsonb_build_object('ok', true, 'released', v_released, 'queued', v_queued, 'windowHours', p_hours);
+  -- Orders released before this engine existed still need their payout queued.
+  v_queue := public.payout_backfill(50);
+  return jsonb_build_object(
+    'ok', true,
+    'released', v_released,
+    'queued', v_queued,
+    'windowHours', p_hours,
+    'backfill', v_queue
+  );
+end;
+$$;
+
+-- ------------------------------------------------------------- backfill
+-- Orders released before the engine existed, or released while the vendor had
+-- no verified account, are owed a payout too. This queues every released order
+-- that has no live transfer, and skips the ones still waiting on a recipient.
+create or replace function public.payout_backfill(p_limit integer default 50)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_order record;
+  v_result jsonb;
+  v_queued integer := 0;
+  v_skipped integer := 0;
+begin
+  for v_order in
+    select o.id
+      from public.orders o
+     where o.status = 'COMPLETED_RELEASED'
+       and jsonb_typeof(o.data -> 'dispute') is distinct from 'object'
+       and not exists (
+         select 1 from public.payout_transfers t
+          where t.order_id = o.id and t.status in ('queued', 'processing', 'success')
+       )
+     order by o.updated_at
+     limit greatest(1, least(coalesce(p_limit, 50), 200))
+  loop
+    v_result := public.payout_queue_order(v_order.id);
+    if coalesce((v_result ->> 'ok')::boolean, false) then
+      v_queued := v_queued + 1;
+    else
+      v_skipped := v_skipped + 1;
+    end if;
+  end loop;
+  return jsonb_build_object('ok', true, 'queued', v_queued, 'skipped', v_skipped);
 end;
 $$;
 
@@ -484,6 +531,7 @@ revoke all on function public.payout_queue_balance(text, numeric) from public, a
 revoke all on function public.payout_claim_next(text) from public, anon, authenticated;
 revoke all on function public.payout_mark_transfer(text, text, text, text, jsonb) from public, anon, authenticated;
 revoke all on function public.payout_summary(text) from public, anon, authenticated;
+revoke all on function public.payout_backfill(integer) from public, anon, authenticated;
 revoke all on function public.escrow_auto_release(integer) from public, anon, authenticated;
 
 grant execute on function public.payout_save_recipient(text, text, text, text, text, text) to service_role;
@@ -493,6 +541,7 @@ grant execute on function public.payout_queue_balance(text, numeric) to service_
 grant execute on function public.payout_claim_next(text) to service_role;
 grant execute on function public.payout_mark_transfer(text, text, text, text, jsonb) to service_role;
 grant execute on function public.payout_summary(text) to service_role;
+grant execute on function public.payout_backfill(integer) to service_role;
 grant execute on function public.escrow_auto_release(integer) to service_role;
 
 -- ------------------------------------------------------------------ automation
