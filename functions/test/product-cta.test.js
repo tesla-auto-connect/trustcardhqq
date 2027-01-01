@@ -55,7 +55,9 @@ test("the post flow opens /post-product and sends guests through sign-in", () =>
   // The page itself explains the two free gates instead of failing silently.
   const page = owner.slice(owner.indexOf("async function renderPostProductPage"), owner.indexOf("window.renderPostProductPage"));
   assert.match(page, /isBusinessClaimed\(shop\)/);
-  assert.match(page, /sellerKyc\?\.kyc_status === "verified"/);
+  // Posting only needs a claimed shop. The NIN identity check moved to the
+  // withdrawal step, so the post page must not gate on KYC again.
+  assert.doesNotMatch(page, /sellerKyc\?\.kyc_status === "verified"/);
   assert.match(page, /post-product-gate-title/);
   assert.match(page, /post-product-gate-auth/);
   assert.match(page, /pp-location/);

@@ -17,8 +17,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=93">
-  <link rel="modulepreload" href="/marketplace.js?v=2">
+    <link rel="modulepreload" href="/owner.js?v=98">
+  <link rel="modulepreload" href="/marketplace.js?v=3">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
@@ -89,6 +89,123 @@
     .sf-card-cta:hover { filter: brightness(0.94); }
     .sf-card-cta--whatsapp { background: #109B5A; }
     .sf-card-cta--call { background: #2855A1; }
+    /* Automatic brand banner: the shop's own photo when it has one, otherwise a
+       category-matched gradient with the name, market and escrow pill. It is
+       the same markup on a directory card, a shop page and the downloaded PNG. */
+    .sf-banner {
+      position: relative;
+      display: flex;
+      width: 100%;
+      overflow: hidden;
+      isolation: isolate;
+      color: #fff;
+      background-size: cover;
+      background-position: center;
+    }
+    .sf-banner--card {
+      height: 108px;
+      align-items: flex-end;
+      padding: 12px 14px;
+      border-radius: 10px 10px 0 0;
+    }
+    .sf-banner--profile {
+      height: 190px;
+      align-items: flex-end;
+      padding: 18px 20px;
+      border-radius: 12px;
+    }
+    .sf-banner--photo .sf-banner-veil {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.05) 0%, rgba(15, 23, 42, 0.72) 100%);
+      z-index: 0;
+    }
+    .sf-banner-copy {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      max-width: 78%;
+    }
+    .sf-banner-name {
+      font-size: 17px;
+      line-height: 1.15;
+      font-weight: 900;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+      text-wrap: balance;
+      text-shadow: 0 1px 12px rgba(2, 6, 23, 0.45);
+      overflow-wrap: anywhere;
+    }
+    .sf-banner--profile .sf-banner-name { font-size: 26px; }
+    .sf-banner-subtitle {
+      font-size: 11px;
+      font-weight: 700;
+      color: rgba(255, 255, 255, 0.92);
+      text-shadow: 0 1px 10px rgba(2, 6, 23, 0.5);
+    }
+    .sf-banner--profile .sf-banner-subtitle { font-size: 13px; }
+    .sf-banner-pill {
+      align-self: flex-start;
+      margin-top: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.32);
+      padding: 2px 9px;
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+      backdrop-filter: blur(6px);
+    }
+    .sf-banner-icons {
+      position: absolute;
+      z-index: 1;
+      right: 6px;
+      bottom: -6px;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      color: #fff;
+      pointer-events: none;
+      transform: rotate(-6deg);
+    }
+    .sf-banner--profile .sf-banner-icons { right: 18px; bottom: -14px; gap: 10px; }
+    @media (max-width: 420px) {
+      .sf-banner--card { height: 96px; padding: 10px 12px; }
+      .sf-banner-name { font-size: 15px; }
+      .sf-banner-pill { font-size: 8px; }
+    }
+    /* Dashboard sub-views: a panel keeps its own `hidden` state, so routing adds
+       a separate class instead of touching it. */
+    .sf-dash-off { display: none !important; }
+    /* Escrow band: one shared "your money is held" strip on the product,
+       checkout and order pages so the protection reads the same everywhere. */
+    .sf-escrow-strip {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      border-radius: 10px;
+      padding: 9px 12px;
+      background: linear-gradient(120deg, #065F46, #15803D);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.01em;
+    }
+    .sf-escrow-strip--warn { background: linear-gradient(120deg, #92400E, #B45309); }
+    .sf-escrow-strip--muted { background: #F1F5F9; color: #334155; }
+    .sf-escrow-strip svg { flex: none; height: 16px; width: 16px; }
+    .sf-escrow-strip small { display: block; font-weight: 600; opacity: 0.9; font-size: 10px; }
+    /* Escrow pair: chat stays quiet, money is the one loud button. */
+    .sf-escrow-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .sf-escrow-actions .sf-card-cta { height: 44px; font-size: 0.8125rem; }
+    .sf-card-cta--chat { background: #fff; color: #0F172A; border: 1px solid #CBD5E1; }
+    .sf-card-cta--chat:hover { filter: none; background: #F8FAFC; }
+    .sf-card-cta--escrow { background: #15803D; }
     /* The whole card body is the tap target that opens the shop detail sheet,
        so it needs the browser's button resets without losing text alignment. */
     .sf-card-open {
@@ -734,7 +851,7 @@
 
     <section id="post-product-gate" class="rounded-2xl border border-amber-200 bg-amber-50 p-4" aria-live="polite">
       <h2 id="post-product-gate-title" class="text-sm font-extrabold text-amber-900">Sign in to post a product</h2>
-      <p id="post-product-gate-copy" class="mt-1 text-xs font-semibold text-amber-900">Posting is free. Sign in or create a free account, claim your shop, then publish up to 10 items.</p>
+      <p id="post-product-gate-copy" class="mt-1 text-xs font-semibold text-amber-900">Posting is free and needs no NIN. Sign in or create a free account, claim your shop, then publish up to 10 items.</p>
       <div class="mt-3 flex flex-wrap gap-2">
         <button id="post-product-gate-auth" type="button" onclick="openAuth(false)" class="rounded-xl bg-[#109B5A] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700">Sign in free</button>
         <button id="post-product-gate-shop" type="button" onclick="startClaimListingFromFooter()" class="hidden rounded-xl border border-emerald-300 bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800">Claim your shop</button>
@@ -865,7 +982,71 @@
       </div>
     </div>
 
-    <section id="dashboard-escrow" class="bg-white border border-emerald-200 rounded-2xl p-4 mb-5 shadow-sm">
+    <nav id="dashboard-tabs" aria-label="Dashboard sections" class="mb-4 flex flex-wrap gap-1.5">
+      <a href="/dashboard" data-dash-nav="overview" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Overview</a>
+      <a href="/dashboard/edit-shop" data-dash-nav="edit-shop" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Edit shop</a>
+      <a href="/dashboard/products" data-dash-nav="products" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Products</a>
+      <a href="/dashboard/wallet" data-dash-nav="wallet" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Wallet</a>
+      <a href="/dashboard/verify" data-dash-nav="verify" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Verification</a>
+      <a href="/dashboard/plans" data-dash-nav="plans" class="rounded-full border border-slate-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-slate-700 hover:bg-slate-100">Plans</a>
+    </nav>
+
+    <div id="dashboard-overview" class="mb-5 space-y-4">
+      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Your claimed shop">
+        <div class="flex flex-wrap items-start justify-between gap-3">
+          <div class="min-w-0">
+            <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Your claimed shop</p>
+            <p id="dashboard-shop-name" class="mt-1 text-base font-extrabold text-slate-900">No shop claimed yet</p>
+            <p id="dashboard-shop-status" class="mt-0.5 text-[11px] font-semibold text-slate-500">Claim or create your shop to start selling with escrow.</p>
+          </div>
+          <a id="dashboard-shop-link" href="/dashboard/edit-shop" class="shrink-0 rounded-xl border border-emerald-300 bg-white px-3.5 py-2 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-50">Open my shop</a>
+        </div>
+      </section>
+
+      <section class="rounded-2xl border border-emerald-200 bg-white p-4 shadow-sm" aria-label="Escrow balances">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-extrabold text-slate-900">🛡️ Escrow balances</h2>
+          <a href="/dashboard/wallet" class="text-[11px] font-extrabold text-emerald-700 underline">Withdraw funds</a>
+        </div>
+        <div class="mt-3 grid grid-cols-2 gap-3">
+          <div class="rounded-xl bg-amber-50 p-3">
+            <p class="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">Pending escrow balance</p>
+            <p id="overview-pending" class="mt-1 text-lg font-extrabold text-amber-900">₦0</p>
+            <p class="text-[10px] text-amber-800">Held until the buyer confirms the goods.</p>
+          </div>
+          <div class="rounded-xl bg-emerald-50 p-3">
+            <p class="text-[10px] font-extrabold uppercase tracking-wide text-emerald-700">Available to withdraw</p>
+            <p id="overview-available" class="mt-1 text-lg font-extrabold text-emerald-900">₦0</p>
+            <p class="text-[10px] text-emerald-800">Released to you when buyers confirm.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <a href="/dashboard/edit-shop" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+          <p class="text-2xl" aria-hidden="true">🏪</p>
+          <p class="mt-1 text-sm font-extrabold text-slate-900">Edit Business Profile</p>
+          <p class="mt-0.5 text-[11px] font-semibold text-slate-500">Name, category, market, WhatsApp, photo and your free verification path.</p>
+        </a>
+        <a href="/dashboard/products" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+          <p class="text-2xl" aria-hidden="true">📦</p>
+          <p class="mt-1 text-sm font-extrabold text-slate-900">Manage Products &amp; Post Item</p>
+          <p class="mt-0.5 text-[11px] font-semibold text-slate-500">Post free escrow listings, change stock and edit prices. No NIN needed to list.</p>
+        </a>
+        <a href="/dashboard/wallet" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+          <p class="text-2xl" aria-hidden="true">💰</p>
+          <p class="mt-1 text-sm font-extrabold text-slate-900">Escrow Wallet &amp; Bank Withdrawal</p>
+          <p class="mt-0.5 text-[11px] font-semibold text-slate-500">Balances, payout account and the one-time NIN identity check that unlocks withdrawals.</p>
+        </a>
+        <a href="/dashboard/verify" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-emerald-300 hover:shadow-md">
+          <p class="text-2xl" aria-hidden="true">🛡️</p>
+          <p class="mt-1 text-sm font-extrabold text-slate-900">Verification Badge &amp; Plans</p>
+          <p class="mt-0.5 text-[11px] font-semibold text-slate-500">Free Verified badge, referral rewards and the plan tiers. <span class="font-extrabold text-emerald-700">Plans →</span></p>
+        </a>
+      </div>
+    </div>
+
+    <section id="dashboard-escrow" data-dash="wallet" class="bg-white border border-emerald-200 rounded-2xl p-4 mb-5 shadow-sm">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">🛡️ Escrow wallet</h2>
         <a href="/notifications" class="text-[11px] font-extrabold text-emerald-700 underline">Notifications</a>
@@ -903,14 +1084,14 @@
         </label>
         <div class="sm:col-span-3 flex flex-wrap items-center gap-2">
           <button type="submit" class="rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700">Save payout account</button>
-          <button type="button" onclick="return requestWithdrawal()" class="rounded-xl border border-emerald-300 bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800">Withdraw available balance</button>
+          <button id="withdraw-button" type="button" onclick="return requestWithdrawal()" class="rounded-xl border border-emerald-300 bg-white px-4 py-2.5 text-xs font-extrabold text-emerald-800">Withdraw available balance</button>
           <span id="payout-status" class="text-[11px] font-semibold text-slate-600" role="status" aria-live="polite"></span>
         </div>
       </form>
       <div id="vendor-orders" class="mt-3 space-y-2"></div>
     </section>
 
-    <div class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
+    <div data-dash="overview" class="bg-white border border-slate-200 rounded-2xl p-4 mb-5 shadow-sm">
       <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div class="grid grid-cols-2 gap-4 flex-1 sm:grid-cols-4">
           <div>
@@ -937,7 +1118,7 @@
       <p class="mt-3 text-[11px] text-slate-500">Profile views and direct WhatsApp/Call leads update in real time from public directory traffic.</p>
     </div>
 
-    <div id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <div data-dash="verify" id="referral-reward-panel" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-4 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div>
         <p class="text-sm font-bold text-emerald-900">Referral rewards</p>
         <p class="text-xs text-emerald-800 mt-1"><span id="owner-referral-count">0</span> verified referrals · <span id="owner-referral-claimable">0</span> claimable. Every 15 verified referrals lets you request free priority admin verification.</p>
@@ -945,7 +1126,7 @@
       <button id="claim-referral-reward" type="button" onclick="claimReferralReward()" class="hidden bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl">Request Free Priority Verification</button>
     </div>
 
-    <section class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
+    <section data-dash="verify" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Verification level">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">Verification Level</h2>
         <span id="owner-verification-reason" class="text-[11px] text-slate-500">Choose Option A (CAC) or Option B (informal shop) below, then add the proof it needs.</span>
@@ -972,7 +1153,7 @@
       </div>
     </section>
 
-    <section class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm" aria-label="Plan and lead credits">
+    <section data-dash="plans" class="mb-5 rounded-2xl border border-amber-200 bg-amber-50 p-4 shadow-sm" aria-label="Plan and lead credits">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">Plan &amp; lead credits</h2>
         <span id="owner-plan-badge" class="rounded-full bg-slate-900 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white">Free</span>
@@ -995,13 +1176,13 @@
       <p class="mt-2 text-[10px] text-slate-600">Basic listing and Tier 1 Verification are always free. Paid upgrades unlock ★ Top Verified priority placement, unlimited urgent buyer broadcasts and Tier 2 physical audits.</p>
     </section>
 
-    <!-- KYC: NIN identity and 17+ age gate for product posting -->
-    <section id="kyc-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Identity verification">
+    <!-- KYC: the one-time identity check that unlocks escrow withdrawals -->
+    <section data-dash="wallet" id="kyc-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Identity verification">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">Seller Identity Verification</h2>
         <span id="kyc-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Unverified</span>
       </div>
-      <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Submit your 11-digit NIN, full name, date of birth, live selfie and NIMC NIN slip to unlock inventory posting. Sellers must be at least 17 years old.</p>
+      <p id="kyc-status-copy" class="mt-1 text-[11px] text-slate-500">Needed once, when you withdraw escrow money to your bank account: your 11-digit NIN, the full legal name on that account, and a live selfie. Listing products stays free and needs no NIN.</p>
 
       <form id="kyc-form" onsubmit="submitNinVerification(event)" class="mt-3 grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
         <label class="block text-xs font-bold text-slate-700">11-digit NIN
@@ -1022,14 +1203,14 @@
           <span class="mt-1 block text-[10px] font-normal text-slate-500">Compressed photo of your NIN slip or government ID card.</span>
         </label>
         <p id="kyc-feedback" class="hidden md:col-span-2 rounded-lg px-3 py-2 text-center text-xs font-semibold"></p>
-        <button id="kyc-submit-btn" type="submit" class="md:col-span-2 rounded-xl bg-[#0B132B] py-2.5 text-xs font-extrabold text-white hover:bg-slate-800">Save NIN KYC Submission</button>
+        <button id="kyc-submit-btn" type="submit" class="md:col-span-2 rounded-xl bg-[#0B132B] py-2.5 text-xs font-extrabold text-white hover:bg-slate-800">Verify identity for withdrawals</button>
       </form>
 
-      <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Trust status: identity checked for product posting. Verification is separate and free.</p>
+      <p id="kyc-trust-status" class="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-[11px] text-slate-600">Withdrawals of released escrow funds require this once. The Verified badge is separate and always free.</p>
     </section>
 
     <!-- CLAIM VERIFICATION: 100% free, admin reviewed -->
-    <section id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
+    <section data-dash="edit-shop" id="claim-verify-panel" class="hidden mb-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 shadow-sm" aria-label="Business claim verification">
       <h2 class="text-sm font-extrabold text-slate-900">Claim &amp; Verify — 100% free</h2>
       <p class="mt-1 text-[11px] text-slate-600">You are claiming <span id="claim-business-name" class="font-bold">this shop</span>. Sign in, complete your business details, add your WhatsApp and Instagram handles, and save. Claiming and the Verified badge are always free; an admin reviews the business before granting the badge.</p>
       <div id="claim-business-snapshot" aria-live="polite"></div>
@@ -1070,7 +1251,7 @@
       </div>
     </section>
 
-    <form onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
+    <form data-dash="edit-shop" onsubmit="saveAndPublishBusiness(event)" class="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-sm">
       <p id="badge-lock-note" class="hidden rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">🔒 Your business name and CAC number are locked while your verified badge is active. Ask support to change them.</p>
 
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1169,7 +1350,7 @@
     </form>
 
     <!-- FREE CLAIM STEP 2: live Trust Card preview, then admin review -->
-    <section id="claim-trust-preview" class="hidden mb-5 rounded-2xl border border-amber-300 bg-white p-4 shadow-sm" aria-label="Trust card preview and free verification review">
+    <section data-dash="edit-shop" id="claim-trust-preview" class="hidden mb-5 rounded-2xl border border-amber-300 bg-white p-4 shadow-sm" aria-label="Trust card preview and free verification review">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <p class="text-[10px] font-extrabold uppercase tracking-wide text-amber-700">Step 2 · Live Trust Card preview</p>
@@ -1203,13 +1384,13 @@
     </section>
 
     <!-- MY DASHBOARD: inventory unlocked only when kyc_status === verified -->
-    <section id="inventory-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Manage inventory">
+    <section data-dash="products" id="inventory-panel" class="mb-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Manage inventory">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <h2 class="text-sm font-extrabold text-slate-900">Manage Inventory / Post Item</h2>
         <span id="inventory-status-badge" class="rounded-full bg-slate-200 px-2.5 py-0.5 text-[10px] font-extrabold text-slate-700">Locked</span>
       </div>
       <div id="inventory-lock" class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-900">
-        Claim your shop to unlock up to 10 product uploads. NIN verification is optional and used only for trust and product posting.
+        Claim your shop to unlock up to 10 product uploads. Posting needs no NIN — identity is checked once, later, when you withdraw escrow funds.
       </div>
       <div id="inventory-tools" class="mt-3 hidden">
         <form onsubmit="postProduct(event)" class="grid grid-cols-1 gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-2">
@@ -1244,167 +1425,18 @@
     </section>
 
     <!-- WHATSAPP SHARE KIT + TRUST CARD -->
-    <section id="share-kit-panel" class="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm" aria-label="WhatsApp share kit">
+    <section data-dash="verify" id="share-kit-panel" class="mt-5 rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm" aria-label="WhatsApp share kit">
       <h2 class="text-sm font-extrabold text-slate-900">WhatsApp Share Kit &amp; Trust Card</h2>
       <p class="mt-1 text-[11px] text-slate-600">Verified vendors get a one-tap bio/invoice pitch and a downloadable "Verified on SwiftFind HQ" trust card that carries your live verification link.</p>
       <div class="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
         <button id="copy-whatsapp-bio" type="button" onclick="copyWhatsAppTrustPitch()" class="w-full rounded-xl bg-emerald-700 py-3 text-xs font-extrabold text-white hover:bg-emerald-800">Copy WhatsApp Bio / Invoice Link</button>
         <a id="share-live-shop" target="_blank" rel="noopener" class="hidden w-full rounded-xl border border-emerald-300 bg-white py-3 text-center text-xs font-extrabold text-emerald-800 hover:bg-emerald-50">Share bio on WhatsApp</a>
+        <button id="download-shop-banner" type="button" onclick="downloadShopBanner()" class="w-full rounded-xl border border-emerald-400 bg-white py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-50">Download Shop Banner (PNG)</button>
         <button id="download-status-card" type="button" onclick="downloadVerifiedStatusCard()" class="w-full rounded-xl border border-amber-400 bg-white py-3 text-xs font-extrabold text-amber-900 hover:bg-amber-100 sm:col-span-2">Download "Verified on SwiftFind HQ" Trust Card (PNG)</button>
       </div>
       <div id="owner-trust-ledger" class="mt-3"></div>
     </section>
 
-    <section id="admin-control-center" class="hidden mt-6 space-y-4" aria-labelledby="admin-control-center-title">
-      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Revenue and conversion overview">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <h2 class="text-sm font-extrabold text-slate-900">Directory &amp; Conversion Overview</h2>
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live Supabase totals</p>
-        </div>
-        <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total Listings</p>
-            <p id="admin-stat-total-listings" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
-            <p class="text-[10px] text-slate-500">published profiles</p>
-          </div>
-          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Claimed Shops</p>
-            <p id="admin-stat-claimed-shops" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
-            <p class="text-[10px] text-slate-500">owner-linked</p>
-          </div>
-          <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Verified Shops</p>
-            <p id="admin-stat-active-verified" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
-          </div>
-          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Pending Outreach</p>
-            <p id="admin-stat-pending-outreach" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
-            <p class="text-[10px] text-slate-500">not contacted yet</p>
-          </div>
-          <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Buyer Leads Routed</p>
-            <p id="admin-stat-buyer-leads" class="mt-1 text-xl font-extrabold text-emerald-900">0</p>
-            <p class="text-[10px] text-emerald-700"><span id="admin-stat-buyer-requests">0</span> requests</p>
-          </div>
-        </div>
-      </section>
-
-      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Conversion funnel">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <h2 class="text-sm font-extrabold text-slate-900">Conversion Funnel</h2>
-          <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Free → Verified → Leads → Paid</p>
-        </div>
-        <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
-          <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Free Signups</p>
-            <p id="admin-funnel-signups" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
-            <p class="text-[10px] text-slate-500">claimed shops</p>
-          </div>
-          <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Tier 1 Verified</p>
-            <p id="admin-funnel-verified" class="mt-1 text-xl font-extrabold text-emerald-900">0</p>
-          </div>
-          <div class="rounded-xl border border-blue-200 bg-blue-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-blue-700">Leads (30d)</p>
-            <p id="admin-funnel-leads" class="mt-1 text-xl font-extrabold text-blue-900">0</p>
-            <p class="text-[10px] text-blue-700"><span id="admin-funnel-missed">0</span> missed</p>
-          </div>
-          <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Paid Upgrades</p>
-            <p id="admin-funnel-paid" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
-            <p class="text-[10px] text-amber-700"><span id="admin-funnel-top">0</span> ★ Top Verified</p>
-          </div>
-          <div class="rounded-xl border border-slate-900 bg-slate-900 p-3">
-            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-300">MRR</p>
-            <p id="admin-funnel-mrr" class="mt-1 text-xl font-extrabold text-white">₦0</p>
-            <p class="text-[10px] text-slate-400">recurring</p>
-          </div>
-        </div>
-      </section>
-
-      <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
-        <h2 id="admin-control-center-title" class="text-lg font-extrabold text-slate-900">Admin Control Center</h2>
-        <p class="mt-1 text-xs text-slate-600">Manage free claims, admin verification and trust reports.</p>
-      </div>
-
-      <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">One-Tap Badge Activation &amp; Renewal</h3>
-            <p class="mt-1 text-xs text-slate-500">Activate a 30-day badge or revoke an active badge.</p>
-          </div>
-          <input id="admin-business-search" type="search" placeholder="Search business, city, or category" aria-label="Search registered businesses" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:max-w-xs" />
-        </div>
-        <div id="admin-businesses" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading registered businesses...</p>
-        </div>
-      </section>
-
-      <section class="rounded-2xl border border-red-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Trust Flags · Reported Listings</h3>
-            <p class="mt-1 text-xs text-slate-500">Buyers can flag suspicious vendors directly from a business profile.</p>
-          </div>
-        </div>
-        <div id="admin-listing-reports" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading listing reports...</p>
-        </div>
-      </section>
-
-      <section class="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Vendor WhatsApp Reminder Queue</h3>
-            <p class="mt-1 text-xs text-slate-500">Badge renewal, expiry, proof-of-demand upsell, and verified buyer lead messages queued by the engine.</p>
-          </div>
-        </div>
-        <div id="admin-notification-queue" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading vendor reminders...</p>
-        </div>
-      </section>
-
-      <section class="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Claim Requests · Approve &amp; Verify</h3>
-            <p class="mt-1 text-xs text-slate-500">Free claims and badge requests from owners. One click attaches the listing to the claimant and turns on the 30-day verified badge.</p>
-          </div>
-          <button type="button" onclick="renderAdminClaimRequests()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Refresh</button>
-        </div>
-        <div id="admin-claim-requests" class="mt-3 space-y-2" aria-live="polite">
-          <p class="text-xs text-slate-500">Loading claim requests...</p>
-        </div>
-      </section>
-
-      <section id="admin-seed-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <h3 class="text-sm font-extrabold text-slate-900">Bulk CSV Seeding</h3>
-            <p class="mt-1 text-xs text-slate-500">Upload a spreadsheet of shops and generate one-click &ldquo;Claim Your Shop&rdquo; invitations. Imported shops are free, unverified listings with a valid mobile number.</p>
-            <p class="mt-1 text-[11px] text-slate-400">Columns: name, category, city, state, country, phone, whatsapp, address, description. Up to 300 rows per upload.</p>
-          </div>
-          <button type="button" onclick="downloadSeedCsvTemplate()" class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Download CSV template</button>
-        </div>
-        <label for="admin-seed-file" class="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs font-bold text-slate-600">
-          <span>Choose a .csv file</span>
-          <span class="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 border border-slate-300">Browse</span>
-          <input id="admin-seed-file" type="file" accept=".csv,text/csv" class="sr-only" onchange="handleSeedCsvFile(event)" />
-        </label>
-        <p id="admin-seed-summary" class="mt-2 text-[11px] font-semibold text-slate-500" aria-live="polite"></p>
-        <div id="admin-seed-preview" aria-live="polite"></div>
-        <div class="mt-3 flex flex-wrap items-center gap-2">
-          <button id="admin-seed-import" type="button" onclick="importSeedCsv()" disabled class="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white disabled:opacity-50">Import 0 shops free</button>
-          <span class="text-[11px] text-slate-400">No payment, no badge and no owner attached — every shop still claims and verifies for free.</span>
-        </div>
-        <div id="admin-seed-feedback" class="mt-2 hidden" aria-live="polite"></div>
-        <div id="admin-seed-results" class="mt-3"></div>
-      </section>
-
-      <section id="admin-outreach-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <p class="text-xs text-slate-500">Loading outreach queue...</p>
-      </section>
-    </section>
   </section>
 
   <!-- BROADCAST BUYER REQUEST MODAL -->
@@ -1544,6 +1576,156 @@
     </div>
     <h1 id="admin-title" class="text-xl font-extrabold text-slate-900">Escrow command centre</h1>
     <div id="admin-body"></div>
+      <section id="admin-control-center" class="hidden mt-6 space-y-4" aria-labelledby="admin-control-center-title">
+        <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Revenue and conversion overview">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <h2 class="text-sm font-extrabold text-slate-900">Directory &amp; Conversion Overview</h2>
+            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Live Supabase totals</p>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Total Listings</p>
+              <p id="admin-stat-total-listings" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+              <p class="text-[10px] text-slate-500">published profiles</p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Claimed Shops</p>
+              <p id="admin-stat-claimed-shops" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+              <p class="text-[10px] text-slate-500">owner-linked</p>
+            </div>
+            <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Verified Shops</p>
+              <p id="admin-stat-active-verified" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Pending Outreach</p>
+              <p id="admin-stat-pending-outreach" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+              <p class="text-[10px] text-slate-500">not contacted yet</p>
+            </div>
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Buyer Leads Routed</p>
+              <p id="admin-stat-buyer-leads" class="mt-1 text-xl font-extrabold text-emerald-900">0</p>
+              <p class="text-[10px] text-emerald-700"><span id="admin-stat-buyer-requests">0</span> requests</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm" aria-label="Conversion funnel">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <h2 class="text-sm font-extrabold text-slate-900">Conversion Funnel</h2>
+            <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Free → Verified → Leads → Paid</p>
+          </div>
+          <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Free Signups</p>
+              <p id="admin-funnel-signups" class="mt-1 text-xl font-extrabold text-slate-900">0</p>
+              <p class="text-[10px] text-slate-500">claimed shops</p>
+            </div>
+            <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-emerald-700">Tier 1 Verified</p>
+              <p id="admin-funnel-verified" class="mt-1 text-xl font-extrabold text-emerald-900">0</p>
+            </div>
+            <div class="rounded-xl border border-blue-200 bg-blue-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-blue-700">Leads (30d)</p>
+              <p id="admin-funnel-leads" class="mt-1 text-xl font-extrabold text-blue-900">0</p>
+              <p class="text-[10px] text-blue-700"><span id="admin-funnel-missed">0</span> missed</p>
+            </div>
+            <div class="rounded-xl border border-amber-200 bg-amber-50 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-amber-700">Paid Upgrades</p>
+              <p id="admin-funnel-paid" class="mt-1 text-xl font-extrabold text-amber-900">0</p>
+              <p class="text-[10px] text-amber-700"><span id="admin-funnel-top">0</span> ★ Top Verified</p>
+            </div>
+            <div class="rounded-xl border border-slate-900 bg-slate-900 p-3">
+              <p class="text-[10px] font-bold uppercase tracking-wide text-slate-300">MRR</p>
+              <p id="admin-funnel-mrr" class="mt-1 text-xl font-extrabold text-white">₦0</p>
+              <p class="text-[10px] text-slate-400">recurring</p>
+            </div>
+          </div>
+        </section>
+
+        <div class="rounded-2xl border border-blue-200 bg-blue-50 p-4">
+          <h2 id="admin-control-center-title" class="text-lg font-extrabold text-slate-900">Admin Control Center</h2>
+          <p class="mt-1 text-xs text-slate-600">Manage free claims, admin verification and trust reports.</p>
+        </div>
+
+        <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">One-Tap Badge Activation &amp; Renewal</h3>
+              <p class="mt-1 text-xs text-slate-500">Activate a 30-day badge or revoke an active badge.</p>
+            </div>
+            <input id="admin-business-search" type="search" placeholder="Search business, city, or category" aria-label="Search registered businesses" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs sm:max-w-xs" />
+          </div>
+          <div id="admin-businesses" class="mt-3 space-y-2" aria-live="polite">
+            <p class="text-xs text-slate-500">Loading registered businesses...</p>
+          </div>
+        </section>
+
+        <section class="rounded-2xl border border-red-200 bg-white p-4 shadow-sm">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">Trust Flags · Reported Listings</h3>
+              <p class="mt-1 text-xs text-slate-500">Buyers can flag suspicious vendors directly from a business profile.</p>
+            </div>
+          </div>
+          <div id="admin-listing-reports" class="mt-3 space-y-2" aria-live="polite">
+            <p class="text-xs text-slate-500">Loading listing reports...</p>
+          </div>
+        </section>
+
+        <section class="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">Vendor WhatsApp Reminder Queue</h3>
+              <p class="mt-1 text-xs text-slate-500">Badge renewal, expiry, proof-of-demand upsell, and verified buyer lead messages queued by the engine.</p>
+            </div>
+          </div>
+          <div id="admin-notification-queue" class="mt-3 space-y-2" aria-live="polite">
+            <p class="text-xs text-slate-500">Loading vendor reminders...</p>
+          </div>
+        </section>
+
+        <section class="rounded-2xl border border-blue-200 bg-white p-4 shadow-sm">
+          <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">Claim Requests · Approve &amp; Verify</h3>
+              <p class="mt-1 text-xs text-slate-500">Free claims and badge requests from owners. One click attaches the listing to the claimant and turns on the 30-day verified badge.</p>
+            </div>
+            <button type="button" onclick="renderAdminClaimRequests()" class="rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Refresh</button>
+          </div>
+          <div id="admin-claim-requests" class="mt-3 space-y-2" aria-live="polite">
+            <p class="text-xs text-slate-500">Loading claim requests...</p>
+          </div>
+        </section>
+
+        <section id="admin-seed-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h3 class="text-sm font-extrabold text-slate-900">Bulk CSV Seeding</h3>
+              <p class="mt-1 text-xs text-slate-500">Upload a spreadsheet of shops and generate one-click &ldquo;Claim Your Shop&rdquo; invitations. Imported shops are free, unverified listings with a valid mobile number.</p>
+              <p class="mt-1 text-[11px] text-slate-400">Columns: name, category, city, state, country, phone, whatsapp, address, description. Up to 300 rows per upload.</p>
+            </div>
+            <button type="button" onclick="downloadSeedCsvTemplate()" class="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700">Download CSV template</button>
+          </div>
+          <label for="admin-seed-file" class="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs font-bold text-slate-600">
+            <span>Choose a .csv file</span>
+            <span class="rounded-lg bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 border border-slate-300">Browse</span>
+            <input id="admin-seed-file" type="file" accept=".csv,text/csv" class="sr-only" onchange="handleSeedCsvFile(event)" />
+          </label>
+          <p id="admin-seed-summary" class="mt-2 text-[11px] font-semibold text-slate-500" aria-live="polite"></p>
+          <div id="admin-seed-preview" aria-live="polite"></div>
+          <div class="mt-3 flex flex-wrap items-center gap-2">
+            <button id="admin-seed-import" type="button" onclick="importSeedCsv()" disabled class="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white disabled:opacity-50">Import 0 shops free</button>
+            <span class="text-[11px] text-slate-400">No payment, no badge and no owner attached — every shop still claims and verifies for free.</span>
+          </div>
+          <div id="admin-seed-feedback" class="mt-2 hidden" aria-live="polite"></div>
+          <div id="admin-seed-results" class="mt-3"></div>
+        </section>
+
+        <section id="admin-outreach-panel" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p class="text-xs text-slate-500">Loading outreach queue...</p>
+        </section>
+      </section>
   </main>
 
   <section id="view-review" class="hidden mx-auto max-w-xl px-4 py-12">
@@ -2010,7 +2192,7 @@
         <ol class="list-decimal space-y-2 pl-5 text-sm leading-relaxed">
           <li><strong>Claim This Business</strong> from the listing, then submit your name, role and WhatsApp number for admin review.</li>
           <li>Complete the profile with your shop address, hours and public social links.</li>
-          <li>Optionally complete the <strong>17+ NIN identity check</strong> to unlock product posting.</li>
+          <li>Post products straight away once the shop is claimed — no NIN, no selfie, no waiting. Identity is only checked when you withdraw escrow money to your bank.</li>
           <li>Open <strong>My Dashboard</strong> to post products with photos, price, condition, category and description.</li>
           <li>Request the <strong>free Verified badge</strong> by adding CAC details or a live shop photo/video. An admin approves or rejects it.</li>
         </ol>
@@ -2020,7 +2202,7 @@
         <h3 class="text-base font-extrabold text-slate-900">Trust &amp; Anti-Fraud Rules</h3>
         <ul class="space-y-2 text-sm leading-relaxed">
           <li><strong>17+ age rule:</strong> sellers below 17 are rejected immediately.</li>
-          <li><strong>One NIN, one account:</strong> NINs are hashed, fake patterns are blocked, and a NIN cannot be reused on another account.</li>
+          <li><strong>One identity, one payout account:</strong> the NIN and selfie you give at your first withdrawal must match the bank account name, and only the hash of the NIN is stored.</li>
           <li><strong>Admin verification:</strong> the Verified badge is granted only after an admin checks CAC details, a live shop photo/video, an address or a social handle.</li>
           <li><strong>Off-platform payment requests:</strong> “pay outside”, Telegram links, external URLs and phone numbers typed into product descriptions are blocked by moderation.</li>
           <li><strong>Report listing</strong> flags suspicious accounts. Three unique reports in seven days can automatically suspend a business and hide its products.</li>
@@ -2067,8 +2249,8 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=93"></script>
-  <script type="module" src="/marketplace.js?v=2"></script>
+<script type="module" src="/owner.js?v=98"></script>
+  <script type="module" src="/marketplace.js?v=3"></script>
   
   
 <!-- STICKY 5-TAB BOTTOM NAVIGATION -->

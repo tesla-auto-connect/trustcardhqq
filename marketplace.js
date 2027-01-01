@@ -136,6 +136,10 @@ async function escrow(action, payload = {}) {
 // a token, so the home page and the storefronts stay crawlable and fast.
 const PUBLIC_ACTIONS = new Set(["listProducts", "getProduct", "listVendorProducts"]);
 
+// owner.js owns the directory and the bank/identity forms, so it needs the same
+// signed gateway call rather than a second copy of the auth plumbing.
+window.escrowCall = escrow;
+
 function needsAuth(action) {
   return !PUBLIC_ACTIONS.has(action);
 }
@@ -227,6 +231,34 @@ function productCard(product) {
       <p class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-emerald-700">🛡️ Escrow</p>
     </div>
   </a>`;
+}
+
+// The escrow band: one sentence, one shield, one tone. Paid orders use the
+// green hold band, disputes the amber one and closed orders the muted one.
+function escrowStrip(message, detail = "", tone = "hold") {
+  const icon = tone === "warn"
+    ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l9 16H3z"/><path d="M12 9v5M12 17h.01"/></svg>'
+    : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/><path d="M9 12l2 2 4-4"/></svg>';
+  return `<div class="sf-escrow-strip${tone === "warn" ? " sf-escrow-strip--warn" : tone === "muted" ? " sf-escrow-strip--muted" : ""}">${icon}<span>${escapeHtml(message)}${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></div>`;
+}
+
+// One line that answers "where is my money?" on every order state.
+function orderEscrowStrip(order) {
+  const held = money(order.total);
+  switch (String(order.status || "")) {
+    case "FUNDS_HELD_IN_ESCROW":
+      return escrowStrip(`${held} is held in escrow by Swift Find.`, "The vendor is paid only after you confirm the item.");
+    case "DISPATCHED_IN_TRANSIT":
+      return escrowStrip(`${held} is still held. Inspect the item, then release it.`, "Compare the goods with the pre-shipment photos before you release.");
+    case "COMPLETED_RELEASED":
+      return escrowStrip(`${held} was released to the vendor.`, `Released ${order.releasedAt ? timeAgo(order.releasedAt) : "after your confirmation"}.`, "muted");
+    case "DISPUTED":
+      return escrowStrip(`${held} is frozen while Swift Find reviews your dispute.`, "An admin releases the vendor or refunds you, never the other way around.", "warn");
+    case "REFUNDED":
+      return escrowStrip(`${held} was refunded to you.`, "The vendor was not paid.", "muted");
+    default:
+      return escrowStrip(`${held} is tracked by Swift Find escrow.`);
+  }
 }
 
 function emptyListings(message) {
@@ -385,6 +417,7 @@ async function renderProduct(productId) {
           <p class="text-xs font-extrabold text-emerald-900">🛡️ Protected by SwiftFind Escrow</p>
           <p class="mt-1 text-[11px] font-semibold text-emerald-800">Your payment is held until you receive the item and confirm it matches the seller's dispatch photos.</p>
         </div>
+        ${window.renderBusinessBanner ? window.renderBusinessBanner({ ...vendor, name: vendor.name || "SwiftFind vendor", category: product.category || vendor.category, hub: place }, { variant: "card" }) : ""}
         <a href="/vendor/${encodeURIComponent(vendor.id || "")}" class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 transition hover:border-emerald-300">
           <span class="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 text-xs font-extrabold text-white">${escapeHtml((vendor.name || "SF").slice(0, 2).toUpperCase())}</span>
           <span class="min-w-0">
@@ -452,9 +485,21 @@ async function renderVendor(vendorId) {
     const vendor = products[0]?.vendor || {};
     const name = vendor.name || "SwiftFind vendor";
     document.title = `${name} | SwiftFind HQ`;
+    // The storefront banner is the same generated brand banner the directory
+    // card uses, so a shop looks identical everywhere it appears.
+    const shop = {
+      ...vendor,
+      name,
+      category: vendor.category || products[0]?.category || "Escrow storefront",
+      hub: vendor.hub || [vendor.city, vendor.state].filter(Boolean).join(", ")
+    };
+    const banner = window.renderBusinessBanner
+      ? window.renderBusinessBanner(shop, { variant: "profile" })
+      : "";
     body.innerHTML = `
-      <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div class="flex flex-wrap items-center gap-3">
+      <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        ${banner}
+        <div class="flex flex-wrap items-center gap-3 p-4">
           <span class="flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-900 text-base font-extrabold text-white">${escapeHtml(name.slice(0, 2).toUpperCase())}</span>
           <div class="min-w-0">
             <h1 id="vendor-page-title" class="text-lg font-extrabold text-slate-900">${escapeHtml(name)}</h1>
@@ -462,11 +507,12 @@ async function renderVendor(vendorId) {
           </div>
           ${vendor.verified ? `<span class="ml-auto rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-extrabold uppercase text-amber-800">★ Verified</span>` : ""}
         </div>
-        <p class="mt-3 text-[11px] font-semibold text-slate-500">${products.length} active item${products.length === 1 ? "" : "s"} · every purchase is escrow protected. Contact details are shared inside the order page, never before.</p>
+        <p class="px-4 pb-4 text-[11px] font-semibold text-slate-500">${products.length} active item${products.length === 1 ? "" : "s"} · every purchase is escrow protected. Contact details are shared inside the order page, never before.</p>
       </div>
       <div class="mt-4 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
         ${products.length ? products.map(productCard).join("") : emptyListings("This storefront has no active items right now.")}
-      </div>`;
+      </div>
+      <button type="button" onclick="chatWithBusiness('${escapeHtml(vendorId)}')" class="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl border-2 border-emerald-600 bg-white px-4 py-3 text-sm font-extrabold text-emerald-800">💬 Chat with this seller in escrow</button>`;
   } catch (error) {
     body.innerHTML = notice(error.message, "error");
   }
@@ -563,8 +609,14 @@ async function renderChat(chatId) {
         </li>`).join("")
       : `<li class="py-6 text-center text-[11px] font-semibold text-slate-500">No messages yet. Ask about the item — keep the payment on SwiftFind.</li>`;
     body.dataset.chatId = chatId;
+    const shopChatCard = product || !chat.vendorId
+      ? ""
+      : `<div class="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+          ${window.renderBusinessBanner ? window.renderBusinessBanner({ name: chat.vendorName, hub: chat.vendorHub || "" }, { variant: "card" }) : ""}
+          <a href="/vendor/${encodeURIComponent(chat.vendorId)}" class="mt-2 flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-xs font-extrabold text-white">🛡️ Shop this seller's escrow listings</a>
+        </div>`;
     body.innerHTML = `
-      ${chatProductCard(product, order)}
+      ${chatProductCard(product, order)}${shopChatCard}
       <div class="mt-3 rounded-2xl border border-amber-200 bg-amber-50 p-3">
         <p class="text-[11px] font-extrabold uppercase tracking-wide text-amber-800">Safety notice</p>
         <p class="mt-1 text-[11px] font-semibold text-amber-900">Never share phone numbers, bank details or pay outside escrow before an order is funded. Messages containing contact details are blocked automatically. ${canShareContact ? "This order is funded, so the vendor's number is available on the order page." : ""}</p>
@@ -634,7 +686,8 @@ async function renderCheckout(productId) {
   const total = price + fee;
   document.title = `Escrow checkout · ${product.title} | SwiftFind HQ`;
   body.innerHTML = `
-    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+    ${escrowStrip("Your money is held by Swift Find, not the seller.", "Nothing is released until you confirm the item matches the dispatch photos.")}
+    <div class="mt-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
       <div class="flex items-center gap-3">
         ${product.image ? `<img src="${escapeHtml(product.image)}" alt="" class="h-16 w-16 rounded-xl object-cover" />` : ""}
         <div class="min-w-0">
@@ -818,6 +871,7 @@ async function renderOrder(orderId) {
         <h1 id="order-title" class="text-lg font-extrabold text-slate-900">Order ${escapeHtml(String(order.id).slice(-6).toUpperCase())}</h1>
         ${statusPill(order.status)}
       </div>
+      <div class="mt-3">${orderEscrowStrip(order)}</div>
       <div class="mt-3 flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
         ${order.productImage ? `<img src="${escapeHtml(order.productImage)}" alt="" class="h-16 w-16 rounded-xl object-cover" />` : ""}
         <div class="min-w-0 flex-1">
@@ -1117,8 +1171,8 @@ function adminOrderCard(order) {
     </div>
     <footer class="mt-2 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2">
       <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">${money(order.total)} · fee ${money(order.fee)}</p>
-      ${open ? `<button type="button" onclick="adminResolveOrder('${escapeHtml(order.id)}', 'release')" class="ml-auto rounded-xl bg-emerald-600 px-3 py-2 text-[10px] font-extrabold text-white">Release funds to vendor</button>
-      <button type="button" onclick="adminResolveOrder('${escapeHtml(order.id)}', 'refund')" class="rounded-xl border border-rose-300 bg-white px-3 py-2 text-[10px] font-extrabold text-rose-700">Refund buyer</button>` : `<span class="ml-auto text-[10px] font-semibold text-slate-500">Closed</span>`}
+      ${open ? `<button type="button" onclick="adminResolveOrder('${escapeHtml(order.id)}', 'release', this)" class="ml-auto rounded-xl bg-emerald-600 px-3 py-2 text-[10px] font-extrabold text-white">Release funds to vendor</button>
+      <button type="button" onclick="adminResolveOrder('${escapeHtml(order.id)}', 'refund', this)" class="rounded-xl border border-rose-300 bg-white px-3 py-2 text-[10px] font-extrabold text-rose-700">Refund buyer</button>` : `<span class="ml-auto text-[10px] font-semibold text-slate-500">Closed</span>`}
     </footer>
   </article>`;
 }
@@ -1131,6 +1185,9 @@ async function renderAdmin() {
     return;
   }
   body.innerHTML = spinner("Loading escrow totals…");
+  // The platform directory totals only exist on this page, never on a vendor
+  // dashboard, so the admin mounts that panel after the escrow totals.
+  window.mountAdminControlCenter?.();
   try {
     const { totals = {}, orders = [] } = await escrow("adminOverview");
     const cards = [
@@ -1161,15 +1218,31 @@ async function renderAdmin() {
   }
 }
 
-window.adminResolveOrder = async (orderId, action) => {
+// Both admin outcomes move real money, so the button arms itself once and the
+// second tap confirms. No native dialog: it is dismissed by automation.
+const armedAdminActions = new Set();
+window.adminResolveOrder = async (orderId, action, button) => {
+  const key = `${orderId}:${action}`;
   const label = action === "release" ? "release the funds to the vendor" : "refund the buyer";
-  if (!window.confirm(`Are you sure you want to ${label}?`)) return;
+  if (!armedAdminActions.has(key)) {
+    armedAdminActions.add(key);
+    if (button) button.textContent = "Tap again to confirm";
+    toast("Confirm the payout", `Tap the same button again to ${label}.`, "info");
+    window.setTimeout(() => {
+      armedAdminActions.delete(key);
+      if (button) button.textContent = action === "release" ? "Release funds to vendor" : "Refund buyer";
+    }, 8000);
+    return;
+  }
+  armedAdminActions.delete(key);
+  if (button) button.disabled = true;
   try {
     await escrow("adminResolve", { orderId, action });
     toast("Order updated", action === "release" ? "Funds released to the vendor." : "Buyer refunded.");
     await renderAdmin();
   } catch (error) {
     toast("Could not update the order", error.message, "error");
+    if (button) button.disabled = false;
   }
 };
 
@@ -1180,17 +1253,20 @@ window.adminResolveOrder = async (orderId, action) => {
 window.refreshVendorWallet = async () => {
   if (!state.user) return;
   try {
-    const { wallet = {}, payoutAccount = null } = await escrow("wallet");
+    const { wallet = {}, payoutAccount = null, identity = null } = await escrow("wallet");
     state.wallet = wallet;
     if (el("wallet-pending")) el("wallet-pending").textContent = money(wallet.pending);
     if (el("wallet-available")) el("wallet-available").textContent = money(wallet.available);
     if (el("wallet-disputed")) el("wallet-disputed").textContent = money(wallet.disputed);
     if (el("wallet-withdrawn")) el("wallet-withdrawn").textContent = money(wallet.withdrawn);
+    if (el("overview-pending")) el("overview-pending").textContent = money(wallet.pending);
+    if (el("overview-available")) el("overview-available").textContent = money(wallet.available);
     if (payoutAccount) {
       if (el("payout-bank")) el("payout-bank").value = payoutAccount.bankName || "";
       if (el("payout-account-number")) el("payout-account-number").value = payoutAccount.accountNumber || "";
       if (el("payout-account-name")) el("payout-account-name").value = payoutAccount.accountName || "";
     }
+    paintWithdrawalIdentity(identity);
   } catch (error) {
     console.warn("Could not load the escrow wallet:", error?.message || error);
   }
@@ -1210,6 +1286,23 @@ window.refreshVendorWallet = async () => {
   }
 };
 
+// The identity panel only needs to answer one question: can this seller withdraw?
+function paintWithdrawalIdentity(identity) {
+  const verified = identity?.verified === true;
+  const badge = el("kyc-status-badge");
+  if (badge) {
+    badge.textContent = verified ? "Verified" : "Not verified";
+    badge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${verified ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`;
+  }
+  const copy = el("kyc-status-copy");
+  if (copy && verified) {
+    copy.textContent = `Identity verified${identity.fullName ? ` for ${identity.fullName}` : ""}${identity.ninLast4 ? ` · NIN ending ${identity.ninLast4}` : ""}. Withdrawals are unlocked.`;
+  }
+  const form = el("kyc-form");
+  if (form && verified) form.classList.add("hidden");
+  if (form && !verified) form.classList.remove("hidden");
+}
+
 window.savePayoutAccount = async () => {
   const bankName = el("payout-bank")?.value.trim() || "";
   const accountNumber = el("payout-account-number")?.value.trim() || "";
@@ -1225,14 +1318,30 @@ window.savePayoutAccount = async () => {
   }
 };
 
+// Moving money out of escrow takes two deliberate taps: a native confirm() is
+// dismissed by automation and by some in-app browsers, which made the button
+// look broken. The gateway is the real gate, including the identity check.
+let withdrawalArmed = false;
 window.requestWithdrawal = async () => {
   const available = Number(state.wallet?.available || 0);
+  const status = el("payout-status");
+  const button = el("withdraw-button");
   if (!(available > 0)) {
     toast("Nothing to withdraw", "Released escrow funds appear here first.", "error");
     return false;
   }
-  if (!window.confirm(`Request a withdrawal of ${money(available)}?`)) return false;
-  const status = el("payout-status");
+  if (!withdrawalArmed) {
+    withdrawalArmed = true;
+    if (button) button.textContent = `Tap again to withdraw ${money(available)}`;
+    if (status) status.textContent = "Identity and bank account are checked when you confirm.";
+    window.setTimeout(() => {
+      withdrawalArmed = false;
+      if (button) button.textContent = "Withdraw available balance";
+    }, 8000);
+    return false;
+  }
+  withdrawalArmed = false;
+  if (button) button.textContent = "Withdraw available balance";
   if (status) status.textContent = "Requesting withdrawal…";
   try {
     await escrow("requestWithdrawal", { amount: available });
@@ -1241,6 +1350,10 @@ window.requestWithdrawal = async () => {
     await window.refreshVendorWallet();
   } catch (error) {
     if (status) status.textContent = error.message;
+    // The identity gate is the one failure with an obvious next step.
+    if (/verify your identity|save the bank account/i.test(error.message || "")) {
+      window.goToDashboard?.("wallet");
+    }
   }
   return false;
 };

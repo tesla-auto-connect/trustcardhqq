@@ -207,6 +207,10 @@ declare
   v_notes jsonb;
   v_unread_chats int := 0;
   v_paid_statuses text[] := array['FUNDS_HELD_IN_ESCROW', 'DISPATCHED_IN_TRANSIT', 'COMPLETED_RELEASED', 'DISPUTED', 'REFUNDED'];
+  v_nin text;
+  v_full_name text;
+  v_payout_name text;
+  v_identity jsonb;
 begin
   if v_action not in ('listProducts', 'getProduct', 'listVendorProducts') then
     select a.uid, a.email, a.is_admin into v_uid, v_email, v_admin
@@ -284,6 +288,47 @@ begin
           'buyerEmail', v_email,
           'sellerUid', v_seller,
           'vendorId', coalesce(v_product->>'business_id', ''),
+          'vendorName', coalesce(nullif(v_business->>'name', ''), 'Vendor'),
+          'unread', jsonb_build_object('buyer', 0, 'seller', 0),
+          'updatedAt', now()
+        ),
+        now(), now(), now()
+      )
+      on conflict (id) do update set updated_at = now();
+      return jsonb_build_object('chatId', v_chat_id);
+    end if;
+
+    -- A shop without a product still needs a protected thread, otherwise the
+    -- only way to reach it would be the seller's public phone number.
+    if v_action = 'startBusinessChat' then
+      select b.data || jsonb_build_object('id', b.id) into v_business
+      from public.businesses b
+      where b.id = coalesce(v_payload->>'businessId', '')
+         or lower(coalesce(b.data->>'slug', '')) = lower(coalesce(v_payload->>'businessId', ''))
+      limit 1;
+      if v_business is null then
+        raise exception 'That shop is no longer listed.';
+      end if;
+      v_seller := coalesce(nullif(v_business->>'ownerUid', ''), nullif(v_business->>'owner_uid', ''), '');
+      if v_seller = '' then
+        raise exception 'This shop has not signed in to answer messages yet.';
+      end if;
+      if v_seller = v_uid then
+        raise exception 'This is your own shop.';
+      end if;
+      v_chat_id := 'chat_biz_' || (v_business->>'id') || '_' || v_uid;
+      insert into public.chats (id, data, created_at, updated_at, last_message_at)
+      values (
+        v_chat_id,
+        jsonb_build_object(
+          'productId', '',
+          'productTitle', coalesce(nullif(v_business->>'name', ''), 'Shop'),
+          'productPrice', 0,
+          'productImage', '',
+          'buyerUid', v_uid,
+          'buyerEmail', v_email,
+          'sellerUid', v_seller,
+          'vendorId', v_business->>'id',
           'vendorName', coalesce(nullif(v_business->>'name', ''), 'Vendor'),
           'unread', jsonb_build_object('buyer', 0, 'seller', 0),
           'updatedAt', now()
@@ -691,8 +736,85 @@ begin
             'accountNumber', a.account_number,
             'accountName', a.account_name
           ) from public.vendor_payout_accounts a where a.uid = v_uid
+        ),
+        'identity', (
+          select jsonb_build_object(
+            'verified', coalesce(k.data->>'kyc_status', '') = 'verified',
+            'fullName', coalesce(k.data->>'verified_full_name', ''),
+            'ninLast4', coalesce(k.data->>'nin_last4', '')
+          ) from public.seller_kyc k where k.id = v_uid
         )
       );
+    end if;
+
+    -- Seller identity is checked once, at the moment money leaves escrow, so a
+    -- shop can list products with no NIN friction but cannot withdraw to an
+    -- account it has not proved it owns.
+    if v_action = 'submitWithdrawalIdentity' then
+      v_nin := regexp_replace(coalesce(v_payload->>'nin', ''), '\D', '', 'g');
+      v_full_name := btrim(regexp_replace(coalesce(v_payload->>'fullName', ''), '\s+', ' ', 'g'));
+      if v_nin !~ '^[1-9][0-9]{10}$' then
+        raise exception 'Enter a valid 11-digit NIN.';
+      end if;
+      if length(v_full_name) < 5 or position(' ' in v_full_name) = 0 then
+        raise exception 'Enter your full legal name as it appears on your NIN.';
+      end if;
+      select a.account_name into v_payout_name
+      from public.vendor_payout_accounts a where a.uid = v_uid;
+      if coalesce(v_payout_name, '') = '' then
+        raise exception 'Save your bank account first, then verify the name on it.';
+      end if;
+      -- The names must agree token for token, ignoring case and order ("Obi
+      -- Adaeze" == "ADAEZE OBI"), or the withdrawal is going to someone other
+      -- than the verified seller. Mirrors namesMatch() in functions/lib/kyc.js.
+      if (
+        select coalesce(string_agg(tok, ' ' order by tok), '')
+        from regexp_split_to_table(lower(v_payout_name), '\s+') tok
+        where tok <> ''
+      ) <> (
+        select coalesce(string_agg(tok, ' ' order by tok), '')
+        from regexp_split_to_table(lower(v_full_name), '\s+') tok
+        where tok <> ''
+      ) then
+        raise exception 'The name on your bank account must match your NIN name (%).', v_payout_name;
+      end if;
+      -- One identity, one account: a hashed NIN cannot back two sellers.
+      if exists (
+        select 1 from public.seller_kyc k
+        where k.id <> v_uid
+          and coalesce(k.data->>'nin_hash', '') = encode(extensions.digest('swiftfind-spark-v1:' || v_nin, 'sha256'), 'hex')
+      ) then
+        raise exception 'This NIN is already verified on another account.';
+      end if;
+      if left(coalesce(v_payload->>'selfie', ''), 11) <> 'data:image/' then
+        raise exception 'Upload a live selfie.';
+      end if;
+      if left(coalesce(v_payload->>'ninSlip', ''), 11) <> 'data:image/' then
+        raise exception 'Upload a photo of your NIN slip or government ID.';
+      end if;
+      if length(coalesce(v_payload->>'selfie', '')) > 1200000 or length(coalesce(v_payload->>'ninSlip', '')) > 1200000 then
+        raise exception 'Each identity photo must be under 1 MB after compression.';
+      end if;
+      v_identity := jsonb_build_object(
+        'uid', v_uid,
+        'status', 'verified',
+        'kyc_status', 'verified',
+        'verified_full_name', v_full_name,
+        'nin_hash', encode(extensions.digest('swiftfind-spark-v1:' || v_nin, 'sha256'), 'hex'),
+        'nin_last4', right(v_nin, 4),
+        'nin_pattern_ok', true,
+        'selfie_data_url', v_payload->>'selfie',
+        'nin_slip_data_url', v_payload->>'ninSlip',
+        'verification_method', 'escrow_withdrawal_gate',
+        'kyc_verified_at', now(),
+        'updatedAt', now()
+      );
+      insert into public.seller_kyc (id, data, created_at, updated_at)
+      values (v_uid, v_identity, now(), now())
+      on conflict (id) do update
+        set data = public.seller_kyc.data || excluded.data,
+            updated_at = now();
+      return jsonb_build_object('ok', true, 'fullName', v_full_name, 'ninLast4', right(v_nin, 4));
     end if;
 
     if v_action = 'savePayoutAccount' then
@@ -732,6 +854,14 @@ begin
       end if;
       if v_amount > v_available then
         raise exception 'That is more than your available balance.';
+      end if;
+      select k.data into v_identity from public.seller_kyc k where k.id = v_uid;
+      if coalesce(v_identity->>'kyc_status', '') <> 'verified' then
+        raise exception 'Verify your identity (NIN, name and selfie) before withdrawing to a bank account.';
+      end if;
+      select a.account_name into v_payout_name from public.vendor_payout_accounts a where a.uid = v_uid;
+      if coalesce(v_payout_name, '') = '' then
+        raise exception 'Save the bank account you want to withdraw to first.';
       end if;
       insert into public.payout_requests (id, uid, amount, status, created_at, data)
       values ('pay_' || replace(gen_random_uuid()::text, '-', ''), v_uid, v_amount, 'requested', now(), '{}'::jsonb);

@@ -171,11 +171,13 @@ test("cards use a single-column mobile list inside a clean white container", () 
   const card = cardSource();
   assert.match(index, /id="directory-grid" class="shops-grid"\s*>/, "the list grid is the shops-grid");
   assert.match(index, /\.shops-grid \{\s*display: grid;\s*grid-template-columns: 1fr;\s*gap: 14px;/, "one column of full-width cards");
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/, "white rounded container");
-  // The storefront photo and the trust ledger moved into the detail sheet, so
-  // the list row stays a clean text card with a single action button.
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-0/, "white rounded container with a full-bleed banner");
+  // Every listing gets the generated brand banner, so no shop depends on an
+  // owner uploading artwork, and the old gradient placeholder is gone.
+  assert.match(card, /renderBusinessBanner\(b, \{ variant: isProfileRoute \? "profile" : "card" \}\)/, "the card paints the auto-generated banner");
+  assert.match(card, /<div class="px-\[18px\] pt-3">/, "the card body keeps the 18px gutter");
   assert.doesNotMatch(card, /sf-banner-pattern/, "no gradient placeholder banner");
-  assert.doesNotMatch(card, /aspect-\[16\/10\]/, "no cover photo on the list row");
+  assert.doesNotMatch(card, /aspect-\[16\/10\]/, "no owner cover photo on the list row");
   const sheet = read("owner.js").slice(
     read("owner.js").indexOf("window.openShopDetailModal = async (businessId) => {"),
     read("owner.js").indexOf("window.closeShopDetailModal = () => {")
@@ -193,17 +195,20 @@ test("the badge emblem is a white square with tone-matched icon and initials", (
   assert.match(index, /\.sf-emblem-badge span \{ font-size: 11px; font-weight: 900;/);
 });
 
-test("card actions are one full-width button that keeps its tracking hooks", () => {
+test("card actions are the escrow pair: chat in-app, then pay into escrow", () => {
   const index = read("index.html");
   assert.match(index, /\.sf-card-cta \{[\s\S]*?width: 100%;[\s\S]*?height: 44px;[\s\S]*?border-radius: 8px;/);
   const card = cardSource();
-  assert.match(card, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  assert.match(card, /const contactAction = escrowCardActions\(b\);/);
   const ownerSource = read("owner.js");
-  const action = ownerSource.slice(ownerSource.indexOf("function listingContactActionHtml("), ownerSource.indexOf("// --- Module 5: seller inventory"));
-  assert.match(action, /data-listing-channel="whatsapp"[\s\S]*?data-engagement-type="whatsapp_click"/);
-  assert.match(action, /data-listing-channel="call"[\s\S]*?data-engagement-type="call_click"/);
-  assert.match(action, /sf-card-cta--whatsapp[\s\S]*?Chat on WhatsApp/);
-  assert.match(action, /sf-card-cta--call[\s\S]*?Call Business/);
+  const action = ownerSource.slice(ownerSource.indexOf("function escrowCardActions("), ownerSource.indexOf("window.chatWithBusiness ="));
+  assert.match(action, /data-chat-business=/, "the card starts an in-platform escrow chat");
+  assert.match(action, /data-escrow-business=/, "the card opens the escrow storefront");
+  assert.match(ownerSource.slice(ownerSource.indexOf("window.chatWithBusiness =")), /escrowCall\?\.\("startBusinessChat"/, "chat goes through the escrow gateway, not WhatsApp");
+  assert.match(action, /data-escrow-business=/, "the buy button carries the business id");
+  assert.match(ownerSource.slice(ownerSource.indexOf("window.buyFromBusiness")), /`\/vendor\/\$\{encodeURIComponent\(target\)\}`/, "buy opens the escrow storefront");
+  // The seller's public number stays in the detail sheet, never on the card.
+  assert.doesNotMatch(card, /listingWhatsAppUrl|wa\.me|listingTelUrl/, "no seller number on a directory card");
   assert.doesNotMatch(card, /sf-card-cta--map|View on Map/, "map-only listings are gone");
   // Claim, support and report are one tap away inside the sheet.
   const owner = read("owner.js");

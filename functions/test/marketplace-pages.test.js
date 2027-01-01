@@ -149,8 +149,11 @@ test("the dashboard wallet, notifications and admin console are reachable pages"
 test("/login and /register are real routes that reuse the auth view", () => {
   assert.match(owner, /if \(authPath === "\/login" \|\| authPath === "\/register"\) \{/);
   assert.match(owner, /window\.openAuth\?\.\(authPath === "\/register"\)/);
-  assert.match(owner, /if \(authPath === "\/dashboard"\) \{/);
-  assert.match(owner, /window\.goToDashboard = \(\) => \{/);
+  // /dashboard and its five sections are one route family, so a vendor can
+  // bookmark /dashboard/wallet and land on that panel.
+  assert.match(owner, /authPath === "\/dashboard" \|\| \/\^\\\/dashboard\\\/\[a-z-\]\+\$\/\.test\(authPath\)/);
+  assert.match(owner, /window\.goToDashboard = \(section = "overview"\) => \{/);
+  assert.match(owner, /window\.applyDashboardSection = /);
 });
 
 test("every inline handler a marketplace page renders is defined", () => {

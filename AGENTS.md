@@ -456,6 +456,15 @@ Firebase web SDK config already embedded in `owner.js`.
   hub, then calls `handleDirectoryFilterChange()`, so a flag tap is the same
   route as the location picker (`/country/<slug>`), and
   `syncFooterCountryFlags()` marks the active badge with `aria-pressed`.
+- `initializeDirectoryRouting()` runs twice: once at module load and again
+  from `DOMContentLoaded`. The first pass happens before `window.showView`,
+  `window.applyDashboardSection` and `window.openAuth` are assigned at the
+  bottom of `owner.js`, so every window call inside the router is optional
+  (`window.showView?.(...)`). A hard call there throws during module evaluation
+  and kills the rest of the file — the directory never renders and
+  `/dashboard/<section>` silently falls back to the homepage.
+  `DASHBOARD_SECTIONS` / `DASHBOARD_SECTION_TITLES` are read by that first pass,
+  so they are declared above the boot call. `spa-routing.test.js` asserts both.
 - The unscoped homepage feed is a pan-African mix, not an alphabetical one.
   `fetchBusinessPage()` with no search, country, state, city or category delegates
   to `fetchMixedBusinessPage()`, which counts Nigeria and `country != Nigeria`,

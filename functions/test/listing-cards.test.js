@@ -45,8 +45,13 @@ test("listing cards share one height, lift on hover and keep 44px tap targets", 
   assert.doesNotMatch(index, /sf-card-cta--map/, "there is no map button");
 
   const card = cardSource();
-  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-\[18px\]/);
+  // The banner is full-bleed, so the padding moved from the article to the body
+  // and the generated family palette replaces the old single accent.
+  assert.match(card, /class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-\[#E2E8F0\] bg-white p-0/);
+  assert.match(card, /<div class="px-\[18px\] pt-3">/, "the text keeps the 18px gutter");
   assert.match(card, /mt-auto pt-3/, "the action button sits at the bottom of every card");
+  assert.match(index, /\.sf-card-cta--chat \{/, "the quiet chat action is styled");
+  assert.match(index, /\.sf-card-cta--escrow \{/, "the escrow action is the loud one");
 });
 
 test("the card is a clean text row: name, category · city, description, rating", () => {
@@ -73,10 +78,13 @@ test("only a verified shop gets the mint pill; unverified shops carry no badge",
   assert.match(card, /<div class="flex items-start justify-between gap-2">[\s\S]*?\$\{verifiedPill\}[\s\S]*?<\/div>/);
 });
 
-test("the contact button is exactly WhatsApp or Call, and nothing else", () => {
+test("the card sells through escrow while the sheet keeps the direct contact action", () => {
   const card = cardSource();
   const owner = read("owner.js");
-  assert.match(card, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  // Escrow first on the card; the WhatsApp/Call action is still the shared one
+  // everywhere else, so it lives on in listingContactActionHtml.
+  assert.match(card, /const contactAction = escrowCardActions\(b\);/);
+  assert.doesNotMatch(card, /listingWhatsAppUrl|wa\.me/, "a card never exposes the seller's number");
   const actionStart = owner.indexOf("function listingContactActionHtml(");
   const action = owner.slice(actionStart, owner.indexOf("\n}\n", actionStart) + 3);
   assert.match(action, /const whatsappHref = presetHref \|\| listingWhatsAppUrl\(business\);/);

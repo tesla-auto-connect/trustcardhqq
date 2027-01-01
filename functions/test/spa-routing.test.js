@@ -38,6 +38,19 @@ test("owner.js restores ?route= before it parses the directory route", () => {
   assert.match(restore, /requested\.startsWith\("\/"\) && !requested\.startsWith\("\/\/"\)/, "only same-origin paths are restored");
 });
 
+test("the boot router only uses window calls that exist at module load", () => {
+  const owner = read("owner.js");
+  const bootAt = owner.indexOf("\ninitializeDirectoryRouting();");
+  const showViewAt = owner.indexOf("window.showView = (v) => {");
+  assert.ok(bootAt > -1 && showViewAt > -1, "the boot call or window.showView moved; update this test");
+  assert.ok(bootAt < showViewAt, "the first routing pass still runs before window.showView is assigned");
+  const router = /function initializeDirectoryRouting\(\) \{([\s\S]*?)\n\}/.exec(owner)[1];
+  assert.doesNotMatch(router, /window\.showView\(/, "a hard window.showView call throws at module load and kills the rest of owner.js");
+  assert.doesNotMatch(router, /window\.applyDashboardSection\(/);
+  const sectionsAt = owner.indexOf("const DASHBOARD_SECTIONS = [");
+  assert.ok(sectionsAt > -1 && sectionsAt < bootAt, "DASHBOARD_SECTIONS is read during the boot pass, so it cannot sit in its TDZ");
+});
+
 test("/shop/<slug> opens the business profile and settles on /business/<slug>", () => {
   const owner = read("owner.js");
   assert.match(owner, /if \(segments\[0\] === "business" \|\| segments\[0\] === "shop"\) \{/);

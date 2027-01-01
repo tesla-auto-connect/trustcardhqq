@@ -53,7 +53,6 @@ function authErrorMessage(error, fallback = "Something went wrong. Please try ag
   return AUTH_ERROR_MESSAGES[code] || fallback;
 }
 const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
-const NIN_HASH_PEPPER = "swiftfind-spark-v1";
 const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
 const PRODUCT_BANNED_PHRASES = ["pay outside", "no buyer protection", "telegram", "deposit before delivery"];
 
@@ -235,7 +234,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "41";
+const SW_ASSET_VERSION = "43";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -796,6 +795,113 @@ function renderBusinessEmblem(business, options = {}) {
   }
   return `<span class="relative flex ${size.box} shrink-0 flex-col items-center justify-center gap-0.5 overflow-hidden text-white shadow-sm${className}" style="background-image:linear-gradient(145deg, ${tone.from}, ${tone.to})" aria-hidden="true"><svg class="${size.icon}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false"><use href="#emblem-${icon}"></use></svg><span class="${size.text} font-extrabold uppercase leading-none tracking-wide">${escapeHtml(businessInitials(name))}</span></span>`;
 }
+
+// --- Automatic brand banner ------------------------------------------------
+// Every shop needs a shareable face even when the owner never uploaded one, so
+// the banner is derived from the record itself: category decides the palette
+// and the watermark icons, name and market decide the type.
+const BANNER_FAMILIES = {
+  tech: { from: "#1E3A8A", to: "#2563EB", icons: ["phone", "chip", "gear"] },
+  auto: { from: "#1E293B", to: "#B45309", icons: ["car", "gear", "wrench"] },
+  food: { from: "#065F46", to: "#059669", icons: ["store", "utensils", "basket"] },
+  fashion: { from: "#312E81", to: "#BE185D", icons: ["bag", "tag", "store"] },
+  service: { from: "#0F172A", to: "#15803D", icons: ["shield", "pin"] }
+};
+
+const BANNER_FAMILY_RULES = [
+  ["tech", /phone|laptop|computer|tablet|gadget|electronic|ict|solar|inverter|repair|cctv|printing|photograph/i],
+  ["auto", /auto|vehicle|car\b|cars\b|motor|spare|mechanic|tyre|tire|panel beat|haulage|logistic/i],
+  ["food", /restaurant|food|cater|supermarket|provision|agro|agric|poultry|bakery|drinks|laundry|pharmac|hospital|market/i],
+  ["fashion", /fashion|tailor|beaut|salon|barb|spa|cosmetic|shoe|leather|cloth|boutique|jewel|interior|decor/i]
+];
+
+// Icons are inlined (never the sprite) so the banner renders on its own inside
+// a card, a storefront hero or a downloaded canvas.
+const BANNER_ICON_PATHS = {
+  phone: '<rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/>',
+  chip: '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M4 9h3M4 15h3M17 9h3M17 15h3M9 4v3M15 4v3M9 17v3M15 17v3"/>',
+  gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.1 5.1l2.1 2.1M16.8 16.8l2.1 2.1M18.9 5.1l-2.1 2.1M7.2 16.8l-2.1 2.1"/>',
+  car: '<path d="M3 13l2-5h14l2 5v4h-3M6 17H3v-4"/><circle cx="7.5" cy="17" r="1.6"/><circle cx="16.5" cy="17" r="1.6"/>',
+  wrench: '<path d="M14.5 6.5a3.5 3.5 0 104.9 4.9l-8.9 8.9-2.8-2.8 8.9-8.9"/>',
+  store: '<path d="M4 9h16v11H4z"/><path d="M3 9l2-4h14l2 4"/>',
+  utensils: '<path d="M7 3v8M5 3v5a2 2 0 004 0V3M7 11v10"/><path d="M16 3c2 1 3 3 3 6s-1 4-3 4v8"/>',
+  basket: '<path d="M4 10h16l-2 10H6z"/><path d="M8 10l4-6 4 6"/>',
+  bag: '<path d="M6 8h12l1 12H5z"/><path d="M9 8V6a3 3 0 016 0v2"/>',
+  tag: '<path d="M4 12l8-8 8 8-8 8z"/><circle cx="12" cy="12" r="1.5"/>',
+  shield: '<path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/>',
+  pin: '<path d="M12 22s7-6.3 7-11a7 7 0 10-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="11" r="2.5"/>'
+};
+
+function bannerFamily(business) {
+  const haystack = [business?.category, business?.industry, business?.name].filter(Boolean).join(" ");
+  const rule = BANNER_FAMILY_RULES.find(([, pattern]) => pattern.test(haystack));
+  return rule ? rule[0] : "service";
+}
+
+function bannerPalette(business) {
+  return BANNER_FAMILIES[bannerFamily(business)];
+}
+
+// An owner's own photo always wins over the generated banner. Only a real
+// https or image payload is accepted, because it lands in an `img src`.
+function bannerPhotoUrl(business) {
+  const raw = String(business?.banner_url || business?.bannerUrl || business?.shop_photo_url || business?.shopPhotoUrl || business?.coverUrl || "").trim();
+  if (!raw || raw.length > 400000) return "";
+  if (/^https:\/\/[^\s"'<>()]+$/i.test(raw)) return raw;
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif);base64,[a-z0-9+/=]+$/i.test(raw)) return raw;
+  return "";
+}
+
+function bannerHeadline(business) {
+  return String(business?.name || "Verified business").trim().toUpperCase();
+}
+
+function bannerSubtitle(business) {
+  const category = String(business?.category || "Verified business").trim();
+  const market = String(business?.market || business?.hub || "").trim();
+  const city = businessCityLabel(business || {}) || businessStateLabel(business || {});
+  const place = [market, city].filter(Boolean).filter((value, index, all) => all.indexOf(value) === index).join(", ");
+  return [category, place || businessCountryLabel(business || {}) || "Nigeria"].filter(Boolean).join(" • ");
+}
+
+function bannerWatermarkSvg(business, className) {
+  const icons = bannerPalette(business).icons;
+  const shapes = icons.map((icon, index) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="${className}" style="opacity:${0.3 - index * 0.07}" aria-hidden="true" focusable="false">${BANNER_ICON_PATHS[icon]}</svg>`).join("");
+  return `<span class="sf-banner-icons" aria-hidden="true">${shapes}</span>`;
+}
+
+// renderBusinessBanner(business) is the single source of truth for every
+// public shop face: directory cards, /business/:slug, /vendor/:id and the
+// downloadable PNG all read the same palette, subtitle and pill.
+function renderBusinessBanner(business, options = {}) {
+  const variant = options.variant === "profile" ? "profile" : "card";
+  const name = bannerHeadline(business);
+  const subtitle = bannerSubtitle(business);
+  const palette = bannerPalette(business);
+  const photo = bannerPhotoUrl(business);
+  const pill = `<span class="sf-banner-pill">🛡️ Protected by Swift Find Escrow</span>`;
+  if (photo) {
+    return `<div class="sf-banner sf-banner--${variant} sf-banner--photo" data-banner-family="${bannerFamily(business)}" data-banner-source="upload">
+      <img src="${escapeHtml(photo)}" alt="${escapeHtml(String(business?.name || "Business"))} banner" loading="lazy" decoding="async" class="h-full w-full object-cover" />
+      <div class="sf-banner-veil" aria-hidden="true"></div>
+      <div class="sf-banner-copy">
+        <strong class="sf-banner-name">${escapeHtml(name)}</strong>
+        <span class="sf-banner-subtitle">${escapeHtml(subtitle)}</span>
+        ${pill}
+      </div>
+    </div>`;
+  }
+  return `<div class="sf-banner sf-banner--${variant}" data-banner-family="${bannerFamily(business)}" data-banner-source="generated" style="background-image:linear-gradient(115deg, ${palette.from}, ${palette.to})">
+    ${bannerWatermarkSvg(business, variant === "profile" ? "h-24 w-24" : "h-14 w-14")}
+    <div class="sf-banner-copy">
+      <strong class="sf-banner-name">${escapeHtml(name)}</strong>
+      <span class="sf-banner-subtitle">${escapeHtml(subtitle)}</span>
+      ${pill}
+    </div>
+  </div>`;
+}
+
+window.renderBusinessBanner = renderBusinessBanner;
 
 function hasValidWhatsApp(business) {
   return isValidNigerianMobile(String(business?.whatsapp || "").replace(/\D/g, ""));
@@ -1984,7 +2090,7 @@ function updateBuyerRequestBanner() {
   const { city, category } = buyerRequestContext();
   const categoryLabel = categoryLabelFor(category);
   const isShopRoute = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug);
-  const isAccountRoute = ["/dashboard", "/admin"].includes(window.location.pathname);
+  const isAccountRoute = window.location.pathname === "/admin" || window.location.pathname.startsWith("/dashboard");
   const visible = Boolean(city || category) && !isShopRoute && !isAccountRoute;
   banner.classList.toggle("hidden", !visible);
   if (!visible) return;
@@ -2545,20 +2651,44 @@ function setDirectoryHomeVisibility(hidden) {
   document.getElementById("view-home")?.classList.toggle("hidden", Boolean(hidden) || otherViewOpen || marketplaceOpen);
 }
 
+// The dashboard is a page, so the URL follows the click and a reload keeps it.
+// Each section is its own URL as well, so the long stacked page became five
+// addresses a vendor can bookmark and link to.
+const DASHBOARD_SECTIONS = ["overview", "edit-shop", "products", "wallet", "verify", "plans"];
+const DASHBOARD_SECTION_TITLES = {
+  "overview": "My dashboard | SwiftFind HQ",
+  "edit-shop": "Edit business profile | SwiftFind HQ",
+  "products": "Manage products | SwiftFind HQ",
+  "wallet": "Escrow wallet and withdrawal | SwiftFind HQ",
+  "verify": "Verification badge | SwiftFind HQ",
+  "plans": "Plans and lead credits | SwiftFind HQ"
+};
+
+function dashboardSectionFromPath(path = window.location.pathname) {
+  const clean = String(path || "").toLowerCase().replace(/\/+$/, "");
+  if (clean === "/dashboard" || clean === "") return "overview";
+  const match = clean.match(/^\/dashboard\/([a-z-]+)$/);
+  return match && DASHBOARD_SECTIONS.includes(match[1]) ? match[1] : "overview";
+}
+
 function initializeDirectoryRouting() {
   restoreSpaFallbackPath();
   normalizeDirectoryPath();
   const parsedRoute = parseDirectoryRoute();
   const authPath = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (authPath === "/dashboard") {
+  if (authPath === "/dashboard" || /^\/dashboard\/[a-z-]+$/.test(authPath)) {
+    // This runs once at module load, before window.showView is assigned, and
+    // again from DOMContentLoaded; the optional calls keep the first pass from
+    // throwing and killing the rest of the module.
     window.closeMarketplaceViews?.();
     if (currentUser) {
-      window.showView("dashboard");
+      window.showView?.("dashboard");
+      window.applyDashboardSection?.(dashboardSectionFromPath(authPath));
     } else {
-      window.showView("auth");
+      window.showView?.("auth");
       window.openAuth?.(false);
     }
-    document.title = "My dashboard | SwiftFind HQ";
+    document.title = DASHBOARD_SECTION_TITLES[dashboardSectionFromPath(authPath)] || "My dashboard | SwiftFind HQ";
     return;
   }
   if (authPath === "/login" || authPath === "/register") {
@@ -3007,7 +3137,9 @@ function initializeFirebaseAuth() {
         flushPendingClaimRequest()
           .catch(err => console.warn("Could not send the pending claim request:", err));
         window.handleDashboardDeepLink?.();
-      } else if (window.location.pathname === "/dashboard" || window.location.pathname === "/admin") {
+      } else if (/^\/(dashboard(\/[a-z-]+)?|admin)$/.test(window.location.pathname)) {
+        // A signed-out visitor on a dashboard section keeps the section in the
+        // URL so sign-in returns them to the panel they asked for.
         window.openAuth(false);
       }
       const nav = document.getElementById("nav-actions");
@@ -3073,6 +3205,7 @@ window.showView = (v) => {
   if (v === "dashboard" && currentUser) {
     loadUserDashboard();
     window.refreshVendorWallet?.();
+    window.applyDashboardSection?.(dashboardSectionFromPath());
   }
   markBottomTab(v === "dashboard" ? "profile" : v === "feed" ? "messages" : v === "post-product" ? "sell" : "home");
   window.syncMarketplaceChrome?.();
@@ -3103,25 +3236,49 @@ window.switchGuideTab = (tab) => {
 
 window.startAddBusinessFlow = () => currentUser ? window.showView("dashboard") : window.openAuth(true);
 
-// The dashboard is a page, so the URL follows the click and a reload keeps it.
-window.goToDashboard = () => {
+// Panels keep their own `hidden` state (a claim panel only appears while a shop
+// is being claimed), so the section router toggles a separate class.
+window.applyDashboardSection = (section = dashboardSectionFromPath()) => {
+  const active = DASHBOARD_SECTIONS.includes(section) ? section : "overview";
+  document.querySelectorAll("#view-dashboard [data-dash]").forEach(panel => {
+    panel.classList.toggle("sf-dash-off", panel.dataset.dash !== active);
+  });
+  const overview = document.getElementById("dashboard-overview");
+  if (overview) overview.classList.toggle("sf-dash-off", active !== "overview");
+  document.querySelectorAll("[data-dash-nav]").forEach(link => {
+    const isActive = link.dataset.dashNav === active;
+    link.classList.toggle("bg-emerald-600", isActive);
+    link.classList.toggle("text-white", isActive);
+    link.classList.toggle("border-emerald-600", isActive);
+    link.classList.toggle("text-slate-700", !isActive);
+    if (isActive) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  document.title = DASHBOARD_SECTION_TITLES[active] || DASHBOARD_SECTION_TITLES.overview;
+  return active;
+};
+
+window.goToDashboard = (section = "overview") => {
+  const active = DASHBOARD_SECTIONS.includes(String(section).replace(/^\//, "")) ? String(section).replace(/^\//, "") : "overview";
+  const path = active === "overview" ? "/dashboard" : `/dashboard/${active}`;
   try {
-    window.history.pushState({}, "", "/dashboard");
+    window.history.pushState({}, "", path);
   } catch (error) {
     console.warn("Could not open the dashboard route:", error);
   }
   if (currentUser) {
     window.showView("dashboard");
+    window.applyDashboardSection(active);
   } else {
     window.showView("auth");
     window.openAuth(false);
   }
-  document.title = "My dashboard | SwiftFind HQ";
+  document.title = DASHBOARD_SECTION_TITLES[active];
 };
 
 window.handleDashboardDeepLink = () => {
   const path = window.location.pathname.replace(/\/+$/, "").toLowerCase();
-  if (path === "/dashboard") window.goToDashboard();
+  if (path === "/dashboard" || /^\/dashboard\/[a-z-]+$/.test(path)) window.goToDashboard(dashboardSectionFromPath(path));
 };
 
 window.goToMessages = () => {
@@ -3448,6 +3605,33 @@ window.startPlanUpgrade = () => {
   showToast("★ Top Verified", "Opening secure checkout…");
 };
 
+// The dashboard overview is a shop card, two balances and four doors. The
+// balances come from the escrow wallet; this fills the shop identity.
+function renderDashboardOverview(listing) {
+  const nameEl = document.getElementById("dashboard-shop-name");
+  const statusEl = document.getElementById("dashboard-shop-status");
+  const linkEl = document.getElementById("dashboard-shop-link");
+  if (!nameEl || !statusEl) return;
+  if (!listing) {
+    nameEl.textContent = "No shop claimed yet";
+    statusEl.textContent = "Claim a listing or create your shop — free, with no card and no payment.";
+    if (linkEl) {
+      linkEl.textContent = "Claim or create a shop";
+      linkEl.setAttribute("href", "/dashboard/edit-shop");
+    }
+    return;
+  }
+  nameEl.textContent = listing.name || "Your shop";
+  const badge = isVerifiedBusiness(listing) || businessTrustState(listing) === TRUST_STATES.ACTIVE_VERIFIED;
+  const place = businessCityLabel(listing) || listing.hub || listing.city || "Nigeria";
+  statusEl.textContent = `${badge ? "Verified" : "Unverified"} · ${listing.category || "Business"} · ${place}`;
+  if (linkEl) {
+    const slug = String(listing.slug || listing.id || "").trim();
+    linkEl.textContent = "View my live shop";
+    linkEl.setAttribute("href", slug ? `/business/${encodeURIComponent(slug)}` : "/business");
+  }
+}
+
 async function loadUserDashboard() {
   document.getElementById("dashboard-user-email").textContent = "Logged in as: " + currentUser.email;
   const ownerRef = await resolveOwnerBusinessRef();
@@ -3469,6 +3653,7 @@ async function loadUserDashboard() {
     setDashboardMetric("owner-call-clicks-count", listing.call_clicks ?? listing.callClicks);
     renderOwnerVerificationLevel(listing);
     renderOwnerPlanCard(listing);
+    renderDashboardOverview(listing);
     const ledgerPanel = document.getElementById("owner-trust-ledger");
     if (ledgerPanel) ledgerPanel.innerHTML = renderTrustLedger(listing);
     if (referralCountEl) referralCountEl.textContent = String(referrals);
@@ -3493,6 +3678,7 @@ async function loadUserDashboard() {
   dashboardListingId = snap.exists() ? currentUser.uid : "";
   const initialListing = snap.exists() ? snap.data() : null;
   ownerBusinessClaimed = isBusinessClaimed(initialListing);
+  renderDashboardOverview(initialListing);
   setDashboardMetric("owner-profile-views-count", initialListing?.profile_views ?? initialListing?.profileViews);
   setDashboardMetric("owner-inquiries-count", initialListing?.buyer_inquiries ?? initialListing?.buyerInquiries ?? initialListing?.inquiriesCount);
   setDashboardMetric("owner-whatsapp-clicks-count", initialListing?.whatsapp_clicks ?? initialListing?.whatsappClicks);
@@ -3831,6 +4017,198 @@ window.downloadVerifiedStatusCard = async () => {
     showToast("Trust Card Downloaded", "Share it on WhatsApp status, invoices or product captions.");
   } catch (error) {
     showToast("Could Not Create Trust Card", error.message, "error");
+  }
+};
+
+// The downloadable banner is the same design as the on-page one, painted at
+// 1200x630 so it drops straight into a WhatsApp status or a product caption.
+const SHOP_BANNER_WIDTH = 1200;
+const SHOP_BANNER_HEIGHT = 630;
+
+function paintShopBanner(business) {
+  const canvas = document.createElement("canvas");
+  canvas.width = SHOP_BANNER_WIDTH;
+  canvas.height = SHOP_BANNER_HEIGHT;
+  const ctx = canvas.getContext("2d");
+  const palette = bannerPalette(business);
+  const gradient = ctx.createLinearGradient(0, 0, SHOP_BANNER_WIDTH, SHOP_BANNER_HEIGHT);
+  gradient.addColorStop(0, palette.from);
+  gradient.addColorStop(1, palette.to);
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, SHOP_BANNER_WIDTH, SHOP_BANNER_HEIGHT);
+
+  // Watermark icons, right aligned and faded, matching the categories on the page.
+  ctx.save();
+  ctx.strokeStyle = "rgba(255,255,255,0.28)";
+  ctx.lineWidth = 4;
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+  const icons = palette.icons;
+  icons.forEach((icon, index) => {
+    const size = 190 - index * 34;
+    ctx.globalAlpha = 0.32 - index * 0.07;
+    const x = SHOP_BANNER_WIDTH - 150 - index * 150;
+    const y = SHOP_BANNER_HEIGHT - 150 - index * 20;
+    drawBannerIcon(ctx, icon, x - size / 2, y - size / 2, size);
+  });
+  ctx.restore();
+
+  const name = bannerHeadline(business);
+  let fontSize = 74;
+  ctx.textBaseline = "alphabetic";
+  do {
+    ctx.font = `900 ${fontSize}px Inter, system-ui, sans-serif`;
+    fontSize -= 4;
+  } while (ctx.measureText(name).width > SHOP_BANNER_WIDTH - 140 && fontSize > 34);
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(name, 70, SHOP_BANNER_HEIGHT - 190);
+
+  ctx.font = "700 30px Inter, system-ui, sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.fillText(bannerSubtitle(business), 70, SHOP_BANNER_HEIGHT - 130);
+
+  ctx.font = "800 22px Inter, system-ui, sans-serif";
+  const pillText = "🛡️ PROTECTED BY SWIFT FIND ESCROW";
+  const pillWidth = ctx.measureText(pillText).width + 44;
+  ctx.fillStyle = "rgba(255,255,255,0.18)";
+  ctx.strokeStyle = "rgba(255,255,255,0.45)";
+  ctx.lineWidth = 2;
+  const pillTop = SHOP_BANNER_HEIGHT - 96;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(70, pillTop, pillWidth, 46, 23);
+  else ctx.rect(70, pillTop, pillWidth, 46);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(pillText, 92, pillTop + 31);
+  return canvas;
+}
+
+// One tiny path renderer keeps the canvas watermark identical to the markup.
+function drawBannerIcon(ctx, icon, x, y, size) {
+  const scale = size / 24;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  if (icon === "phone") {
+    ctx.roundRect ? ctx.roundRect(7, 2, 10, 20, 2) : ctx.rect(7, 2, 10, 20);
+  } else if (icon === "chip") {
+    ctx.rect(7, 7, 10, 10);
+    [[4, 9, 7, 9], [4, 15, 7, 15], [17, 9, 20, 9], [17, 15, 20, 15], [9, 4, 9, 7], [15, 4, 15, 7], [9, 17, 9, 20], [15, 17, 15, 20]].forEach(([x1, y1, x2, y2]) => {
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    });
+  } else if (icon === "gear") {
+    ctx.arc(12, 12, 3.4, 0, Math.PI * 2);
+    ctx.moveTo(12, 2.5);
+    ctx.lineTo(12, 7);
+    ctx.moveTo(12, 17);
+    ctx.lineTo(12, 21.5);
+    ctx.moveTo(2.5, 12);
+    ctx.lineTo(7, 12);
+    ctx.moveTo(17, 12);
+    ctx.lineTo(21.5, 12);
+  } else if (icon === "car") {
+    ctx.moveTo(3, 13);
+    ctx.lineTo(5, 8);
+    ctx.lineTo(19, 8);
+    ctx.lineTo(21, 13);
+    ctx.lineTo(21, 17);
+    ctx.lineTo(18, 17);
+    ctx.moveTo(6, 17);
+    ctx.lineTo(3, 17);
+    ctx.lineTo(3, 13);
+    ctx.moveTo(9.1, 17);
+    ctx.arc(7.5, 17, 1.6, 0, Math.PI * 2);
+    ctx.moveTo(18.1, 17);
+    ctx.arc(16.5, 17, 1.6, 0, Math.PI * 2);
+  } else if (icon === "wrench") {
+    ctx.moveTo(14.5, 6.5);
+    ctx.arc(17, 9, 3.5, 0, Math.PI * 2);
+    ctx.moveTo(14.5, 11.4);
+    ctx.lineTo(5.6, 20.3);
+    ctx.lineTo(2.8, 17.5);
+    ctx.lineTo(11.7, 8.6);
+  } else if (icon === "store") {
+    ctx.rect(4, 9, 16, 11);
+    ctx.moveTo(3, 9);
+    ctx.lineTo(5, 5);
+    ctx.lineTo(19, 5);
+    ctx.lineTo(21, 9);
+  } else if (icon === "utensils") {
+    ctx.moveTo(7, 3);
+    ctx.lineTo(7, 21);
+    ctx.moveTo(5, 3);
+    ctx.lineTo(5, 8);
+    ctx.arc(7, 8, 2, Math.PI, 0, true);
+    ctx.moveTo(16, 3);
+    ctx.quadraticCurveTo(19, 6, 19, 9);
+    ctx.quadraticCurveTo(19, 12, 16, 12);
+    ctx.lineTo(16, 21);
+  } else if (icon === "basket") {
+    ctx.moveTo(4, 10);
+    ctx.lineTo(20, 10);
+    ctx.lineTo(18, 20);
+    ctx.lineTo(6, 20);
+    ctx.closePath();
+    ctx.moveTo(8, 10);
+    ctx.lineTo(12, 4);
+    ctx.lineTo(16, 10);
+  } else if (icon === "bag") {
+    ctx.moveTo(6, 8);
+    ctx.lineTo(18, 8);
+    ctx.lineTo(19, 20);
+    ctx.lineTo(5, 20);
+    ctx.closePath();
+    ctx.moveTo(9, 8);
+    ctx.lineTo(9, 6);
+    ctx.arc(12, 6, 3, Math.PI, 0, true);
+    ctx.lineTo(15, 8);
+  } else if (icon === "tag") {
+    ctx.moveTo(4, 12);
+    ctx.lineTo(12, 4);
+    ctx.lineTo(20, 12);
+    ctx.lineTo(12, 20);
+    ctx.closePath();
+    ctx.moveTo(13.5, 12);
+    ctx.arc(12, 12, 1.5, 0, Math.PI * 2);
+  } else if (icon === "shield") {
+    ctx.moveTo(12, 3);
+    ctx.lineTo(19, 6);
+    ctx.lineTo(19, 12);
+    ctx.quadraticCurveTo(19, 18, 12, 21);
+    ctx.quadraticCurveTo(5, 18, 5, 12);
+    ctx.lineTo(5, 6);
+    ctx.closePath();
+  } else {
+    ctx.moveTo(12, 22);
+    ctx.quadraticCurveTo(19, 15.7, 19, 11);
+    ctx.arc(12, 11, 7, 0, Math.PI * 2);
+    ctx.moveTo(14.5, 11);
+    ctx.arc(12, 11, 2.5, 0, Math.PI * 2);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+window.downloadShopBanner = async () => {
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const snapshot = await getDoc(await resolveOwnerBusinessRef());
+    if (!snapshot.exists()) throw new Error("Save your business profile first, then download the banner.");
+    const business = { id: snapshot.id, ...snapshot.data() };
+    const canvas = paintShopBanner(business);
+    const download = document.createElement("a");
+    download.download = `${directorySlug(business.name) || "shop"}-swiftfind-banner.png`;
+    download.href = canvas.toDataURL("image/png");
+    download.click();
+    showToast("Shop Banner Downloaded", "1200×630 PNG — ready for WhatsApp status, flyers or product captions.");
+  } catch (error) {
+    showToast("Could Not Create Banner", error.message, "error");
   }
 };
 
@@ -4238,11 +4616,15 @@ async function saveOwnerBusinessProfile() {
       throw new Error("These contact details are already used by another published business.");
     }
   }
+  // Saving is publishing: there is no hidden approval gate between a vendor
+  // finishing the form and buyers finding the shop in the directory.
   await setDoc(docRef, {
     ownerUid: currentUser.uid,
     ...values,
     slug: directorySlug(values.name),
     ownerEmail: currentUser.email || "",
+    published: true,
+    publishedAt: existingData.publishedAt || Date.now(),
     createdAt: existingData.createdAt || Date.now()
   }, { merge: true });
   let profileIssue = "";
@@ -4301,12 +4683,28 @@ window.saveAndPublishBusiness = async (e) => {
       }`,
       profileIssue ? "error" : "success"
     );
+    // Repaint the directory from Supabase, then hand the vendor their live page
+    // so "Save & Publish" ends on the shop a buyer sees.
+    window.renderLiveDirectory?.();
+    await window.refreshDirectoryFromServer?.({ reset: true }).catch(() => {});
+    openPublishedShop({ id: docRef.id, slug: directorySlug(values.name), name: values.name });
   } catch (err) {
     showToast("Could Not Publish Business", err.message, "error");
   }
   btn.disabled = false;
   btn.textContent = "Save & Publish Business";
 };
+
+// After a save the vendor belongs on their new public page, not back on the
+// form, so the claim/category route they came from never traps them.
+function openPublishedShop({ id, slug, name }) {
+  const handle = String(slug || "").trim() || String(id || "").trim();
+  if (!handle) return false;
+  const target = `/business/${encodeURIComponent(handle)}`;
+  if (window.sfNavigate) window.sfNavigate(target);
+  else window.location.assign(target);
+  return true;
+}
 
 // --- Free ownership and free verification ---------------------------------
 
@@ -4619,6 +5017,61 @@ function listingContactActionHtml(business, variant = "card", { whatsappHref: pr
   }
   return `<span class="${compact ? "mt-2 flex h-10 w-full items-center justify-center rounded-lg bg-slate-100 text-[12px] font-extrabold text-slate-500" : "sf-card-cta sf-card-cta--missing"}" aria-disabled="true">No contact number yet</span>`;
 }
+
+// The two actions every shop card carries: talk first, pay only through
+// escrow. Neither hands out the seller's private number, so a buyer cannot be
+// talked into an off-platform transfer before the money is protected.
+function escrowCardActions(business) {
+  const id = String(business?.id || "");
+  const slug = String(business?.slug || "");
+  const ref = id || slug;
+  if (!ref) {
+    return `<span class="sf-card-cta sf-card-cta--missing" aria-disabled="true">Not available yet</span>`;
+  }
+  const name = escapeHtml(business?.name || "this seller");
+  return `<div class="sf-escrow-actions">
+    <button type="button" class="sf-card-cta sf-card-cta--chat" data-chat-business="${escapeHtml(ref)}" aria-label="Chat with ${name}">💬 Chat with Seller</button>
+    <button type="button" class="sf-card-cta sf-card-cta--escrow" data-escrow-business="${escapeHtml(ref)}" aria-label="Buy from ${name} with escrow">🛡️ Buy with Escrow</button>
+  </div>`;
+}
+
+// Chat needs a signed-in buyer and a real thread, so the click is handled once
+// for every card instead of putting a handler on each button.
+window.chatWithBusiness = async (businessRef) => {
+  if (!businessRef) return;
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  try {
+    const { chatId } = await window.escrowCall?.("startBusinessChat", { businessId: businessRef }) || {};
+    if (chatId) {
+      window.sfNavigate ? window.sfNavigate(`/messages/${chatId}`) : (window.location.href = `/messages/${chatId}`);
+      return;
+    }
+    window.location.href = "/messages";
+  } catch (error) {
+    const message = error.message || "Try again in a moment.";
+    // An imported shop nobody has claimed cannot answer an in-app thread yet,
+    // so send the buyer to the detail sheet where the direct contact lives.
+    if (/has not signed in to answer|no longer listed|is your own shop/i.test(message)) {
+      showToast("This shop has not joined the chat yet", "Use the detail sheet to reach the vendor directly.", "info");
+      window.openShopDetailModal?.(businessRef);
+      return;
+    }
+    showToast("Could not open the chat", message, "error");
+  }
+};
+
+// Products are keyed by the business id, so the escrow storefront is
+// /vendor/<businessId>; the seller's own listings and checkout live there.
+window.buyFromBusiness = (businessRef) => {
+  const business = allBusinesses.find(item => String(item.id) === String(businessRef) || String(item.slug) === String(businessRef));
+  const target = business?.id || businessRef;
+  const href = `/vendor/${encodeURIComponent(target)}`;
+  if (window.sfNavigate) window.sfNavigate(href);
+  else window.location.href = href;
+};
 
 function listingMapsUrl(business) {
   // The address usually already carries the city and state, so only append the
@@ -5036,6 +5489,9 @@ function renderAdminControlCenter() {
     : `<p class="py-2 text-xs text-slate-500">${search ? "No businesses match this search." : "No registered businesses found."}</p>`;
 }
 
+// /admin owns this panel now, so marketplace.js mounts it by name.
+window.mountAdminControlCenter = () => startAdminControlCenter();
+
 function startAdminControlCenter() {
   if (!isAuthorizedAdmin(currentUser)) return;
   const panel = document.getElementById("admin-control-center");
@@ -5421,6 +5877,18 @@ window.renderLiveDirectory = () => {
         );
         return;
       }
+      const chatButton = event.target.closest("[data-chat-business]");
+      if (chatButton) {
+        event.preventDefault();
+        window.chatWithBusiness(chatButton.dataset.chatBusiness);
+        return;
+      }
+      const escrowButton = event.target.closest("[data-escrow-business]");
+      if (escrowButton) {
+        event.preventDefault();
+        window.buyFromBusiness(escrowButton.dataset.escrowBusiness);
+        return;
+      }
       const detailButton = event.target.closest("[data-shop-detail]");
       if (detailButton) {
         event.preventDefault();
@@ -5512,8 +5980,10 @@ window.renderLiveDirectory = () => {
     const ratingRow = reviewCount > 0
       ? `<p class="mt-1.5 flex items-center gap-1 text-[14px] text-[#334155]"><svg class="h-4 w-4 shrink-0 text-[#F59E0B]" aria-hidden="true" focusable="false"><use href="#icon-star"></use></svg><span class="font-extrabold">${ratingAverage.toFixed(1)}</span><span class="font-semibold text-[#64748B]">(${reviewCount} review${reviewCount === 1 ? "" : "s"})</span></p>`
       : "";
-    // One action per card: WhatsApp-capable numbers chat, everything else calls.
-    const contactAction = listingContactActionHtml(b, "card");
+    // Buyers stay inside escrow: chat opens the in-platform thread and the
+    // money button opens checkout. A shop's public number lives in its detail
+    // sheet, never on the card.
+    const contactAction = escrowCardActions(b);
     // The profile route is the shop's own page, so it keeps its live detail,
     // trust ledger and free claim link. Directory cards stay clean and open the
     // detail sheet for everything secondary.
@@ -5533,8 +6003,10 @@ window.renderLiveDirectory = () => {
           ? `<button type="button" data-claim-business="true" data-business-id="${escapeHtml(b.id)}" data-business-name="${escapeHtml(b.name)}" data-business-hub="${escapeHtml(businessCityLabel(b))}" data-business-category="${escapeHtml(b.category)}" class="mt-2 w-full rounded-xl border-2 border-emerald-300 bg-emerald-50 py-3 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">Claim &amp; Verify This Business · Free</button>`
           : ""}` : "";
     return `
-    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-[18px] ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-full" : ""}">
+    <article id="${b.id ? `listing-${String(b.id).replace(/[^a-zA-Z0-9_-]/g, "-")}` : ""}" class="sf-listing-card group flex flex-col overflow-hidden rounded-xl border border-[#E2E8F0] bg-white p-0 ${b.id === highlightedShopId ? "ring-4 ring-emerald-500 scroll-mt-24" : ""} ${isProfileRoute ? "col-span-full" : ""}">
       ${detailButton}
+        ${renderBusinessBanner(b, { variant: isProfileRoute ? "profile" : "card" })}
+        <div class="px-[18px] pt-3">
         <div class="flex items-start justify-between gap-2">
           <h3 class="min-w-0 text-[18px] font-bold leading-snug text-[#0F172A]">${escapeHtml(b.name)}</h3>
           ${verifiedPill}
@@ -5542,9 +6014,10 @@ window.renderLiveDirectory = () => {
         <p class="mt-1 text-[14px] font-semibold text-[#64748B]">${escapeHtml(b.category)} • ${escapeHtml(cityLabel)}</p>
         ${summary ? `<p class="mt-2 line-clamp-2 text-[14px] leading-relaxed text-[#334155]">${escapeHtml(summary)}</p>` : ""}
         ${ratingRow}
+        </div>
       ${detailClose}
       ${profileExtras}
-      <div class="mt-auto pt-3">
+      <div class="mt-auto pt-3 px-[14px] pb-[14px]">
         ${contactAction}
       </div>
     </article>
@@ -6692,82 +7165,6 @@ function assertPlausibleNin(value) {
   return String(value || "").replace(/\D/g, "");
 }
 
-async function hashNin(nin) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${NIN_HASH_PEPPER}:${nin}`));
-  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
-}
-
-async function reserveNinHash(ninHash, existingHash = "") {
-  if (existingHash === ninHash || sellerKyc?.nin_hash === ninHash) return;
-  try {
-    await setDoc(doc(db, "nin_registry", ninHash), {
-      uid: currentUser.uid,
-      createdAt: serverTimestamp()
-    });
-  } catch (error) {
-    if (error?.code === "permission-denied") {
-      throw new Error("This NIN is already verified on another Swift Find account.");
-    }
-    throw error;
-  }
-}
-
-function normalizedName(value) {
-  return String(value || "").trim().replace(/\s+/g, " ").toLowerCase();
-}
-
-async function loadKycState() {
-  sellerKyc = null;
-  if (currentUser) {
-    try {
-      const snapshot = await getDoc(doc(db, "seller_kyc", currentUser.uid));
-      sellerKyc = snapshot.exists() ? snapshot.data() : null;
-    } catch (error) {
-      console.warn("Could not load KYC record:", error?.message || error);
-    }
-  }
-  renderKycState();
-}
-
-function renderKycState() {
-  const status = sellerKyc?.kyc_status || "unverified";
-  const badge = document.getElementById("kyc-status-badge");
-  if (badge) {
-    const map = {
-      verified: ["Verified", "bg-emerald-600 text-white"],
-      unverified: ["Unverified", "bg-slate-200 text-slate-700"],
-      rejected_underage: ["Rejected · underage", "bg-red-600 text-white"],
-      rejected_mismatch: ["Rejected · mismatch", "bg-red-600 text-white"]
-    };
-    const [label, classes] = map[status] || map.unverified;
-    badge.textContent = label;
-    badge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${classes}`;
-  }
-  const copy = document.getElementById("kyc-status-copy");
-  if (copy) {
-    copy.textContent = status === "verified"
-      ? `Age gate passed${sellerKyc?.verified_full_name ? ` for ${sellerKyc.verified_full_name}` : ""}. Your identity is stored for trust review and product posting.`
-      : status === "rejected_underage"
-        ? "Registration denied: Sellers on Swift Find must be at least 17 years old."
-        : status === "rejected_mismatch"
-          ? "The NIN details did not match. Check your name and date of birth, then try again."
-          : "Submit your 11-digit NIN, full name, date of birth and selfie. Sellers must be at least 17 years old.";
-  }
-  const trust = document.getElementById("kyc-trust-status");
-  if (trust) {
-    trust.textContent = `Trust status: ${sellerKyc?.trust_status || "probation"}${sellerKyc?.is_google_verified ? " · Google verified" : ""}.`;
-  }
-  const unlocked = status === "verified" || ownerBusinessClaimed;
-  document.getElementById("inventory-lock")?.classList.toggle("hidden", unlocked);
-  document.getElementById("inventory-tools")?.classList.toggle("hidden", !unlocked);
-  const inventoryBadge = document.getElementById("inventory-status-badge");
-  if (inventoryBadge) {
-    inventoryBadge.textContent = unlocked ? (status === "verified" ? "Verified Seller" : "Claimed Shop") : "Locked";
-    inventoryBadge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${unlocked ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700"}`;
-  }
-  if (unlocked) refreshMyInventory();
-}
-
 window.previewSelfie = async (event) => {
   const file = event.target.files?.[0];
   const preview = document.getElementById("kyc-selfie-preview");
@@ -6775,53 +7172,6 @@ window.previewSelfie = async (event) => {
   preview.src = await compressImageFile(file, 240, 0.7);
   preview.classList.remove("hidden");
 };
-
-async function persistSparkKyc({ nin, fullName, dateOfBirth, selfieFile, ninSlipFile }) {
-  const selfie = await compressImageFile(selfieFile, 480, 0.6);
-  const ninSlip = await compressImageFile(ninSlipFile, 720, 0.55);
-  const ninHash = await hashNin(nin);
-  const submissionRef = doc(db, "kyc_submissions", currentUser.uid);
-  const sellerRef = doc(db, "seller_kyc", currentUser.uid);
-  const [submissionSnap, sellerSnap] = await Promise.all([getDoc(submissionRef), getDoc(sellerRef)]);
-  const previousSubmission = submissionSnap.exists() ? submissionSnap.data() : null;
-  const previousSeller = sellerSnap.exists() ? sellerSnap.data() : null;
-  await reserveNinHash(ninHash, previousSeller?.nin_hash || previousSubmission?.nin_hash || "");
-  const age = calculateAge(dateOfBirth);
-  await setDoc(submissionRef, {
-    uid: currentUser.uid,
-    nin_hash: ninHash,
-    nin_last4: nin.slice(-4),
-    full_name: fullName,
-    date_of_birth: Timestamp.fromDate(dateOfBirth),
-    age_at_submission: age,
-    selfie_data_url: selfie,
-    nin_slip_data_url: ninSlip,
-    nin_pattern_ok: true,
-    nin_registry_reserved: true,
-    kyc_status: "verified",
-    verification_method: "spark_dob_age_gate",
-    nimc_verified: false,
-    created_at: previousSubmission?.created_at || serverTimestamp(),
-    updated_at: serverTimestamp()
-  });
-  await setDoc(sellerRef, {
-    nin_hash: ninHash,
-    verified_full_name: fullName,
-    verified_dob: Timestamp.fromDate(dateOfBirth),
-    nin_slip_data_url: ninSlip,
-    kyc_status: "verified",
-    is_google_verified: false,
-    trust_status: "probation",
-    kyc_verified_at: serverTimestamp(),
-    verification_method: "spark_dob_age_gate",
-    nimc_verified: false,
-    nin_pattern_ok: true,
-    nin_registry_reserved: true,
-    createdAt: previousSeller?.createdAt || serverTimestamp(),
-    updatedAt: serverTimestamp()
-  });
-  return { ninHash, fullName, dateOfBirth, selfie, ninSlip, age };
-}
 
 window.submitNinVerification = async (event) => {
   event.preventDefault();
@@ -6871,19 +7221,19 @@ window.submitNinVerification = async (event) => {
   }
   const button = document.getElementById("kyc-submit-btn");
   if (button) button.disabled = true;
-  setInlineFeedback("kyc-feedback", "Saving your NIN identity and NIMC slip…", "success");
+  setInlineFeedback("kyc-feedback", "Compressing your photos and saving the identity record…", "success");
   try {
-    const identity = await persistSparkKyc({
-      nin: rawNin,
-      fullName,
-      dateOfBirth,
-      selfieFile,
-      ninSlipFile
-    });
-    setInlineFeedback("kyc-feedback", `Age gate passed for ${identity.fullName}. NIN slip, selfie and NIN hash saved for review.`, "success");
-    await loadKycState();
+    const [selfie, ninSlip] = await Promise.all([
+      compressImageFile(selfieFile, 480, 0.6),
+      compressImageFile(ninSlipFile, 720, 0.55)
+    ]);
+    // The gateway re-checks the NIN, the name/bank match and the photos, so the
+    // browser is never the only gate on a payout identity.
+    const saved = await window.escrowCall("submitWithdrawalIdentity", { nin: rawNin, fullName, dateOfBirth: dobValue, selfie, ninSlip });
+    setInlineFeedback("kyc-feedback", `Identity verified for ${saved?.fullName || fullName}. Withdrawals are unlocked.`, "success");
+    await window.refreshVendorWallet?.();
   } catch (error) {
-    setInlineFeedback("kyc-feedback", error.message || "Could not save your KYC submission.");
+    setInlineFeedback("kyc-feedback", error.message || "Could not save your identity for withdrawals.");
   } finally {
     if (button) button.disabled = false;
   }
@@ -7248,8 +7598,12 @@ window.editProductListing = (productId) => {
 // the stored field set cannot drift apart.
 async function publishProductListing({ title, description, category, condition, price, image, imageHash = "", location = "", whatsapp = "", businessRef = null, business = null }) {
   if (!currentUser) throw new Error("Sign in to post a product.");
-  if (sellerKyc?.kyc_status !== "verified" && !ownerBusinessClaimed) {
-    throw new Error("Claim this shop or complete the 17+ NIN age gate before posting inventory.");
+  // Listing is free and frictionless: no NIN, no selfie. Identity is only
+  // checked once, later, when escrow money is withdrawn.
+  if (!ownerBusinessClaimed && sellerKyc?.kyc_status !== "verified") {
+    const claimed = await resolveOwnerBusinessRef().then(ref => getDoc(ref)).then(snap => snap.exists() && isBusinessClaimed(snap.data())).catch(() => false);
+    if (!claimed) throw new Error("Claim your shop before posting inventory.");
+    ownerBusinessClaimed = true;
   }
   const reasons = scanProductListing({ title, description, price });
   if (reasons.length) {
@@ -7343,7 +7697,7 @@ async function renderPostProductPage({ keepSuccess = false } = {}) {
   populatePostProductLocations();
   if (!keepSuccess) success?.classList.add("hidden");
   const shop = currentUser ? await ownerPostProductShop() : null;
-  const canPost = Boolean(currentUser && shop && (isBusinessClaimed(shop) || sellerKyc?.kyc_status === "verified" || ownerBusinessClaimed));
+  const canPost = Boolean(currentUser && shop && (isBusinessClaimed(shop) || ownerBusinessClaimed));
   gate.classList.toggle("hidden", canPost);
   form.classList.toggle("hidden", !canPost);
   if (canPost) {
@@ -7352,7 +7706,7 @@ async function renderPostProductPage({ keepSuccess = false } = {}) {
     const whatsappInput = document.getElementById("pp-whatsapp");
     if (locationInput && !locationInput.value) locationInput.value = city;
     if (whatsappInput && !whatsappInput.value) whatsappInput.value = whatsAppMobileNumber(shop.whatsapp || shop.phone || "") || String(shop.phone || "");
-    if (note) note.textContent = `Posting as ${shop.name}${city ? ` · ${city}` : ""}. Buyers message this number on WhatsApp; change the location if the item sits in another branch.`;
+    if (note) note.textContent = `Posting as ${shop.name}${city ? ` · ${city}` : ""}. Buyers chat in-app and pay through escrow; change the location if the item sits in another branch.`;
     return;
   }
   if (note) note.textContent = "";
@@ -7462,8 +7816,8 @@ window.postProduct = async (event) => {
     setInlineFeedback("product-feedback", "Add a product photo, or paste a product link to import its photo.");
     return;
   }
-  if (sellerKyc?.kyc_status !== "verified" && !ownerBusinessClaimed) {
-    setInlineFeedback("product-feedback", "Claim this shop or complete the 17+ NIN age gate before posting inventory.");
+  if (!ownerBusinessClaimed) {
+    setInlineFeedback("product-feedback", "Claim your shop before posting inventory — it is free and needs no NIN.");
     return;
   }
   if (!editingProductId && myInventory.length >= MAX_OWNER_PRODUCTS) {

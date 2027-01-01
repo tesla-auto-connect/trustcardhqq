@@ -155,7 +155,10 @@ test("the directory lists only contactable businesses and every card has one act
   );
   assert.match(ownerSource, /function listingWhatsAppNumber\(business\)/);
   assert.match(ownerSource, /function listingHasWhatsApp\(business\)/);
-  assert.match(ownerSource, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  // Card actions lead with escrow chat and checkout; direct contact is the
+  // detail-sheet action, which still uses the shared WhatsApp/Call renderer.
+  assert.match(ownerSource, /const contactAction = escrowCardActions\(b\);/);
+  assert.match(ownerSource, /function listingContactActionHtml\(business, variant/);
   assert.match(ownerSource, /Chat on WhatsApp/);
   assert.match(ownerSource, /Call Business/);
   assert.doesNotMatch(ownerSource, /View on Map \/ Claim Shop/);

@@ -135,7 +135,9 @@ test("the browser writes and reads the flag through one audited path", () => {
 
 test("every surface renders the shared contact action, never its own link", () => {
   const owner = read("owner.js");
-  assert.match(owner, /const contactAction = listingContactActionHtml\(b, "card"\);/);
+  // Directory cards open an escrow chat and checkout; the WhatsApp link is the
+  // detail-sheet action, so the card never prints the seller's number.
+  assert.match(owner, /const contactAction = escrowCardActions\(b\);/);
   assert.match(owner, /const contactAction = listingContactActionHtml\(business, "card"\);/);
   assert.match(owner, /listingContactActionHtml\(business, "compact", \{ whatsappHref: href \}\)/);
   const actionStart = owner.indexOf("function listingContactActionHtml(");
