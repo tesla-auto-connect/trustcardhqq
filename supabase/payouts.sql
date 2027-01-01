@@ -544,17 +544,36 @@ grant execute on function public.payout_summary(text) to service_role;
 grant execute on function public.payout_backfill(integer) to service_role;
 grant execute on function public.escrow_auto_release(integer) to service_role;
 
+-- ------------------------------------------------------------- sweep token
+-- The scheduled sweep has to prove it is the platform and not a browser. The
+-- project's service-role key is not available to pg_cron, so the sweep carries a
+-- random token that lives in this table: the cron job reads it server-side and
+-- the Edge Function compares it with its own read. Nothing secret leaves the
+-- database.
+create table if not exists public.payout_sweep_token (
+  id integer primary key default 1,
+  token text not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.payout_sweep_token enable row level security;
+
+insert into public.payout_sweep_token (id, token)
+values (1, replace(gen_random_uuid()::text, '-', '') || replace(gen_random_uuid()::text, '-', ''))
+on conflict (id) do nothing;
+
+revoke all on public.payout_sweep_token from public, anon, authenticated;
+grant select on public.payout_sweep_token to service_role;
+
 -- ------------------------------------------------------------------ automation
 -- Two jobs, fifteen minutes apart from the hour:
 --
 --   swiftfind-auto-release  pure SQL: closes the inspection window and queues
 --                           the payouts for the orders it releases.
 --   swiftfind-payout-sweep  HTTP: asks the Edge Function to send whatever is
---                           queued. It reads the service role key from Vault at
---                           run time, so no secret is stored in cron.job.
---
--- Create the Vault secret once (never commit it):
---   select vault.create_secret('<service_role_key>', 'swiftfind_service_role_key');
+--                           queued, carrying the token from
+--                           public.payout_sweep_token. No secret is stored in
+--                           cron.job.
 do $$
 begin
   perform cron.unschedule(jobid) from cron.job where jobname = 'swiftfind-auto-release';
@@ -563,18 +582,21 @@ end $$;
 
 do $$
 begin
-  if exists (select 1 from vault.decrypted_secrets where name = 'swiftfind_service_role_key') then
-    perform cron.unschedule(jobid) from cron.job where jobname = 'swiftfind-payout-sweep';
-    perform cron.schedule('swiftfind-payout-sweep', '*/15 * * * *', $job$
-      select net.http_post(
-        url := 'https://smrympbavogsjzauzudq.supabase.co/functions/v1/paystack-payout',
-        headers := jsonb_build_object(
-          'Content-Type', 'application/json',
-          'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'swiftfind_service_role_key')
-        ),
-        body := '{"action":"sweep","limit":20}'::jsonb,
-        timeout_milliseconds := 20000
-      );
-    $job$);
-  end if;
+  perform cron.unschedule(jobid) from cron.job where jobname = 'swiftfind-payout-sweep';
+  perform cron.schedule('swiftfind-payout-sweep', '*/15 * * * *', $job$
+    select net.http_post(
+      url := 'https://smrympbavogsjzauzudq.supabase.co/functions/v1/paystack-payout',
+      headers := jsonb_build_object(
+        'Content-Type', 'application/json',
+        -- The publishable key is already public (it ships in supabase/config.js);
+        -- it only gets the request past the functions gateway.
+        'apikey', 'sb_publishable_qrcDMVb1NgHFsl089hhmnw_9wvUzwf7',
+        -- The real authorisation: a random token only the database and the
+        -- function can read.
+        'x-sweep-token', (select token from public.payout_sweep_token where id = 1)
+      ),
+      body := '{"action":"sweep","limit":20}'::jsonb,
+      timeout_milliseconds := 20000
+    );
+  $job$);
 end $$;

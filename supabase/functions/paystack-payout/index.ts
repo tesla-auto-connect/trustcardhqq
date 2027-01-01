@@ -191,11 +191,20 @@ Deno.serve(async (req) => {
   }
 
   const token = String(payload?.firebaseToken || req.headers.get("x-firebase-token") || "");
-  const systemCall = Boolean(SERVICE_ROLE_KEY) && bearer(req) === SERVICE_ROLE_KEY;
-  const user = systemCall ? null : await verifyFirebaseToken(token);
+  // The cron job cannot hold the service role key, so it proves itself with
+  // the token in public.payout_sweep_token. A real service role call still works.
+  let systemCall = Boolean(SERVICE_ROLE_KEY) && (bearer(req) === SERVICE_ROLE_KEY || req.headers.get("apikey") === SERVICE_ROLE_KEY);
+  if (!systemCall) {
+    const presented = String(req.headers.get("x-sweep-token") || payload?.sweepToken || "");
+    if (presented) {
+      const { data } = await service.from("payout_sweep_token").select("token").eq("id", 1).maybeSingle();
+      systemCall = Boolean(data?.token) && presented === String(data.token);
+    }
+  }
+  const user = await verifyFirebaseToken(token);
 
   if (action === "sweep") {
-    if (!systemCall) return json({ ok: false, error: "sweep needs the service role" }, 403);
+    if (!systemCall) return json({ ok: false, error: "sweep needs the platform token" }, 403);
     const results = await drainQueue({ limit: Number(payload?.limit) || 20 });
     return json({ ok: true, processed: results.length, results });
   }

@@ -179,7 +179,8 @@ test("the payout function holds the secret and never leaks it", () => {
   assert.match(PAYOUT_FN, /Deno\.env\.get\("PAYSTACK_SECRET_KEY"\)/);
   assert.doesNotMatch(PAYOUT_FN, /sk_live_|sk_test_/, "no key may be committed");
   assert.doesNotMatch(PAYOUT_FN, /PAYSTACK_SECRET_KEY\s*=\s*"sk_/);
-  assert.match(PAYOUT_FN, /if \(!systemCall\) return json\(\{ ok: false, error: "sweep needs the service role" \}, 403\)/);
+  assert.match(PAYOUT_FN, /if \(!systemCall\) return json\(\{ ok: false, error: "sweep needs the platform token" \}, 403\)/);
+  assert.match(PAYOUT_FN, /service\.from\("payout_sweep_token"\)/, "the sweep token is read server-side");
   assert.match(PAYOUT_FN, /service\.rpc\("payout_claim_next"/);
   assert.match(PAYOUT_FN, /service\.rpc\("payout_mark_transfer"/);
   assert.match(PAYOUT_FN, /seller_kyc/, "withdrawals keep the identity gate");
@@ -224,6 +225,7 @@ test("released orders that were never queued are backfilled", () => {
 test("the cron jobs run the engine without an admin", () => {
   assert.match(PAYOUTS_SQL, /cron\.schedule\('swiftfind-auto-release', '\*\/15 \* \* \* \*', 'select public\.escrow_auto_release\(\);'\)/);
   assert.match(PAYOUTS_SQL, /cron\.schedule\('swiftfind-payout-sweep', '\*\/15 \* \* \* \*'/);
-  assert.match(PAYOUTS_SQL, /vault\.decrypted_secrets where name = 'swiftfind_service_role_key'/);
-  assert.doesNotMatch(PAYOUTS_SQL, /sb_secret_|service_role_key'\s*,\s*'eyJ/, "no literal key in the schedule");
+  assert.match(PAYOUTS_SQL, /'x-sweep-token', \(select token from public\.payout_sweep_token where id = 1\)/);
+  assert.match(PAYOUTS_SQL, /alter table public\.payout_sweep_token enable row level security/);
+  assert.doesNotMatch(PAYOUTS_SQL, /sb_secret_|eyJhbGciOi/, "no service-role secret in the schedule");
 });

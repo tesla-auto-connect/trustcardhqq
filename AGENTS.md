@@ -86,8 +86,12 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
   (`payout_transfers`) and the money functions; they are service-role only.
   `confirmRelease` queues the payout, `escrow_auto_release()` closes the 72-hour
   inspection window (a dispute freezes the order), and the pg_cron jobs
-  `swiftfind-auto-release` / `swiftfind-payout-sweep` keep the queue moving (the
-  sweep reads the service role key from Vault). The vendor receives the product
+  `swiftfind-auto-release` / `swiftfind-payout-sweep` keep the queue moving. The
+  sweep authenticates with the random token in `public.payout_sweep_token`
+  (service-role-only, read by both the cron job and the function) because pg_cron
+  has no access to the service-role key; the publishable key only gets the
+  request past the functions gateway. `payout_backfill()` queues released orders
+  that predate the engine, so nothing waits for an admin. The vendor receives the product
   price; the 5% escrow fee stays in the platform balance because it is never
   transferred. `supabase/functions/paystack-payout` holds
   `PAYSTACK_SECRET_KEY`, resolves the account, creates the Paystack recipient and
