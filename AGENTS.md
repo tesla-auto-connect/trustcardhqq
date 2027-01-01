@@ -17,6 +17,15 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
 - `owner.js` — ES module for all client behaviour: auth, directory rendering,
   dashboard, KYC UI, inventory, claims, products feed, admin verification. It
   imports the Firestore-shaped adapter in `supabase/db.js`, not the Firestore SDK.
+- `services/` — the routing core `owner.js` imports. `routes.mjs` is the single
+  route table (business/shop, product, country/state/city/category, marketplace,
+  `/login`+`/register`, `/dashboard/<section>`, `/post-product`) and takes the
+  live catalogue (cities, categories, states, countries) as an injected config.
+  `router.mjs` is the one navigation controller (boot, popstate, link clicks,
+  dashboard buttons, sign-in landing, logout all call it, so one decision, one
+  history write and one render happen per navigation). `session.mjs` owns who is
+  signed in and the "where does a finished sign-in land" intent. `events.mjs` /
+  `log.mjs` are the shared bus and logger.
 - `supabase/` — live database layer: `schema.sql` (tables, generated columns,
   indexes, RLS, atomic write RPC), `client.js` / `db.js` (browser adapter), and
   `functions/db/index.ts` (verified Edge Function for privileged reads/writes).
@@ -468,15 +477,28 @@ Firebase web SDK config already embedded in `owner.js`.
   hub, then calls `handleDirectoryFilterChange()`, so a flag tap is the same
   route as the location picker (`/country/<slug>`), and
   `syncFooterCountryFlags()` marks the active badge with `aria-pressed`.
-- `initializeDirectoryRouting()` runs twice: once at module load and again
-  from `DOMContentLoaded`. The first pass happens before `window.showView`,
-  `window.applyDashboardSection` and `window.openAuth` are assigned at the
-  bottom of `owner.js`, so every window call inside the router is optional
-  (`window.showView?.(...)`). A hard call there throws during module evaluation
-  and kills the rest of the file — the directory never renders and
-  `/dashboard/<section>` silently falls back to the homepage.
+- Routing boots twice on purpose: `sfRouter.start({ render: renderResolvedRoute })`
+  runs at module load and `refreshRouterWhenShellIsReady()` repeats the pass from
+  `DOMContentLoaded` (or immediately when the module loads late). The first pass
+  happens before `window.showView`, `window.applyDashboardSection` and
+  `window.openAuth` are assigned lower in `owner.js`, so every window call inside
+  a renderer is optional (`window.showView?.(...)`). A hard call there throws
+  during module evaluation and kills the rest of the file — the directory never
+  renders and `/dashboard/<section>` silently falls back to the homepage.
   `DASHBOARD_SECTIONS` / `DASHBOARD_SECTION_TITLES` are read by that first pass,
   so they are declared above the boot call. `spa-routing.test.js` asserts both.
+- A guard never decides before the auth provider answers. Until
+  `session.isResolved()`, a protected route renders `ROUTE_STATUS.PENDING`
+  (`#sf-session-pending`, no page swap) and the router re-dispatches on
+  `session.waitUntilResolved()` only when the provider has not answered inside
+  `timeoutMs`. A render that comes back to the same path too often inside
+  `loopWindowMs` is treated as a redirect cycle and replaced with `/`. Every
+  render gets a generation token; `router.isCurrent(gen)` drops a stale async
+  paint. Do not paint a page from `onAuthStateChanged` — it records the session
+  and asks `sfRouter.landAfterSignIn()` / `sfRouter.refresh()` to do the rest.
+- `updateDirectoryMetadata()` only retitles the tab for a directory route
+  (`sfRouter.current()?.kind === "directory"`), so a late listing refresh cannot
+  rename the dashboard, the sign-in gate or a marketplace page.
 - The unscoped homepage feed is a pan-African mix, not an alphabetical one.
   `fetchBusinessPage()` with no search, country, state, city or category delegates
   to `fetchMixedBusinessPage()`, which counts Nigeria and `country != Nigeria`,
@@ -609,8 +631,8 @@ Firebase web SDK config already embedded in `owner.js`.
   confirm all 17 tables, 28 policies, generated columns and the `apply_db_ops` /
   `platform_buyer_totals` RPCs are present.
 - `+ Post Product` opens the dedicated `/post-product` page (`#view-post-product`),
-  never the dashboard inventory form. `goToPostProduct()` pushes the path,
-  `parseDirectoryRoute()` sets `postProduct` before the city fallback can swallow
+  never the dashboard inventory form. `goToPostProduct()` is one router call,
+  `services/routes.mjs` sets `postProduct` before the city fallback can swallow
   the segment, and a sign-in started there returns to the page. The router
   settles the page's visibility before `setDirectoryHomeVisibility()` runs, so
   Back cannot leave the form on screen under `/`.
