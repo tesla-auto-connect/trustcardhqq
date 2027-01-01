@@ -190,6 +190,8 @@ declare
   v_waybill text;
   v_photo jsonb;
   v_urls jsonb := '[]'::jsonb;
+  v_payout jsonb := '{}'::jsonb;
+  v_queue jsonb := '{}'::jsonb;
   v_body text;
   v_role text;
   v_other text;
@@ -703,6 +705,9 @@ begin
         'NGN ' || to_char(coalesce(nullif(v_order->>'price', '')::numeric, 0), 'FM999,999,999') || ' is now available to withdraw.',
         '/dashboard'
       );
+      -- Queue the vendor payout now. The Edge Function sends it immediately when
+      -- the buyer's page asks, and the cron sweep catches it otherwise.
+      perform public.payout_queue_order(v_order ->> 'id');
       perform public.escrow_notify(
         v_uid, 'funds_released', 'Order completed',
         'You released the escrow payment for ' || coalesce(v_order->>'productTitle', 'your item') || '. Thanks for keeping it safe.',
@@ -774,21 +779,27 @@ begin
         coalesce(sum(case when o.status = 'COMPLETED_RELEASED' then o.fee_amount else 0 end), 0)
       into v_pending, v_disputed, v_available, v_commission
       from public.orders o where o.seller_uid = v_uid;
-      select coalesce(sum(amount), 0) into v_withdrawn
-      from public.payout_requests where uid = v_uid and status in ('requested', 'paid');
+      -- The payout ledger is the only record of money that left escrow, so the
+      -- wallet reads it instead of re-deriving what was withdrawn.
+      v_payout := public.payout_summary(v_uid);
       return jsonb_build_object(
         'wallet', jsonb_build_object(
           'pending', v_pending,
-          'available', greatest(0, v_available - v_withdrawn),
+          'available', coalesce((v_payout ->> 'available')::numeric, 0),
           'disputed', v_disputed,
           'commission', v_commission,
-          'withdrawn', v_withdrawn
+          'withdrawn', coalesce((v_payout ->> 'paid')::numeric, 0),
+          'inFlight', coalesce((v_payout ->> 'inFlight')::numeric, 0)
         ),
+        'payouts', coalesce(v_payout -> 'transfers', '[]'::jsonb),
         'payoutAccount', (
           select jsonb_build_object(
             'bankName', a.bank_name,
             'accountNumber', a.account_number,
-            'accountName', a.account_name
+            'accountName', a.account_name,
+            'bankCode', a.bank_code,
+            'recipientStatus', coalesce(a.recipient_status, 'pending'),
+            'verified', coalesce(a.recipient_code, '') <> ''
           ) from public.vendor_payout_accounts a where a.uid = v_uid
         ),
         'identity', (
@@ -917,14 +928,24 @@ begin
       if coalesce(v_payout_name, '') = '' then
         raise exception 'Save the bank account you want to withdraw to first.';
       end if;
-      insert into public.payout_requests (id, uid, amount, status, created_at, data)
-      values ('pay_' || replace(gen_random_uuid()::text, '-', ''), v_uid, v_amount, 'requested', now(), '{}'::jsonb);
+      -- Queueing here keeps one ledger: payout_transfers holds every payout,
+      -- whether it was triggered by an order release or by this request. The
+      -- transfer itself is sent by the paystack-payout Edge Function.
+      v_queue := public.payout_queue_balance(v_uid, v_amount);
+      if not coalesce((v_queue ->> 'ok')::boolean, false) then
+        raise exception '%', case v_queue ->> 'reason'
+          when 'recipient_missing' then 'Verify your bank account first — Paystack needs a transfer recipient.'
+          when 'payout_account_missing' then 'Save the bank account you want to withdraw to first.'
+          when 'amount_exceeds_available' then 'That is more than your available balance.'
+          when 'no_available_balance' then 'There is nothing to withdraw yet.'
+          else 'Could not start this withdrawal.' end;
+      end if;
       perform public.escrow_notify(
-        v_uid, 'payout', 'Withdrawal requested',
-        'NGN ' || to_char(v_amount, 'FM999,999,999') || ' is queued to your bank account.',
-        '/dashboard'
+        v_uid, 'payout', 'Withdrawal started',
+        'NGN ' || to_char(v_amount, 'FM999,999,999') || ' is on its way to your bank account.',
+        '/dashboard/wallet'
       );
-      return jsonb_build_object('ok', true, 'amount', v_amount);
+      return jsonb_build_object('ok', true, 'amount', v_amount, 'queued', true);
     end if;
 
     -- ----------------------------------------------------------- notifications
@@ -1100,6 +1121,12 @@ as $$
       when p_order->>'sellerUid' = p_uid then 'seller'
       else 'admin'
     end,
+    'payoutStatus', coalesce(p_order->>'payoutStatus', ''),
+    'payoutAmount', coalesce(nullif(p_order->>'payoutAmount', '')::numeric, 0),
+    'payoutReference', coalesce(p_order->>'payoutReference', ''),
+    'payoutUpdatedAt', coalesce(p_order->>'payoutUpdatedAt', ''),
+    'releasedBy', coalesce(p_order->>'releasedBy', ''),
+    'autoReleased', coalesce((p_order->>'autoReleased')::boolean, false),
     'createdAt', coalesce(p_order->>'createdAt', ''),
     'updatedAt', coalesce(p_order->>'updatedAt', ''),
     'dispatch', p_order->'dispatch',

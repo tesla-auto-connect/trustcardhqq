@@ -152,6 +152,33 @@ async function handleCharge(event: Record<string, unknown>, source: string) {
   return { ok: true, orderId, result };
 }
 
+// transfer.success / transfer.failed / transfer.reversed come back from Paystack
+// for the payouts this platform sends. `payout_mark_transfer` is idempotent, so a
+// retried webhook cannot flip a paid transfer or pay twice.
+async function handleTransfer(event: Record<string, unknown>) {
+  const type = String(event?.event || "");
+  const data = (event?.data || {}) as Record<string, any>;
+  const reference = String(data?.reference || "");
+  if (!reference) return { ok: false, reason: "reference_missing" };
+  const statuses: Record<string, string> = {
+    "transfer.success": "success",
+    "transfer.failed": "failed",
+    "transfer.reversed": "reversed"
+  };
+  const status = statuses[type];
+  if (!status) return { ok: true, ignored: type };
+  const { data: result, error } = await service.rpc("payout_mark_transfer", {
+    p_reference: reference,
+    p_status: status,
+    p_transfer_code: String(data?.transfer_code || "") || null,
+    p_reason: status === "success" ? null : String(data?.reason || data?.failures?.[0]?.reason || ""),
+    p_payload: { webhook: type }
+  });
+  if (error) throw new Error(`payout_mark_transfer failed: ${error.message}`);
+  log("transfer event", { reference, status });
+  return { ok: true, reference, status, result };
+}
+
 async function handleEvent(event: Record<string, unknown>) {
   const type = String(event?.event || "");
   const data = (event?.data || {}) as Record<string, any>;
@@ -173,6 +200,9 @@ async function handleEvent(event: Record<string, unknown>) {
     }
     return applySubscription(decision, eventIdOf(event), event);
   }
+
+  // Transfer events close the loop on a payout the engine already sent.
+  if (type.startsWith("transfer.")) return handleTransfer(event);
 
   log("event ignored", { type });
   return { ok: true, ignored: type };

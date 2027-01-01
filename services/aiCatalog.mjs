@@ -1,0 +1,329 @@
+// Category-matched product catalogue: the part that keeps a shop from going
+// live empty.
+//
+// Every business belongs to a niche (auto parts, phones, solar, electronics,
+// fashion, building materials, provisions, services). For each niche this file
+// holds a small set of real items with a Nigerian price band. A deterministic
+// seed — the shop id — picks four to six of them and lands each price inside its
+// band, so the same shop always gets the same catalogue and a backfill is a
+// no-op the second time it runs.
+//
+// Nothing here touches the network: the caller writes the rows.
+
+export const AI_CATALOG_SOURCE = "ai_catalog";
+export const AI_CATALOG_MIN = 4;
+export const AI_CATALOG_MAX = 6;
+// A price is rounded to this step so a generated row never reads like a
+// spreadsheet ("₦18,437").
+export const PRICE_STEP_NGN = 500;
+
+const NICHE_AUTO_PARTS = "auto_parts";
+const NICHE_PHONES = "phones";
+const NICHE_SOLAR = "solar";
+const NICHE_ELECTRONICS = "electronics";
+const NICHE_FASHION = "fashion";
+const NICHE_BUILDING = "building";
+const NICHE_PROVISIONS = "provisions";
+const NICHE_SERVICES = "services";
+const NICHE_GENERAL = "general";
+
+// Order matters: "Phone & Laptop Repairs" must not fall through to "phones"
+// because the word "laptop" appears in an electronics pattern first.
+export const NICHE_RULES = Object.freeze([
+  { niche: NICHE_AUTO_PARTS, patterns: [/auto|spare|motor|car|tyre|tire|mechanic|panel beat|vehicle/i] },
+  { niche: NICHE_SOLAR, patterns: [/solar|inverter|battery|panel|renewable|power solution/i] },
+  { niche: NICHE_PHONES, patterns: [/phone|gadget|mobile|smartphone|accessor/i] },
+  { niche: NICHE_ELECTRONICS, patterns: [/electronic|laptop|computer|tv|television|fridge|freezer|generator|appliance|gaming/i] },
+  { niche: NICHE_FASHION, patterns: [/fashion|tailor|cloth|boutique|ankara|shoe|bag|wear|salon|hair|beauty|cosmetic/i] },
+  { niche: NICHE_BUILDING, patterns: [/building|material|cement|tile|plumb|paint|hardware|roofing|timber|pop/i] },
+  { niche: NICHE_PROVISIONS, patterns: [/provision|supermarket|food|grocery|rice|market|bakery|restaurant|kitchen|catering/i] },
+  { niche: NICHE_SERVICES, patterns: [/repair|service|logistics|dispatch|haulage|printing|photograph|clinic|pharmacy|consult|install/i] }
+]);
+
+// City price factors. Lagos and Abuja carry a premium, the South-East hubs a
+// discount, everything else trades at par. A shop with no known city pays the
+// national band.
+export const CITY_FACTORS = Object.freeze({
+  lagos: 1.08,
+  "port harcourt": 1.04,
+  abuja: 1.08,
+  kano: 1,
+  ibadan: 1,
+  benin: 1,
+  onitsha: 0.96,
+  nnewi: 0.95,
+  aba: 0.95,
+  owerri: 0.97,
+  enugu: 0.97,
+  uyo: 0.97,
+  jos: 0.98,
+  kaduna: 0.98
+});
+
+const template = (title, condition, [low, high], description) => ({ title, condition, band: [low, high], description });
+
+export const CATALOG_TEMPLATES = Object.freeze({
+  [NICHE_AUTO_PARTS]: [
+    template("Front brake pad set (Toyota Corolla 2009–2019)", "Brand New", [8500, 18000], "Genuine front brake pad set, fits Toyota Corolla 2009–2019. Fitted in-shop with a brake fluid top-up."),
+    template("Shock absorber pair (Honda Accord)", "Brand New", [22000, 45000], "Gas shock absorber pair for Honda Accord. Sold per pair, fitting available on site."),
+    template("Car battery 75Ah maintenance-free", "Brand New", [65000, 110000], "75Ah maintenance-free battery with 12-month warranty. Old battery accepted in part exchange."),
+    template("Engine oil 5W-30 (5 litres)", "Brand New", [18000, 35000], "Fully synthetic 5W-30 engine oil, 5-litre pack. Oil filter and labour quoted separately."),
+    template("Headlamp assembly (Toyota Highlander)", "UK Used", [25000, 60000], "Clean UK-used headlamp assembly, tested before dispatch. Left or right side available."),
+    template("Side mirror with indicator (Lexus RX350)", "UK Used", [12000, 25000], "Complete side mirror with indicator, plug-and-play connector. Specify the side when ordering.")
+  ],
+  [NICHE_PHONES]: [
+    template("iPhone 11 64GB", "UK Used", [285000, 360000], "UK-used iPhone 11, 64GB, battery health above 85%. Comes with a charger and a 7-day check warranty."),
+    template("Tecno Camon 20 (256GB)", "Brand New", [185000, 240000], "Brand-new Tecno Camon 20, 8GB RAM, 256GB storage, sealed with a one-year warranty."),
+    template("Infinix Hot 30 (128GB)", "Brand New", [150000, 190000], "Brand-new Infinix Hot 30, 128GB storage, 5000mAh battery, sealed carton."),
+    template("20,000mAh power bank", "Brand New", [18000, 35000], "Fast-charging 20,000mAh power bank with USB-C and dual USB-A outputs."),
+    template("65W fast charger with cable", "Brand New", [5000, 12000], "65W GaN fast charger with a braided USB-C cable, works with most Android and iPhone models."),
+    template("Wireless earbuds with charging case", "Brand New", [15000, 45000], "Bluetooth 5.3 earbuds with a charging case and touch controls. Tested before dispatch.")
+  ],
+  [NICHE_SOLAR]: [
+    template("1.5kVA pure sine wave inverter", "Brand New", [180000, 260000], "1.5kVA pure sine wave inverter for a small home or shop. Installation quoted separately."),
+    template("200Ah deep-cycle battery", "Brand New", [250000, 340000], "200Ah deep-cycle tubular battery for inverter systems, with a 12-month warranty."),
+    template("200W monocrystalline solar panel", "Brand New", [45000, 70000], "200W monocrystalline panel with mounting brackets and MC4 connectors."),
+    template("1kVA hybrid inverter with MPPT", "Brand New", [320000, 450000], "1kVA hybrid inverter with a built-in MPPT controller. Runs lights, fans and a TV."),
+    template("Solar street light 100W", "Brand New", [55000, 90000], "100W all-in-one solar street light with motion sensor and remote."),
+    template("Solar installation and wiring kit", "Brand New", [35000, 60000], "Cables, breakers, changeover switch and mounting hardware for a small installation.")
+  ],
+  [NICHE_ELECTRONICS]: [
+    template("HP EliteBook 840 G6 (i5, 16GB, 512GB SSD)", "UK Used", [420000, 650000], "UK-used HP EliteBook, Core i5, 16GB RAM, 512GB SSD. Battery and keyboard tested."),
+    template("Dell Latitude 7490 (i7, 16GB, 512GB SSD)", "UK Used", [380000, 580000], "UK-used Dell Latitude 7490, Core i7, 16GB RAM, 512GB SSD, backlit keyboard."),
+    template('43" smart television', "Brand New", [220000, 320000], 'Brand-new 43-inch smart TV, full HD, with a wall bracket and one-year warranty.'),
+    template("2.5kVA petrol generator", "Brand New", [280000, 420000], "2.5kVA petrol generator, key start, low fuel consumption. Serviced before delivery."),
+    template("Double-door refrigerator 350L", "Brand New", [260000, 420000], "350-litre double-door refrigerator, frost free, with a two-year compressor warranty."),
+    template("Bluetooth soundbar 120W", "Brand New", [45000, 85000], "120W soundbar with HDMI ARC and Bluetooth, remote included.")
+  ],
+  [NICHE_FASHION]: [
+    template("Ankara fabric — 6 yards", "Brand New", [12000, 25000], "Premium Ankara wax print, 6 yards, colourfast and suitable for a full outfit."),
+    template("Senator wear (two-piece)", "Brand New", [35000, 85000], "Tailored two-piece senator wear in your size. Made to measure in 3–5 days."),
+    template("Italian leather shoes", "Brand New", [25000, 60000], "Genuine leather shoes, sizes 40–46, with a shoe bag."),
+    template("Designer handbag", "Brand New", [18000, 45000], "Structured handbag with a detachable strap and dust bag."),
+    template("Ready-to-wear gown", "Brand New", [22000, 65000], "Ready-to-wear gown in sizes 8–16. Alteration available in-shop."),
+    template("Bridal gele and makeup package", "Repair Service", [40000, 120000], "Gele tying, bridal makeup and touch-up kit for the wedding day.")
+  ],
+  [NICHE_BUILDING]: [
+    template("Dangote cement 50kg", "Brand New", [9500, 12500], "50kg bag of Dangote cement. Bulk orders delivered within the city."),
+    template("12mm reinforcement rod (12m)", "Brand New", [12000, 18000], "12mm reinforcement rod, 12-metre length, from a certified mill."),
+    template("POP cement 25kg", "Brand New", [6500, 9500], "25kg plaster of Paris cement for ceiling and wall finishing."),
+    template("Floor tiles (per square metre)", "Brand New", [6000, 12000], "Porcelain floor tiles, 60x60cm, priced per square metre."),
+    template("Emulsion paint 20 litres", "Brand New", [38000, 55000], "20-litre premium emulsion paint, covers about 120 square metres per coat."),
+    template("PVC ceiling board (per piece)", "Brand New", [3500, 7000], "PVC ceiling board, 25cm x 5.95m, with matching trunking.")
+  ],
+  [NICHE_PROVISIONS]: [
+    template("Rice 50kg (long grain)", "Brand New", [62000, 85000], "50kg bag of long-grain parboiled rice, destoned and sealed."),
+    template("Beans 50kg (brown)", "Brand New", [75000, 95000], "50kg bag of brown beans, cleaned and hand-sorted."),
+    template("Palm oil 25 litres", "Brand New", [45000, 65000], "25-litre keg of red palm oil, pressed locally and filtered."),
+    template("Garri 50kg (white)", "Brand New", [30000, 45000], "50kg bag of white garri, sieved and ready for the market."),
+    template("Vegetable oil 25 litres", "Brand New", [38000, 55000], "25-litre jerrycan of refined vegetable oil."),
+    template("Tomato paste carton (100 sachets)", "Brand New", [18000, 30000], "Carton of 100 sachets of concentrated tomato paste.")
+  ],
+  [NICHE_SERVICES]: [
+    template("Phone screen replacement (iPhone)", "Repair Service", [35000, 85000], "Original-quality screen replacement with a 30-day workmanship warranty."),
+    template("Laptop diagnosis and repair", "Repair Service", [15000, 45000], "Full diagnosis, cleaning and repair quote. Parts are quoted separately."),
+    template("Braiding and styling (knotless)", "Repair Service", [15000, 35000], "Knotless braids including hair, finished in about four hours."),
+    template("Same-day dispatch within the city", "Repair Service", [2500, 6000], "Same-day bike dispatch inside the city, tracked to the door."),
+    template("500 full-colour flyers", "Repair Service", [25000, 40000], "A5 full-colour flyers, 130gsm paper, ready in 48 hours."),
+    template("Event photography (half day)", "Repair Service", [60000, 150000], "Half-day event coverage with edited photos delivered in five days.")
+  ],
+  [NICHE_GENERAL]: [
+    template("Rechargeable standing fan", "Brand New", [38000, 65000], "Rechargeable standing fan with LED light, runs up to eight hours on a charge."),
+    template("Water dispenser with cabinet", "Brand New", [65000, 120000], "Hot and cold water dispenser with a storage cabinet."),
+    template("Stainless steel cooking pot set", "Brand New", [28000, 60000], "Five-piece stainless steel pot set with lids."),
+    template("Plastic storage chair (set of 4)", "Brand New", [22000, 45000], "Set of four stackable plastic chairs for events or a shop."),
+    template("Chest freezer 200L", "Brand New", [220000, 340000], "200-litre chest freezer with a fast-freeze mode and a two-year warranty."),
+    template("Cordless drill kit", "Brand New", [45000, 85000], "18V cordless drill kit with two batteries and a 30-piece bit set.")
+  ]
+});
+
+function textOf(business = {}) {
+  const tags = Array.isArray(business?.tags) ? business.tags.join(" ") : business?.tags || "";
+  const services = Array.isArray(business?.services) ? business.services.join(" ") : business?.services || "";
+  return [business?.category, business?.subcategory, business?.name, tags, services]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// The niche decides which templates a shop may draw from. A business with no
+// recognisable words falls back to the general catalogue instead of guessing.
+export function resolveNiche(business = {}) {
+  const haystack = textOf(business);
+  if (!haystack) return NICHE_GENERAL;
+  for (const rule of NICHE_RULES) {
+    if (rule.patterns.some(pattern => pattern.test(haystack))) return rule.niche;
+  }
+  return NICHE_GENERAL;
+}
+
+export function cityFactor(city = "") {
+  const key = String(city || "").trim().toLowerCase();
+  if (!key) return 1;
+  return CITY_FACTORS[key] ?? 1;
+}
+
+// FNV-1a: small, stable and dependency-free. The same seed always yields the
+// same sequence, which is what makes the backfill idempotent.
+export function seedFrom(value = "") {
+  let hash = 0x811c9dc5;
+  const text = String(value);
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+// mulberry32: a 32-bit generator whose first draw is already well spread. An
+// xorshift needs warm-up rounds before small seeds stop returning near-zero,
+// which would pin every price to the bottom of its band.
+export function createRandom(seed) {
+  let state = (Number(seed) || 1) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let value = state;
+    value = Math.imul(value ^ (value >>> 15), value | 1);
+    value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+    return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function roundToStep(value, step = PRICE_STEP_NGN) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return 0;
+  return Math.max(step, Math.round(amount / step) * step);
+}
+
+// A band, the city factor and the seed decide the exact price. The band is the
+// national range and the city factor slides the price inside it — up in Lagos,
+// down in the South-East hubs — so a generated price is never absurd for the
+// market it is quoted in and never leaves the band.
+export function priceFor(band = [0, 0], { city = "", seed = 0, index = 0 } = {}) {
+  const [low, high] = Array.isArray(band) ? band : [0, 0];
+  const min = Math.max(PRICE_STEP_NGN, Number(low) || 0);
+  const max = Math.max(min, Number(high) || min);
+  const random = createRandom(seed + index * 7919);
+  const factor = cityFactor(city);
+  const position = Math.min(1, Math.max(0, random() * factor));
+  const price = min + (max - min) * position;
+  return Math.min(max, Math.max(min, roundToStep(price)));
+}
+
+export function countFor(seed) {
+  const random = createRandom(seed);
+  const span = AI_CATALOG_MAX - AI_CATALOG_MIN + 1;
+  return AI_CATALOG_MIN + Math.floor(random() * span);
+}
+
+// Fisher-Yates with the seeded generator: a stable subset, never a random one.
+function pickTemplates(templates, seed, count) {
+  const pool = templates.slice();
+  const random = createRandom(seed + 104729);
+  for (let index = pool.length - 1; index > 0; index -= 1) {
+    const swap = Math.floor(random() * (index + 1));
+    [pool[index], pool[swap]] = [pool[swap], pool[index]];
+  }
+  return pool.slice(0, Math.min(count, pool.length));
+}
+
+// The rows the caller writes. `seed` and `source` make each row identifiable as
+// generated, so a re-run can replace its own output and nothing else.
+export function buildAiProducts({ business = {}, count = null, now = Date.now() } = {}) {
+  const niche = resolveNiche(business);
+  const templates = CATALOG_TEMPLATES[niche] || CATALOG_TEMPLATES[NICHE_GENERAL];
+  const key = aiCatalogKey(business);
+  const seed = seedFrom(key);
+  const city = business?.city || business?.hub || "";
+  const total = Math.max(AI_CATALOG_MIN, Math.min(AI_CATALOG_MAX, Number(count) || countFor(seed)));
+  const picked = pickTemplates(templates, seed, total);
+  return picked.map((item, index) => ({
+    title: item.title,
+    description: item.description,
+    price: priceFor(item.band, { city, seed, index }),
+    category: business?.category || nicheLabel(niche),
+    condition: item.condition,
+    location: city,
+    niche,
+    seed: key,
+    source: AI_CATALOG_SOURCE,
+    generatedAt: now
+  }));
+}
+
+export function nicheLabel(niche) {
+  const labels = {
+    [NICHE_AUTO_PARTS]: "Auto Spare Parts & Accessories",
+    [NICHE_PHONES]: "Phones & Gadgets",
+    [NICHE_SOLAR]: "Solar & Inverters",
+    [NICHE_ELECTRONICS]: "Electronics",
+    [NICHE_FASHION]: "Fashion & Beauty",
+    [NICHE_BUILDING]: "Building Materials",
+    [NICHE_PROVISIONS]: "Provisions & Food",
+    [NICHE_SERVICES]: "Services",
+    [NICHE_GENERAL]: "General Goods"
+  };
+  return labels[niche] || labels[NICHE_GENERAL];
+}
+
+// The idempotency key: one shop, one generated catalogue.
+export function aiCatalogKey(business = {}) {
+  return String(business?.id || business?.slug || business?.name || "").trim().toLowerCase() || "unknown-shop";
+}
+
+// A row is ours when it carries the source marker or the seed of this shop.
+export function isGeneratedProduct(product = {}, business = null) {
+  const source = String(product?.source || product?.product_source || product?.data?.source || "");
+  if (source === AI_CATALOG_SOURCE) return true;
+  if (!business) return false;
+  const seed = String(product?.ai_seed || product?.seed || "");
+  return Boolean(seed) && seed === aiCatalogKey(business);
+}
+
+// Placeholder rows are what this module exists to replace: numbered titles, a
+// price of ₦0/₦1, lorem text, or a duplicate of another row in the same shop.
+export const PLACEHOLDER_TITLES = Object.freeze([
+  /^(test|sample|demo|dummy|placeholder|item)\b/i,
+  /^item\s*\d+$/i,
+  /^(product|listing)\s*\d+$/i,
+  /\blorem ipsum\b/i,
+  /^n\/?a$/i
+]);
+
+export function isPlaceholderProduct(product = {}) {
+  const title = String(product?.title || product?.name || "").trim();
+  const description = String(product?.description || "").trim();
+  const price = Number(product?.price ?? product?.data?.price ?? 0);
+  if (!title) return true;
+  if (PLACEHOLDER_TITLES.some(pattern => pattern.test(title))) return true;
+  if (PLACEHOLDER_TITLES.some(pattern => pattern.test(description))) return true;
+  if (!Number.isFinite(price) || price <= 1) return true;
+  if (description.length < 20) return true;
+  return false;
+}
+
+// The backfill plan: replace the shop's placeholder rows and top it up to a full
+// generated catalogue. An already-correct shop returns an empty plan, which is
+// what makes the job safe to run on every sign-in.
+export function planCatalogBackfill({ business = {}, products = [], now = Date.now() } = {}) {
+  const rows = Array.isArray(products) ? products : [];
+  const generated = rows.filter(product => isGeneratedProduct(product, business));
+  const placeholders = rows.filter(product => !isGeneratedProduct(product, business) && isPlaceholderProduct(product));
+  const keep = rows.filter(product => !isGeneratedProduct(product, business) && !isPlaceholderProduct(product));
+  const seed = seedFrom(aiCatalogKey(business));
+  const wanted = Math.max(0, Math.min(AI_CATALOG_MAX, countFor(seed) - keep.length));
+  // Placeholders poison the shelf: drop them and rebuild the generated rows in
+  // one pass so the shop reads as one coherent catalogue.
+  const rebuild = placeholders.length > 0;
+  const catalogue = wanted > 0 ? buildAiProducts({ business, count: wanted, now }) : [];
+  const existingTitles = new Set((rebuild ? [] : generated).map(row => String(row?.title || "").toLowerCase()));
+  const create = rebuild ? catalogue : catalogue.filter(row => !existingTitles.has(row.title.toLowerCase()));
+  const remove = rebuild ? [...generated, ...placeholders] : [];
+  const topUp = !rebuild && create.length > 0;
+  return {
+    key: aiCatalogKey(business),
+    remove: remove.map(product => String(product?.id || "")).filter(Boolean),
+    create: topUp || rebuild ? create : [],
+    keep: keep.length,
+    changed: remove.length > 0 || (topUp || rebuild) && create.length > 0
+  };
+}

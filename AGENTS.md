@@ -63,6 +63,40 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
 - `.github/workflows/import-nigeria-businesses.yml` — weekly/manual importer run
   using the same strict rules.
 
+- **The session store is the only auth truth on `/post-product` and the
+  inventory panel.** `renderPostProductPage()` paints "Checking your account…"
+  until `session.isResolved()`, then decides from `session.user()`, and the
+  `session.subscribe()` handler repaints it on every change — including the
+  answer "nobody is signed in". A paint that guesses before the provider answers
+  is what once put the sign-in card under a "Welcome Back" toast.
+- **A signed-in account can always get a shop.** Sign-up runs
+  `ensureDefaultShop({ auto: true })`; `/post-product` and the inventory lock
+  both offer `createMyShopNow()`, which writes the default shop row with the
+  owner-writable fields only (`ownerUid`, `name`, `category`, `slug`, … — never
+  `claimed`/`trust_status`, which the `db` function rejects) and repaints both
+  pages unlocked. The inventory panel is no longer static markup.
+- **Products are never invented in the browser.** `services/aiCatalog.mjs` maps a
+  shop's category to a niche, picks 4–6 real items with Nigerian price bands and
+  a deterministic seed (the shop id), and `planCatalogBackfill()` returns what to
+  remove and what to create. Prices stay inside the band, on a ₦500 step, slid by
+  the city factor. The plan is idempotent, so the `catalog.generate` pipeline
+  (sign-in) and the "Generate AI Products" button can both run it. Every row is
+  written through `publishProductListing()` with `source: "ai_catalog"`.
+- **Payouts are hands-free.** `supabase/payouts.sql` owns the transfer ledger
+  (`payout_transfers`) and the money functions; they are service-role only.
+  `confirmRelease` queues the payout, `escrow_auto_release()` closes the 72-hour
+  inspection window (a dispute freezes the order), and the pg_cron jobs
+  `swiftfind-auto-release` / `swiftfind-payout-sweep` keep the queue moving (the
+  sweep reads the service role key from Vault). The vendor receives the product
+  price; the 5% escrow fee stays in the platform balance because it is never
+  transferred. `supabase/functions/paystack-payout` holds
+  `PAYSTACK_SECRET_KEY`, resolves the account, creates the Paystack recipient and
+  sends the transfer; the browser only asks it to act. `transfer.*` webhooks land
+  in `payout_mark_transfer`, which is forward-only and idempotent.
+- A bank account is not payable until Paystack has resolved it: the wallet's
+  "Verify & save payout account" stores `recipient_code`, and
+  `payout_queue_order` refuses to queue without one.
+
 ## Commands
 
 ```bash

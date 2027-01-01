@@ -5,9 +5,10 @@ import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/script
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
-import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=1";
+import { productPhotoSource, samplePhotoBadge, sampleProductPhoto } from "/product-photos.js?v=1";
 import { DASHBOARD_SECTIONS, createRouteParser, dashboardPath, dashboardSectionFromPath as dashboardSectionForPath, isAuthPath, parseMarketplaceRoute } from "/services/routes.mjs";
 import { createSessionStore } from "/services/session.mjs";
+import { planCatalogBackfill, buildAiProducts, AI_CATALOG_SOURCE } from "/services/aiCatalog.mjs";
 import { createRouter, ROUTE_STATUS } from "/services/router.mjs";
 import { events, EVENTS } from "/services/events.mjs";
 import { logger } from "/services/log.mjs";
@@ -204,8 +205,15 @@ session.hydrate();
 let currentUser = null;
 session.subscribe(({ user }) => {
   const next = user || null;
-  if (currentUser?.uid === next?.uid) return;
+  const changed = currentUser?.uid !== next?.uid;
   currentUser = next;
+  // Anything that painted a signed-out state while the provider was still
+  // answering has to paint again now — including the answer "nobody is signed
+  // in". This is the fix for "/post-product shows the sign-in card under a
+  // Welcome Back toast": the page reads the session, and the session tells it
+  // when the answer arrives.
+  if (isPostProductViewOpen()) renderPostProductPage();
+  if (changed) refreshInventoryGate().catch(() => {});
 });
 setSupabaseAuthTokenProvider(() => session.user()?.getIdToken?.() || "");
 let firebaseBusinesses = [];
@@ -254,7 +262,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "51";
+const SW_ASSET_VERSION = "52";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -3096,6 +3104,18 @@ window.sfHealth = (options = {}) => checkHealth({
       const filters = currentDirectoryServerFilters();
       await catalogueClient.page({ ...filters, offset: 0, pageSize: DIRECTORY_PAGE_SIZE });
       logger.debug("catalogue.warmed", { path });
+    },
+    // Sign-in is the moment a shop's shelf can be filled. The catalogue is keyed
+    // to the shop, so this writes only what is missing and is a no-op after.
+    generateCatalogue: async ({ uid }) => {
+      const user = session.user();
+      if (!user || (uid && user.uid !== uid)) return { created: 0, removed: 0 };
+      const shop = await ownerPostProductShop(user);
+      if (!shop || !isBusinessClaimed(shop)) return { created: 0, removed: 0 };
+      await refreshMyInventory();
+      const plan = planCatalogBackfill({ business: shop, products: myInventory });
+      if (!plan.changed) return { created: 0, removed: 0 };
+      return writeCatalogPlan(shop, plan);
     }
   });
   window.sfPipelines = pipelineEngine;
@@ -3342,6 +3362,7 @@ window.applyDashboardSection = (section = dashboardSectionFromPath()) => {
     else link.removeAttribute("aria-current");
   });
   document.title = DASHBOARD_SECTION_TITLES[active] || DASHBOARD_SECTION_TITLES.overview;
+  if (active === "products") refreshInventoryGate().catch(() => {});
   return active;
 };
 
@@ -3547,7 +3568,12 @@ window.handleEmailAuth = async (e) => {
     await authPersistenceReady;
     if (signingUp) {
       await createUserWithEmailAndPassword(auth, email, pass);
-      showToast("Account Created!", "Welcome to SwiftFind HQ. Complete your shop profile below to go live.");
+      showToast("Account Created!", "Welcome to SwiftFind HQ. Your free shop is being set up — add photos and your WhatsApp number to go live.");
+      // A new account owns a shop from the first second: the product form and
+      // the inventory panel unlock without asking for a second click.
+      ensureDefaultShop({ auto: true })
+        .then(() => Promise.all([renderPostProductPage(), refreshInventoryGate()]))
+        .catch(() => {});
     } else {
       await signInWithEmailAndPassword(auth, email, pass);
       showToast("Welcome Back!", "You are logged into your business dashboard.");
@@ -3765,6 +3791,7 @@ async function loadUserDashboard() {
   const initialListing = snap.exists() ? snap.data() : null;
   ownerBusinessClaimed = isBusinessClaimed(initialListing);
   renderDashboardOverview(initialListing);
+  refreshInventoryGate({ shop: initialListing }).catch(() => {});
   setDashboardMetric("owner-profile-views-count", initialListing?.profile_views ?? initialListing?.profileViews);
   setDashboardMetric("owner-inquiries-count", initialListing?.buyer_inquiries ?? initialListing?.buyerInquiries ?? initialListing?.inquiriesCount);
   setDashboardMetric("owner-whatsapp-clicks-count", initialListing?.whatsapp_clicks ?? initialListing?.whatsappClicks);
@@ -7682,7 +7709,7 @@ window.editProductListing = (productId) => {
 // One create path for a product listing. The dashboard form and the dedicated
 // /post-product page both call it so validation, moderation, photo checks and
 // the stored field set cannot drift apart.
-async function publishProductListing({ title, description, category, condition, price, image, imageHash = "", location = "", whatsapp = "", businessRef = null, business = null }) {
+async function publishProductListing({ title, description, category, condition, price, image, imageHash = "", location = "", whatsapp = "", businessRef = null, business = null, meta = {} }) {
   if (!currentUser) throw new Error("Sign in to post a product.");
   // Listing is free and frictionless: no NIN, no selfie. Identity is only
   // checked once, later, when escrow money is withdrawn.
@@ -7733,6 +7760,7 @@ async function publishProductListing({ title, description, category, condition, 
   }
   const created = await addDoc(collection(db, "products"), {
     ...draft,
+    ...meta,
     expires_at: Timestamp.fromMillis(draft.expires_at),
     created_at: serverTimestamp(),
     updated_at: serverTimestamp()
@@ -7762,10 +7790,10 @@ function populatePostProductLocations() {
   list.dataset.ready = "true";
 }
 
-async function ownerPostProductShop() {
-  if (!currentUser) return null;
+async function ownerPostProductShop(user = session.user()) {
+  if (!user) return null;
   try {
-    const ref = await resolveOwnerBusinessRef();
+    const ref = await resolveOwnerBusinessRef(user);
     const snapshot = await getDoc(ref);
     return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } : null;
   } catch (error) {
@@ -7774,8 +7802,15 @@ async function ownerPostProductShop() {
   }
 }
 
-// The page has two states: an explained gate and the form. Signing in from here
-// returns to this same page through onAuthStateChanged.
+function isPostProductViewOpen() {
+  const view = document.getElementById("view-post-product");
+  return Boolean(view) && !view.classList.contains("hidden");
+}
+
+// The page has two states — a gate and the form — and the session store is the
+// only thing allowed to decide which one. The page waits for the provider
+// before it paints, and the session subscription repaints it when the answer
+// changes, so a signed-in visitor is never left looking at the sign-in card.
 async function renderPostProductPage({ keepSuccess = false } = {}) {
   const gate = document.getElementById("post-product-gate");
   const form = document.getElementById("post-product-form");
@@ -7785,8 +7820,23 @@ async function renderPostProductPage({ keepSuccess = false } = {}) {
   populatePostProductCategories();
   populatePostProductLocations();
   if (!keepSuccess) success?.classList.add("hidden");
-  const shop = currentUser ? await ownerPostProductShop() : null;
-  const canPost = Boolean(currentUser && shop && (isBusinessClaimed(shop) || ownerBusinessClaimed));
+  const title = document.getElementById("post-product-gate-title");
+  const copy = document.getElementById("post-product-gate-copy");
+  const authButton = document.getElementById("post-product-gate-auth");
+  const shopButton = document.getElementById("post-product-gate-shop");
+  const dashboardButton = document.getElementById("post-product-gate-dashboard");
+  if (!session.isResolved()) {
+    gate.classList.remove("hidden");
+    form.classList.add("hidden");
+    [authButton, shopButton, dashboardButton].forEach(button => button?.classList.add("hidden"));
+    if (title) title.textContent = "Checking your account…";
+    if (copy) copy.textContent = "One moment while we confirm who is signed in.";
+    if (note) note.textContent = "";
+    return;
+  }
+  const user = session.user() || currentUser || null;
+  const shop = user ? await ownerPostProductShop(user) : null;
+  const canPost = Boolean(user && shop && (isBusinessClaimed(shop) || ownerBusinessClaimed));
   gate.classList.toggle("hidden", canPost);
   form.classList.toggle("hidden", !canPost);
   if (canPost) {
@@ -7799,23 +7849,196 @@ async function renderPostProductPage({ keepSuccess = false } = {}) {
     return;
   }
   if (note) note.textContent = "";
-  const title = document.getElementById("post-product-gate-title");
-  const copy = document.getElementById("post-product-gate-copy");
-  const authButton = document.getElementById("post-product-gate-auth");
-  const shopButton = document.getElementById("post-product-gate-shop");
-  const dashboardButton = document.getElementById("post-product-gate-dashboard");
-  authButton?.classList.toggle("hidden", Boolean(currentUser));
-  shopButton?.classList.toggle("hidden", !currentUser);
-  dashboardButton?.classList.toggle("hidden", !currentUser);
+  authButton?.classList.toggle("hidden", Boolean(user));
+  shopButton?.classList.toggle("hidden", !user);
+  dashboardButton?.classList.toggle("hidden", !user);
+  if (shopButton && user) shopButton.textContent = "Claim / Create My Shop Now";
   if (title && copy) {
-    title.textContent = currentUser ? "Claim your shop to post a product" : "Sign in to post a product";
-    copy.textContent = currentUser
-      ? "Every product belongs to a claimed shop, so buyers know who they are messaging. Claiming and verification are free."
+    title.textContent = user ? "One click unlocks your shop" : "Sign in to post a product";
+    copy.textContent = user
+      ? "You are signed in. Create your free shop profile now — no card, no NIN — and the form below opens straight away."
       : "Posting is free. Sign in or create a free account, claim your shop, then publish up to 10 items.";
   }
 }
 
 window.renderPostProductPage = renderPostProductPage;
+
+// "adaeze.obi@gmail.com" → "Adaeze Obi". A new account should open on a shop
+// with a human name, not on an email address.
+function shopNameFromEmail(email) {
+  const local = String(email || "").split("@")[0].replace(/[._-]+/g, " ").trim();
+  if (!local) return "My Shop";
+  return local.split(/\s+/).map(word => word.charAt(0).toUpperCase() + word.slice(1)).join(" ").slice(0, 60);
+}
+
+// A signed-in account can own a shop from its first second. Sign-up runs this
+// automatically; the /post-product gate and the inventory panel offer it as one
+// click, so nobody is ever stuck behind "Locked".
+async function ensureDefaultShop({ auto = false } = {}) {
+  const user = session.user() || currentUser;
+  if (!user) return null;
+  const ref = await resolveOwnerBusinessRef(user);
+  const snap = await getDoc(ref);
+  if (snap.exists() && String(snap.data()?.name || "").trim()) {
+    return { id: snap.id, ...snap.data() };
+  }
+  const email = String(user.email || "");
+  const name = String(user.displayName || "").trim() || shopNameFromEmail(email);
+  const payload = {
+    ownerUid: user.uid,
+    ownerEmail: email,
+    ownerName: name,
+    name,
+    category: "General Goods",
+    city: "",
+    state: "",
+    country: "Nigeria",
+    countryCode: "NG",
+    description: "New SwiftFind shop. Add your address, photos and WhatsApp number to appear in the directory.",
+    slug: `${directorySlug(name) || "shop"}-${String(user.uid).slice(0, 6)}`,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp()
+  };
+  await setDoc(ref, payload, { merge: true });
+  ownerBusinessClaimed = true;
+  events.emit(EVENTS.CLAIM_SUBMITTED, { businessId: ref.id, reason: auto ? "auto_onboarding" : "one_click" });
+  return { id: ref.id, ...payload };
+}
+
+window.createMyShopNow = async (event) => {
+  const button = event?.currentTarget || document.getElementById("inventory-unlock-btn") || document.getElementById("post-product-gate-shop");
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
+  try {
+    const shop = await ensureDefaultShop({ auto: false });
+    if (!shop) throw new Error("Sign in first, then create your shop.");
+    showToast("Shop ready", `${shop.name} is set up. Post your first product now.`);
+    await Promise.all([renderPostProductPage(), refreshInventoryGate({ shop })]);
+    return shop;
+  } catch (error) {
+    showToast("Could not create your shop", error.message || "Please try again.", "error");
+    return null;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
+  }
+};
+
+// The inventory panel unlocks itself. It used to be static markup with no way
+// out, so a signed-in vendor read "Locked" and could never post anything.
+async function refreshInventoryGate({ shop = undefined } = {}) {
+  const lock = document.getElementById("inventory-lock");
+  const tools = document.getElementById("inventory-tools");
+  const badge = document.getElementById("inventory-status-badge");
+  if (!lock || !tools) return;
+  const user = session.user() || currentUser;
+  let listing = shop;
+  if (listing === undefined) listing = user ? await ownerPostProductShop(user) : null;
+  const unlocked = Boolean(user && listing && isBusinessClaimed(listing));
+  tools.classList.toggle("hidden", !unlocked);
+  lock.classList.toggle("hidden", unlocked);
+  if (badge) {
+    badge.textContent = unlocked ? "Unlocked" : "Locked";
+    badge.className = unlocked
+      ? "rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-800"
+      : "rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900";
+  }
+  if (unlocked) return;
+  lock.innerHTML = user
+    ? `<p class="text-xs font-extrabold text-amber-900">Your shop is not set up yet.</p>
+       <p class="mt-1 text-[11px] font-semibold text-amber-800">One click creates your free shop profile and unlocks up to 10 product uploads. No card, no NIN.</p>
+       <button id="inventory-unlock-btn" type="button" onclick="createMyShopNow(event)" class="mt-2 rounded-xl bg-[#109B5A] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700">Claim / Create My Shop Now</button>`
+    : `<p class="text-xs font-extrabold text-amber-900">Sign in to manage inventory.</p>
+       <p class="mt-1 text-[11px] font-semibold text-amber-800">Your shop unlocks up to 10 product uploads. Posting needs no NIN.</p>
+       <button id="inventory-unlock-btn" type="button" onclick="openAuth(false)" class="mt-2 rounded-xl bg-[#109B5A] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-emerald-700">Sign in free</button>`;
+}
+
+window.refreshInventoryGate = refreshInventoryGate;
+window.ensureDefaultShop = ensureDefaultShop;
+
+// Both the one-click button and the sign-in pipeline write the same plan, so
+// the row shape lives in one place. Rows go through the single product write
+// path, which keeps validation, moderation and the photo check in force.
+async function writeCatalogPlan(shop, plan) {
+  let created = 0;
+  let removed = 0;
+  for (const id of plan.remove) {
+    try {
+      await deleteDoc(doc(db, "products", id));
+      removed += 1;
+    } catch (error) {
+      logger.warn("catalog.remove_failed", { id, message: error?.message || String(error) });
+    }
+  }
+  for (const row of plan.create) {
+    try {
+      await publishProductListing({
+        title: row.title,
+        description: row.description,
+        category: row.category,
+        condition: row.condition,
+        price: row.price,
+        image: sampleProductPhoto(row),
+        location: row.location || businessCityLabel(shop) || shop.hub || "",
+        whatsapp: shop.whatsapp || shop.phone || "",
+        businessRef: doc(db, "businesses", shop.id),
+        business: shop,
+        meta: {
+          source: AI_CATALOG_SOURCE,
+          ai_seed: row.seed,
+          ai_generated_at: row.generatedAt,
+          niche: row.niche
+        }
+      });
+      created += 1;
+    } catch (error) {
+      logger.warn("catalog.row_failed", { title: row.title, message: error?.message || String(error) });
+    }
+  }
+  return { created, removed };
+}
+
+// One click fills the shelf with the shop's own category catalogue.
+window.generateAiProducts = async (event) => {
+  const button = event?.currentTarget || document.getElementById("ai-catalog-btn");
+  const user = session.user() || currentUser;
+  if (!user) {
+    window.openAuth(false);
+    return null;
+  }
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+    button.textContent = "Writing your catalogue…";
+  }
+  try {
+    const shop = await ownerPostProductShop(user);
+    if (!shop || !isBusinessClaimed(shop)) throw new Error("Create your shop first, then generate products.");
+    await refreshMyInventory();
+    const plan = planCatalogBackfill({ business: shop, products: myInventory });
+    if (!plan.changed) {
+      showToast("Catalogue ready", "Your shop already has a full product catalogue.");
+      return { created: 0, removed: 0 };
+    }
+    const result = await writeCatalogPlan(shop, plan);
+    showToast("Products added", `${result.created} product${result.created === 1 ? "" : "s"} for ${shop.name} are live in your inventory.`);
+    await refreshMyInventory();
+    return result;
+  } catch (error) {
+    showToast("Could not generate products", error.message || "Please try again.", "error");
+    return null;
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.textContent = "Generate AI Products for My Category";
+    }
+  }
+};
 
 window.previewPostProductPhoto = async (event) => {
   const file = event.target.files?.[0];
@@ -8259,13 +8482,14 @@ window.switchMarketplaceView = (view) => {
   window.syncMarketplaceChrome?.();
 };
 
-async function resolveOwnerBusinessRef() {
-  const ownRef = doc(db, "businesses", currentUser.uid);
+async function resolveOwnerBusinessRef(user = session.user() || currentUser) {
+  if (!user?.uid) throw new Error("Sign in to manage a shop.");
+  const ownRef = doc(db, "businesses", user.uid);
   const ownSnap = await getDoc(ownRef);
   if (ownSnap.exists()) return ownRef;
   const claimed = await getDocs(query(
     collection(db, "businesses"),
-    where("ownerUid", "==", currentUser.uid),
+    where("ownerUid", "==", user.uid),
     limit(1)
   ));
   return claimed.empty ? ownRef : claimed.docs[0].ref;

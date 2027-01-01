@@ -20,6 +20,10 @@ import { events, EVENTS } from "/services/events.mjs";
 const ESCROW_RPC = `${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/rpc/escrow_gateway`;
 // The only endpoint that may mark an order paid. It holds the Paystack secret.
 const PAYSTACK_VERIFY_URL = `${SUPABASE_URL.replace(/\/$/, "")}/functions/v1/paystack-webhook`;
+// The payout engine: verifies a bank account, creates the Paystack recipient and
+// sends the transfer. It holds the secret key, so the browser only ever asks it
+// to do things and never sees a credential.
+const PAYSTACK_PAYOUT_URL = `${SUPABASE_URL.replace(/\/$/, "")}/functions/v1/paystack-payout`;
 const SIMULATED_PAYMENTS_KEY = "swiftfind_simulated_payments";
 let paystackInlinePromise = null;
 
@@ -800,6 +804,44 @@ async function paymentProviderReady() {
   }
 }
 
+// Every payout call carries the Firebase token: the function decides what the
+// caller may do, and the database decides what is owed.
+async function payoutCall(action, payload = {}) {
+  const token = await idToken().catch(() => "");
+  const response = await fetch(PAYSTACK_PAYOUT_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action, firebaseToken: token, ...payload })
+  });
+  const data = await response.json().catch(() => ({}));
+  return { ok: response.ok && data?.ok !== false, status: response.status, data, error: data?.error || data?.message || "" };
+}
+
+// The payout button must not promise a transfer the engine cannot send.
+async function payoutProviderReady() {
+  try {
+    const response = await fetch(PAYSTACK_PAYOUT_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", apikey: SUPABASE_ANON_KEY },
+      body: JSON.stringify({ action: "status" })
+    });
+    if (!response.ok) return false;
+    const data = await response.json().catch(() => ({}));
+    return data?.configured === true;
+  } catch (error) {
+    return false;
+  }
+}
+
+// Confirm delivery → release → pay the vendor, in that order. A payout failure
+// never undoes the release: the money stays in the platform balance and the cron
+// sweep retries it.
+async function releaseAndPayVendor(orderId) {
+  await escrow("confirmRelease", { orderId });
+  const payout = await payoutCall("payout", { orderId });
+  return payout;
+}
+
 async function waitForEscrowFunding(orderId, attempts = 6, delayMs = 1500) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const { order } = await escrow("getOrder", { orderId });
@@ -1070,6 +1112,18 @@ async function renderOrder(orderId) {
         <div class="mt-2">${proofGallery(dispute.photos, "")}</div>
       </section>` : ""}
 
+      ${order.payoutStatus ? `<div class="mt-3 rounded-2xl border ${order.payoutStatus === "paid" ? "border-emerald-200 bg-emerald-50" : order.payoutStatus === "failed" ? "border-rose-200 bg-rose-50" : "border-amber-200 bg-amber-50"} p-3">
+        <p class="text-xs font-extrabold ${order.payoutStatus === "paid" ? "text-emerald-900" : order.payoutStatus === "failed" ? "text-rose-900" : "text-amber-900"}">
+          ${order.payoutStatus === "paid" ? "Vendor paid" : order.payoutStatus === "failed" ? "Payout needs attention" : "Payout on the way"}
+        </p>
+        <p class="mt-1 text-[11px] font-semibold ${order.payoutStatus === "paid" ? "text-emerald-800" : order.payoutStatus === "failed" ? "text-rose-800" : "text-amber-800"}">
+          ${order.payoutStatus === "paid"
+            ? `${money(order.payoutAmount || order.price)} left escrow and is with the vendor's bank. SwiftFind kept the ${money(order.fee)} escrow fee.`
+            : order.payoutStatus === "failed"
+              ? "Paystack could not complete the transfer. The money is still in escrow and the engine retries automatically."
+              : "The full product price is being transferred to the vendor's verified bank account. SwiftFind keeps the escrow fee."}
+        </p>
+      </div>` : ""}
       <div class="mt-3">${contactCard(order)}</div>
       <p class="mt-3 text-[10px] text-slate-500">Order id ${escapeHtml(order.id)} · payment ${escapeHtml(order.paymentProvider || "simulated")}</p>`;
   } catch (error) {
@@ -1137,8 +1191,14 @@ window.confirmGoodsReceived = async (orderId) => {
   }
   if (button) button.setAttribute("aria-busy", "true");
   try {
-    await escrow("confirmRelease", { orderId });
-    toast("Funds released", "The vendor has been paid. Thanks for keeping the trade safe.");
+    const payout = await releaseAndPayVendor(orderId);
+    const paid = payout?.ok && ["processing", "success"].includes(String(payout?.data?.status || ""));
+    toast(
+      paid ? "Funds released" : "Funds released · payout queued",
+      paid
+        ? "The vendor has been paid straight to their bank. Thanks for keeping the trade safe."
+        : "The order is complete. The payout is queued and the engine retries it automatically."
+    );
     await renderOrder(orderId);
   } catch (error) {
     toast("Could not release the funds", error.message, "error");
@@ -1400,7 +1460,7 @@ window.adminResolveOrder = async (orderId, action, button) => {
 window.refreshVendorWallet = async () => {
   if (!state.user) return;
   try {
-    const { wallet = {}, payoutAccount = null, identity = null } = await escrow("wallet");
+    const { wallet = {}, payoutAccount = null, identity = null, payouts = [] } = await escrow("wallet");
     state.wallet = wallet;
     const summary = walletSummary(wallet);
     if (el("wallet-pending")) el("wallet-pending").textContent = summary.pendingLabel;
@@ -1415,6 +1475,8 @@ window.refreshVendorWallet = async () => {
       if (el("payout-account-number")) el("payout-account-number").value = payoutAccount.accountNumber || "";
       if (el("payout-account-name")) el("payout-account-name").value = payoutAccount.accountName || "";
     }
+    paintPayoutAccount(payoutAccount);
+    paintPayoutLedger(payouts, wallet);
     paintWithdrawalIdentity(identity);
   } catch (error) {
     console.warn("Could not load the escrow wallet:", error?.message || error);
@@ -1435,6 +1497,43 @@ window.refreshVendorWallet = async () => {
   }
 };
 
+// A saved account is not a payable account: Paystack needs a transfer recipient,
+// so the badge says which of the two the vendor has.
+function paintPayoutAccount(account) {
+  const badge = el("payout-verified-badge");
+  if (!badge) return;
+  const verified = account?.verified === true;
+  badge.textContent = verified ? "Verified · payouts ready" : account ? "Saved · verify to enable payouts" : "No account saved";
+  badge.className = `rounded-full px-2.5 py-0.5 text-[10px] font-extrabold ${verified ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-900"}`;
+}
+
+// Every transfer the engine has made, newest first, with the escrow fee shown
+// once so the vendor can see exactly what the platform kept.
+function paintPayoutLedger(payouts, wallet) {
+  const list = el("payout-history");
+  if (!list) return;
+  const rows = Array.isArray(payouts) ? payouts : [];
+  const fee = Number(wallet?.commission || 0);
+  const feeLine = fee > 0
+    ? `<p class="mt-2 text-[10px] font-semibold text-slate-500">Escrow service fees retained by SwiftFind: ${money(fee)}</p>`
+    : "";
+  if (!rows.length) {
+    list.innerHTML = `<p class="text-[11px] font-semibold text-slate-500">No payouts yet. When a buyer confirms delivery, the full product price is transferred to your bank automatically.</p>${feeLine}`;
+    return;
+  }
+  list.innerHTML = `<p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Payout history</p>
+    <ul class="mt-1 space-y-1">${rows.slice(0, 8).map(row => {
+      const status = String(row.status || "").toLowerCase();
+      const tone = status === "success" ? "bg-emerald-100 text-emerald-800"
+        : status === "failed" || status === "reversed" ? "bg-rose-100 text-rose-800"
+        : "bg-amber-100 text-amber-900";
+      return `<li class="flex items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2 text-[11px] font-semibold text-slate-700">
+        <span class="truncate">${money(row.amount)}${row.orderId ? ` · order ${escapeHtml(String(row.orderId).slice(-6).toUpperCase())}` : " · balance"}</span>
+        <span class="shrink-0 rounded-full px-2 py-0.5 text-[9px] font-extrabold uppercase ${tone}">${escapeHtml(status || "queued")}</span>
+      </li>`;
+    }).join("")}</ul>${feeLine}`;
+}
+
 // The identity panel only needs to answer one question: can this seller withdraw?
 function paintWithdrawalIdentity(identity) {
   const verified = identity?.verified === true;
@@ -1452,20 +1551,45 @@ function paintWithdrawalIdentity(identity) {
   if (form && !verified) form.classList.remove("hidden");
 }
 
-window.savePayoutAccount = async () => {
+// Saving the account and verifying it are one step: Paystack resolves the
+// account name and stores a transfer recipient, and only then can money move.
+window.verifyPayoutAccount = async () => {
   const bankName = el("payout-bank")?.value.trim() || "";
   const accountNumber = el("payout-account-number")?.value.trim() || "";
-  const accountName = el("payout-account-name")?.value.trim() || "";
   const status = el("payout-status");
-  if (status) status.textContent = "Saving…";
+  const button = el("verify-payout-button");
+  if (!bankName || !/^[1-9][0-9]{9}$/.test(accountNumber)) {
+    if (status) status.textContent = "Enter your bank name and a 10-digit account number.";
+    return false;
+  }
+  if (button) button.setAttribute("aria-busy", "true");
+  if (status) status.textContent = "Checking the account with Paystack…";
   try {
-    await escrow("savePayoutAccount", { bankName, accountNumber, accountName });
-    if (status) status.textContent = "Payout account saved.";
-    toast("Payout account saved", "Withdrawals will land in this account.");
+    if (!(await payoutProviderReady())) {
+      if (status) status.textContent = "Payouts are being switched on. Your account will be verified automatically.";
+      return false;
+    }
+    const result = await payoutCall("resolveAccount", { bankName, accountNumber });
+    if (!result.ok) {
+      if (status) status.textContent = result.error || "Paystack could not verify that account.";
+      toast("Could not verify that account", result.error || "Check the bank and account number.", "error");
+      return false;
+    }
+    const data = result.data || {};
+    if (el("payout-account-name")) el("payout-account-name").value = data.accountName || "";
+    if (status) status.textContent = data.message || "Account verified.";
+    toast("Bank account verified", `${data.accountName || "Account"} · ${data.bankName || bankName}`);
+    await window.refreshVendorWallet();
+    return true;
   } catch (error) {
-    if (status) status.textContent = error.message;
+    if (status) status.textContent = error.message || "Could not verify that account.";
+    return false;
+  } finally {
+    if (button) button.removeAttribute("aria-busy");
   }
 };
+
+window.savePayoutAccount = () => window.verifyPayoutAccount();
 
 // Moving money out of escrow takes two deliberate taps: a native confirm() is
 // dismissed by automation and by some in-app browsers, which made the button
@@ -1502,9 +1626,11 @@ window.requestWithdrawal = async () => {
   if (button) button.textContent = "Withdraw available balance";
   if (status) status.textContent = "Requesting withdrawal…";
   try {
-    await escrow("requestWithdrawal", { amount: available });
-    if (status) status.textContent = "Withdrawal requested.";
-    toast("Withdrawal requested", "The admin queues your payout to the saved account.");
+    const result = await payoutCall("withdraw", { amount: available });
+    if (!result.ok) throw new Error(result.error || "Could not start the withdrawal.");
+    const message = result.data?.message || "Withdrawal started — the transfer leaves within minutes.";
+    if (status) status.textContent = message;
+    toast("Withdrawal started", message);
     events.emit(EVENTS.ESCROW_CHANGED, { orderId: "", state: "released", amount: available });
     await window.refreshVendorWallet();
   } catch (error) {

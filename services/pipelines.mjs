@@ -99,6 +99,7 @@ export function createCorePipelines({
   audit = null,
   refreshWallet = null,
   warmRoute = null,
+  generateCatalogue = null,
   logger = null
 } = {}) {
   if (!engine) throw new TypeError("createCorePipelines needs a pipeline engine");
@@ -169,6 +170,25 @@ export function createCorePipelines({
     run: async (payload) => {
       audit?.("escrow.changed", { orderId: payload?.orderId || "", state: payload?.state || "" });
       if (refreshWallet) await refreshWallet({ reason: "escrow" });
+    }
+  });
+
+  // A shop that just signed in gets its category catalogue written, so a vendor
+  // never opens an empty shelf. The generator keys every row to the shop, so a
+  // second run writes nothing.
+  add({
+    name: "catalog.generate",
+    on: [EVENTS.SIGNED_IN],
+    cooldownMs: 30000,
+    when: (payload) => Boolean(payload?.uid),
+    run: async (payload) => {
+      if (!generateCatalogue) return;
+      const result = await generateCatalogue({ uid: payload.uid, reason: "sign-in" });
+      audit?.("catalog.generated", {
+        uid: payload.uid,
+        created: Number(result?.created) || 0,
+        removed: Number(result?.removed) || 0
+      });
     }
   });
 

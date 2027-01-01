@@ -94,7 +94,7 @@ test("the marketplace cards, gallery and feed all use the shared resolver", () =
   assert.doesNotMatch(marketplace, /No photo uploaded/);
 
   const owner = read("owner.js");
-  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=1";/);
+  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge(, sampleProductPhoto)? \} from "\/product-photos\.js\?v=1";/);
   assert.equal((owner.match(/const photo = productPhotoSource\(product\);/g) || []).length >= 2, true);
   assert.match(owner, /samplePhotoBadge\(photo\.sample\)/);
   assert.doesNotMatch(owner, /\(product\.image_url \|\| product\.image_urls\?\.\[0\]\)/);
