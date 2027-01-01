@@ -34,24 +34,32 @@ test("an empty feed still offers the post button", () => {
   assert.match(empty, /startPostProductFlow\(\)/);
 });
 
-test("the post flow sends guests to sign-in, the unclaimed to the claim panel, sellers to the form", () => {
+test("the post flow opens /post-product and sends guests through sign-in", () => {
   const owner = read("owner.js");
   const start = owner.indexOf("window.startPostProductFlow = () => {");
   assert.ok(start > 0, "startPostProductFlow is missing");
   const source = owner.slice(start, owner.indexOf("};", start));
 
-  assert.match(source, /if \(!currentUser\)/);
+  assert.match(source, /window\.goToPostProduct\(\)/);
+  assert.match(source, /if \(currentUser\) return;/);
   assert.match(source, /window\.openAuth\(false\)/);
-  assert.match(source, /sellerKyc\?\.kyc_status === "verified" \|\| ownerBusinessClaimed/);
-  assert.match(source, /window\.showView\("dashboard"\)/);
-  assert.match(source, /id="inventory-lock"|getElementById\("inventory-lock"\)/);
-  assert.match(source, /revealInventoryForm\(\)/);
+  assert.doesNotMatch(source, /showView\("dashboard"\)/, "guests must land on the post page, not the dashboard");
 
-  const reveal = owner.slice(owner.indexOf("function revealInventoryForm"));
-  assert.match(reveal, /getElementById\("inventory-panel"\)/);
-  assert.match(reveal, /id="product-title"|getElementById\("product-title"\)/);
-  assert.match(reveal, /scrollIntoView/);
-  assert.match(reveal, /focus\(/);
+  const routeStart = owner.indexOf("window.goToPostProduct = () => {");
+  assert.ok(routeStart > 0, "goToPostProduct is missing");
+  const route = owner.slice(routeStart, routeStart + 700);
+  assert.match(route, /history\.pushState\(\{\}, "", "\/post-product"\)/);
+  assert.match(route, /showView\("post-product"\)/);
+  assert.match(route, /renderPostProductPage\(\)/);
+
+  // The page itself explains the two free gates instead of failing silently.
+  const page = owner.slice(owner.indexOf("async function renderPostProductPage"), owner.indexOf("window.renderPostProductPage"));
+  assert.match(page, /isBusinessClaimed\(shop\)/);
+  assert.match(page, /sellerKyc\?\.kyc_status === "verified"/);
+  assert.match(page, /post-product-gate-title/);
+  assert.match(page, /post-product-gate-auth/);
+  assert.match(page, /pp-location/);
+  assert.match(page, /pp-whatsapp/);
 });
 
 test("the new owner.js and service worker builds are cache-busted", () => {
