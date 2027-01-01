@@ -185,6 +185,8 @@ Firebase web SDK config already embedded in `owner.js`.
   (`supabase secrets set PAYSTACK_SECRET_KEY=...`). `startPlanUpgrade()` opens
   `PAYSTACK_SUBSCRIPTION_URL` (the hosted plan page) — never a card form inside
   the app — and the webhook writes the resulting plan status by customer email.
+  Both the checkout and the plan CTA await `window.paymentProviderReady()` first,
+  so no charge is taken while the webhook has no `PAYSTACK_SECRET_KEY`.
 - An escrow order is created `AWAITING_PAYMENT` and only becomes
   `FUNDS_HELD_IN_ESCROW` through `public.escrow_mark_paid(...)`, which the
   `paystack-webhook` function calls after it verifies an HMAC-SHA512 signature or

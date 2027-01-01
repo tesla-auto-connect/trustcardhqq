@@ -254,7 +254,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "50";
+const SW_ASSET_VERSION = "51";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -3677,8 +3677,15 @@ function renderOwnerPlanCard(listing) {
   }
 }
 
-window.startPlanUpgrade = () => {
+window.startPlanUpgrade = async () => {
   const price = `₦${PLAN_PRICING.top_verified.monthly.toLocaleString("en-NG")}/month`;
+  // The hosted page takes the money; only the webhook can grant the plan. Never
+  // send a vendor to pay before the server can act on the payment.
+  const ready = await window.paymentProviderReady?.();
+  if (!ready) {
+    showToast("★ Top Verified", "Plan upgrades are being switched on. Nothing was charged — please try again shortly.");
+    return;
+  }
   showToast("★ Top Verified", `Opening Paystack — ${price}. Your free listing and Tier 1 badge never change.`);
   const opened = window.open(PAYSTACK_SUBSCRIPTION_LINK, "_blank", "noopener,noreferrer");
   if (!opened) window.location.assign(PAYSTACK_SUBSCRIPTION_LINK);

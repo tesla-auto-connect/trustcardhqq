@@ -1547,6 +1547,7 @@ async function refreshBadges() {
 }
 
 window.refreshEscrowBadges = refreshBadges;
+window.paymentProviderReady = paymentProviderReady;
 
 const PAGE_TITLES = {
   listings: "Marketplace | SwiftFind HQ",

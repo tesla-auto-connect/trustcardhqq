@@ -138,6 +138,15 @@ test("no charge is taken while the server cannot verify it", () => {
 test("the subscription CTA opens the Paystack shop link", () => {
   assert.match(owner, /https:\/\/paystack\.shop\/pay\/uk-kek6qc1/);
   const upgrade = owner.slice(owner.indexOf("window.startPlanUpgrade"));
-  assert.match(upgrade.slice(0, 400), /window\.open\(PAYSTACK_SUBSCRIPTION_LINK/);
+  assert.match(upgrade.slice(0, 800), /window\.open\(PAYSTACK_SUBSCRIPTION_LINK/);
   assert.doesNotMatch(index, /js\.paystack\.co/, "the inline SDK is loaded on demand, never in the shell");
+});
+
+test("a vendor is never sent to pay before the plan can be granted", () => {
+  const upgrade = owner.slice(owner.indexOf("window.startPlanUpgrade"), owner.indexOf("window.startPlanUpgrade") + 800);
+  const gate = upgrade.indexOf("await window.paymentProviderReady?.()");
+  const open = upgrade.indexOf("window.open(PAYSTACK_SUBSCRIPTION_LINK");
+  assert.ok(gate > 0 && open > gate, "the readiness probe runs before the hosted page opens");
+  assert.match(upgrade.slice(gate, gate + 300), /Nothing was charged/);
+  assert.match(marketplace, /window\.paymentProviderReady = paymentProviderReady;/);
 });
