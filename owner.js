@@ -254,7 +254,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "48";
+const SW_ASSET_VERSION = "49";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -3056,12 +3056,25 @@ window.sfHealth = (options = {}) => checkHealth({
   // catalogue warm usually has the page cached, so it paints without a second
   // network call. The boot pass already fetched with the route's filters, so
   // equal keys skip.
+  let directoryRouteSyncPending = false;
   window.syncDirectoryRoutePage = () => {
-    if (!directorySyncStarted || directorySyncInFlight) return;
-    if (JSON.stringify(currentDirectoryServerFilters()) === directoryServerFiltersKey) return;
-    refreshDirectoryFromServer({ reset: true }).catch((error) => {
-      logger.warn("directory.route_refresh_failed", { message: error?.message || String(error) });
-    });
+    if (!directorySyncStarted || directoryRouteSyncPending) return;
+    const run = () => {
+      if (JSON.stringify(currentDirectoryServerFilters()) === directoryServerFiltersKey) return;
+      directoryRouteSyncPending = true;
+      refreshDirectoryFromServer({ reset: true })
+        .catch((error) => {
+          logger.warn("directory.route_refresh_failed", { message: error?.message || String(error) });
+        })
+        .finally(() => { directoryRouteSyncPending = false; });
+    };
+    // The boot pass may still be reading the first page with the previous
+    // filters; wait for it, then ask for the route's own page.
+    if (directorySyncInFlight) {
+      directorySyncInFlight.then(run, run);
+      return;
+    }
+    run();
   };
 
   // Background workflows. They only touch caches and the audit log, so a failed

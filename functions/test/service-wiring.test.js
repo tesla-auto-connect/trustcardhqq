@@ -39,6 +39,7 @@ test("a client-side city navigation asks for that city's page", () => {
   const body = sync.slice(0, sync.indexOf("\n  };"));
   assert.match(body, /JSON\.stringify\(currentDirectoryServerFilters\(\)\) === directoryServerFiltersKey/, "an unchanged route must not refetch");
   assert.match(body, /refreshDirectoryFromServer\(\{ reset: true \}\)/);
+  assert.match(body, /directorySyncInFlight\.then\(run, run\)/, "a boot read in flight is awaited, not skipped");
   const render = owner.slice(owner.indexOf("function renderDirectoryRoute("));
   const renderBody = render.slice(0, render.indexOf("\n}", render.indexOf("window.renderLiveDirectory")));
   assert.match(renderBody, /window\.syncDirectoryRoutePage\?\.\(\)/, "it runs after the route is applied, not on the notify");
