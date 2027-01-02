@@ -92,13 +92,13 @@ def build_plan(businesses: list[dict]) -> dict:
 
 
 def apply_plan(plan: dict, env: dict[str, str], dry_run: bool) -> dict:
-    import psycopg  # imported late so --dry-run works without a driver
-
     entries = plan["entries"]
     rows = plan["rows"]
     summary = {"businesses": len(entries), "products": len(rows), "written": 0}
     if dry_run:
         return summary
+    # Imported after the dry-run return so planning never needs the driver.
+    import psycopg
 
     covers = [
         {
