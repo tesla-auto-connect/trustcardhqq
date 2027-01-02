@@ -433,6 +433,24 @@ Firebase web SDK config already embedded in `owner.js`.
   `controllerchange` only when the page was already under a controller. A deploy
   therefore never needs a manual cache clear; if an old worker is still serving a
   stale page, the page itself must be reachable to fetch the new worker.
+- The boot dispatch is parked, not painted. `sfRouter.start()` runs while
+  `owner.js` is still being evaluated, so `window.showView`, `window.openAuth` and
+  `window.applyDashboardSection` do not exist yet: `renderRouteForState()` returns
+  until `shellReady`, and `refreshRouterWhenShellIsReady()` sets that flag and
+  refreshes with `force: true`, because that refresh is the first paint of the page
+  and not a repaint of the screen already on display. Without the park, a `/login`
+  or `/register` deep link left the homepage painted under a `/login` address bar —
+  the router deduped the shell-ready pass away — and the tab title disagreed with
+  the page.
+- `#swift-top-ticker` ships in `index.html` as the first element of `<body>`.
+  `injectTopSafetyTicker()` stays only as the fallback for a shell that does not
+  carry it; on `index.html` it must be a no-op, because inserting the banner after
+  the first paint pushes the whole header down, which is the layout shake on every
+  load.
+- `support@swiftfindhq.com.ng` is the only public contact address (footer, support
+  modal, policy modals, JSON-LD `Organization`). The `<title>` and the
+  `meta[name="description"]` in `index.html` carry the "SwiftFind HQ" wordmark and
+  that address; `PLATFORM_TITLE` in `owner.js` keeps the runtime title in step.
 - Deep links resolve before they are declared dead. `resolveListingBusiness(idOrSlug)`
   checks `findDirectoryBusiness()`, then `getDoc(businesses/<id>)`, then one
   `where("slug", "==", slug)` query, and caches the hit in `feedBusinessCache`.

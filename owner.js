@@ -69,6 +69,10 @@ const PRODUCT_EXPIRY_MS = 30 * 24 * 60 * 60 * 1000;
 const PRODUCT_CONDITIONS = ["Brand New", "UK Used", "Refurbished", "Repair Service"];
 
 function injectTopSafetyTicker() {
+  // index.html ships the ticker in its own markup so its height is part of the
+  // first paint. This stays as the fallback for a shell that does not carry it;
+  // it must never run on a page that already has the element, or the banner is
+  // inserted after paint and pushes the header down.
   if (document.getElementById("swift-top-ticker")) return;
 
   const style = document.createElement("style");
@@ -263,7 +267,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "52";
+const SW_ASSET_VERSION = "53";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -2326,7 +2330,7 @@ async function refreshDirectoryCount({ force = false } = {}) {
   }
 }
 
-const PLATFORM_TITLE = "Businesses & Services Across Africa | Swift Find";
+const PLATFORM_TITLE = "SwiftFind HQ | Verified Business Directory, Shops & Services in Africa";
 const POST_PRODUCT_TITLE = "Post a Product Free | SwiftFind HQ";
 
 function updateDirectoryMetadata(listedBusinesses = []) {
@@ -2355,30 +2359,30 @@ function updateDirectoryMetadata(listedBusinesses = []) {
   if (businessSlug || reviewSlug) {
     const slug = businessSlug || reviewSlug;
     const business = slug.replace(/-/g, " ");
-    title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | Swift Find`;
+    title = `${business.replace(/\b\w/g, char => char.toUpperCase())} | SwiftFind HQ`;
     heading = reviewSlug
       ? `Review ${business.replace(/\b\w/g, char => char.toUpperCase())}`
       : `Business Profile: ${business.replace(/\b\w/g, char => char.toUpperCase())}`;
   } else if (cityLabel && categoryLabel) {
-    title = `${categoryLabel} in ${cityHeading} | Swift Find`;
+    title = `${categoryLabel} in ${cityHeading} | SwiftFind HQ`;
     heading = `${categoryLabel} in ${cityHeading}`;
   } else if (cityLabel) {
-    title = `Businesses & Services in ${cityHeading} | Swift Find`;
+    title = `Businesses & Services in ${cityHeading} | SwiftFind HQ`;
     heading = `Businesses & Services in ${cityHeading}`;
   } else if (countryLabel && categoryLabel) {
-    title = `${categoryLabel} in ${countryLabel} | Swift Find`;
+    title = `${categoryLabel} in ${countryLabel} | SwiftFind HQ`;
     heading = `${categoryLabel} in ${countryLabel}`;
   } else if (countryLabel) {
-    title = `Businesses & Services in ${countryLabel} | Swift Find`;
+    title = `Businesses & Services in ${countryLabel} | SwiftFind HQ`;
     heading = `Businesses & Services in ${countryLabel}`;
   } else if (placeLabel && categoryLabel) {
-    title = `${categoryLabel} in ${placeLabel}${titleSuffix} | Swift Find`;
+    title = `${categoryLabel} in ${placeLabel}${titleSuffix} | SwiftFind HQ`;
     heading = `${categoryLabel} in ${placeLabel}${titleSuffix}`;
   } else if (placeLabel) {
-    title = `Businesses & Services in ${placeLabel}${titleSuffix} | Swift Find`;
+    title = `Businesses & Services in ${placeLabel}${titleSuffix} | SwiftFind HQ`;
     heading = `Businesses & Services in ${placeLabel}${titleSuffix}`;
   } else if (categoryLabel) {
-    title = `${categoryLabel} Across Africa | Swift Find`;
+    title = `${categoryLabel} Across Africa | SwiftFind HQ`;
     heading = `${categoryLabel} Businesses & Services`;
   }
 
@@ -2408,14 +2412,14 @@ function updateDirectoryMetadata(listedBusinesses = []) {
     heading = `Review ${profileBusiness.name}`;
   }
   const description = (businessSlug || reviewSlug) && profileBusiness
-    ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on Swift Find. ${Number(profileBusiness.reviewCount) > 0 ? `${Number(profileBusiness.ratingAverage).toFixed(1)}★ from ${Number(profileBusiness.reviewCount)} reviews. ` : ""}View shop details and contact the business directly on WhatsApp.`
+    ? `Explore ${profileBusiness.name} in ${businessMarketLabel(profileBusiness)} on SwiftFind HQ. ${Number(profileBusiness.reviewCount) > 0 ? `${Number(profileBusiness.ratingAverage).toFixed(1)}★ from ${Number(profileBusiness.reviewCount)} reviews. ` : ""}View shop details and contact the business directly on WhatsApp.`
     : businessSlug || reviewSlug
-      ? `View this business profile on Swift Find and contact the shop directly.`
+      ? `View this business profile on SwiftFind HQ and contact the shop directly.`
       : countryLabel
         ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${[cityLabel || stateLabel, countryLabel].filter(Boolean).join(", ")}. Chat with local businesses directly on WhatsApp across Africa.`
         : placeLabel
-          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. Chat with local businesses directly on WhatsApp — Swift Find Africa.`
-          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on Swift Find. Compare local shops and contact businesses directly.`;
+          ? `Find verified ${categoryLabel ? categoryLabel.toLowerCase() : "shops, artisans and services"} in ${placeLabel}${titleSuffix}. Chat with local businesses directly on WhatsApp — SwiftFind HQ, Africa.`
+          : `Discover verified ${categoryLabel ? categoryLabel.toLowerCase() : "businesses and services"} across Africa on SwiftFind HQ. Compare local shops and contact businesses directly.`;
   document.title = title;
   const headingElement = document.getElementById("directory-heading");
   if (headingElement) {
@@ -2615,6 +2619,15 @@ function dashboardSectionFromPath(path = window.location.pathname) {
 // One controller decides where the visitor is and paints it. Boot, Back/forward,
 // link clicks, the dashboard buttons, sign-in and sign-out all call into it, so
 // there is a single guard decision and a single history write per navigation.
+//
+// Every window render helper (showView, openAuth, applyDashboardSection,
+// renderLiveDirectory …) is assigned further down this module, so the boot
+// dispatch runs before any of them exist. `shellReady` marks the line: below it a
+// render is parked, above it a render paints. It is declared here, above the
+// boot call, because a `let` read before its declaration is a TDZ error that
+// would kill module evaluation.
+let shellReady = false;
+
 const sfRouter = createRouter({
   parse: (pathname, search) => routeParser.parseRoute(pathname, search),
   classify: ({ path, route }) => routeParser.classifyRoute({ path, route }),
@@ -2629,14 +2642,11 @@ const sfRouter = createRouter({
 window.sfRouter = sfRouter;
 
 // A protected page waits for the provider instead of guessing "signed out" and
-// bouncing. Known visitors (session hint) never see the form flash.
+// bouncing. Nothing is swapped while the guard is undecided: the chip says what
+// is happening and the GATE render paints the sign-in card once the provider has
+// answered, so a signed-in reload never flashes the form over its own page.
 function renderSessionPending() {
-  const pending = document.getElementById("sf-session-pending");
-  pending?.classList.remove("hidden");
-  if (!currentDirectoryRoute) return;
-  if (session.hint()) return;
-  window.showView?.("auth");
-  window.openAuth?.(false);
+  document.getElementById("sf-session-pending")?.classList.remove("hidden");
 }
 
 function clearSessionPending() {
@@ -2767,6 +2777,12 @@ function renderResolvedRoute(state) {
 }
 
 function renderRouteForState(state) {
+  // The first dispatch runs while this module is still being evaluated, so
+  // window.showView, window.openAuth and window.applyDashboardSection are not
+  // assigned yet. Painting then either paints nothing (the /login deep link
+  // opened the homepage) or paints a page the shell then has to replace. The pass
+  // is parked here and refreshRouterWhenShellIsReady() paints it exactly once.
+  if (!shellReady) return;
   const { kind, status, route, gen } = state;
   if (status === ROUTE_STATUS.PENDING) {
     renderSessionPending();
@@ -9497,12 +9513,20 @@ if ("serviceWorker" in navigator) {
       .then((registration) => registration.update().catch(() => {}))
       .catch((error) => console.warn("SwiftFind service worker registration failed:", error));
   });
-  // sw.js calls skipWaiting() then clients.claim(), so the new worker takes over
-  // this page mid-session. Reload once so the HTML and owner.js it controls are
-  // the new build instead of the stale pair the user already had in memory.
+  // sw.js calls skipWaiting() then clients.claim(), so a new worker takes over
+  // this page mid-session. Reload once then, so the HTML and owner.js it controls
+  // are the new build instead of the stale pair already in memory.
+  //
+  // The first visit is the exception: the page starts with no controller, and the
+  // worker it just registered claiming it is not a deploy replacing an older
+  // build. Reloading there threw away the paint the visitor was looking at and
+  // re-ran the whole boot a second later, which is the flash on first load.
+  let swController = Boolean(navigator.serviceWorker.controller);
   let swReloaded = false;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (swReloaded) return;
+    const replacingAControlledPage = swController;
+    swController = true;
+    if (swReloaded || !replacingAControlledPage) return;
     swReloaded = true;
     window.location.reload();
   });
@@ -9535,11 +9559,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
 
 // The first routing pass runs while this module is still being evaluated, so
-// showView() and openAuth() do not exist yet for /login, /register and
-// /dashboard. The pass is repeated once the module has finished, which is what
-// makes a shared deep link land on its page.
+// showView(), openAuth() and applyDashboardSection() do not exist yet and the
+// pass was parked in renderRouteForState(). This repeats it once the module has
+// finished, which is what makes a shared deep link land on its page. It is the
+// first paint of that page, not a repaint of the screen already on display, so
+// it is forced past the router's same-screen dedupe.
 function refreshRouterWhenShellIsReady() {
-  sfRouter.refresh({ reason: "shell-ready" });
+  const firstPaint = !shellReady;
+  shellReady = true;
+  sfRouter.refresh({ reason: "shell-ready", force: firstPaint });
 }
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", refreshRouterWhenShellIsReady, { once: true });

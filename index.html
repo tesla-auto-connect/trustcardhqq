@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>SwiftFind HQ | Africa's Verified Business Directory, Shops & Services</title>
-  <meta name="description" content="Discover verified local shops, trusted vendors, skilled artisans, and wholesale suppliers across Africa. Connect directly on WhatsApp with zero middleman fees." />
-  <meta name="keywords" content="Africa business directory, verified business directory, local shops, trusted vendors, wholesale suppliers, handwork, artisans, WhatsApp business directory" />
+    <title>SwiftFind HQ | Verified Business Directory, Shops &amp; Services in Africa</title>
+  <meta name="description" content="SwiftFind HQ is Africa's verified business directory. Find trusted shops, artisans and wholesale suppliers, chat directly on WhatsApp, and email support@swiftfindhq.com.ng for help." />
+  <meta name="keywords" content="SwiftFind HQ, Africa business directory, verified business directory, local shops, trusted vendors, wholesale suppliers, handwork, artisans, WhatsApp business directory" />
+  <meta name="author" content="SwiftFind HQ" />
   <meta name="robots" content="index,follow,max-image-preview:large" />
   <link rel="canonical" href="https://swiftfindhq.com.ng/" />
   <link rel="icon" type="image/png" sizes="192x192" href="/favicon.png" />
@@ -17,35 +18,59 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="SwiftFind HQ" />
     <link rel="preconnect" href="https://gstatic.com" crossorigin>
-    <link rel="modulepreload" href="/owner.js?v=108">
+    <link rel="modulepreload" href="/owner.js?v=109">
   <link rel="modulepreload" href="/marketplace.js?v=10">
   
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="SwiftFind HQ" />
-  <meta property="og:title" content="SwiftFind HQ | Africa's Verified Business Directory" />
+  <meta property="og:title" content="SwiftFind HQ | Verified Business Directory, Shops &amp; Services in Africa" />
   <meta property="og:description" content="Find trusted shops, verified vendors, and skilled handwork across Africa. Chat directly on WhatsApp with zero middleman fees." />
   <meta property="og:url" content="https://swiftfindhq.com.ng" />
   <meta property="og:image" content="https://swiftfindhq.com.ng/share.jpg" />
   <meta property="og:locale" content="en_NG" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="SwiftFind HQ | Africa's Verified Business Directory" />
+  <meta name="twitter:title" content="SwiftFind HQ | Verified Business Directory, Shops &amp; Services in Africa" />
   <meta name="twitter:description" content="Find trusted shops, verified vendors, and skilled handwork across Africa. Chat directly on WhatsApp with zero middleman fees." />
   <meta name="twitter:image" content="https://swiftfindhq.com.ng/share.jpg" />
   
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@type": "WebSite",
-    "name": "SwiftFind HQ",
-    "url": "https://swiftfindhq.com.ng",
-    "description": "Africa's verified business directory connecting buyers with trusted shops, markets, artisans, and service providers.",
-    "areaServed": "Africa",
-    "potentialAction": {
-      "@type": "SearchAction",
-      "target": "https://swiftfindhq.com.ng/?q={search_term_string}",
-      "query-input": "required name=search_term_string"
+  [
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "@id": "https://swiftfindhq.com.ng/#website",
+      "name": "SwiftFind HQ",
+      "alternateName": "Swift Find HQ",
+      "url": "https://swiftfindhq.com.ng/",
+      "description": "Africa's verified business directory connecting buyers with trusted shops, markets, artisans, and service providers.",
+      "publisher": { "@id": "https://swiftfindhq.com.ng/#organization" },
+      "areaServed": "Africa",
+      "inLanguage": "en-NG",
+      "potentialAction": {
+        "@type": "SearchAction",
+        "target": "https://swiftfindhq.com.ng/?q={search_term_string}",
+        "query-input": "required name=search_term_string"
+      }
+    },
+    {
+      "@context": "https://schema.org",
+      "@type": "Organization",
+      "@id": "https://swiftfindhq.com.ng/#organization",
+      "name": "SwiftFind HQ",
+      "url": "https://swiftfindhq.com.ng/",
+      "logo": "https://swiftfindhq.com.ng/favicon.png",
+      "email": "support@swiftfindhq.com.ng",
+      "areaServed": "Africa",
+      "contactPoint": [{
+        "@type": "ContactPoint",
+        "contactType": "customer support",
+        "email": "support@swiftfindhq.com.ng",
+        "telephone": "+2348128745721",
+        "availableLanguage": ["en"],
+        "areaServed": "Africa"
+      }]
     }
-  }
+  ]
   </script>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="stylesheet" href="https://cloudflare.com">
@@ -627,7 +652,45 @@
       transition: filter 0.15s ease, background-color 0.15s ease;
     }
     .sf-card-pill:hover { filter: brightness(1.06); }
+    /* Buyer safety ticker. It ships in the HTML so it occupies its height from
+       the first paint: injecting it after DOMContentLoaded pushed the header
+       down by its own height and shook the whole page on every load. */
+    #swift-top-ticker {
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 8px 0;
+      overflow: hidden;
+      white-space: nowrap;
+      border-bottom: 1px solid #1e293b;
+      position: relative;
+      z-index: 9999;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    #swift-top-ticker .ticker-track {
+      display: inline-block;
+      white-space: nowrap;
+      animation: swiftMarquee 28s linear infinite;
+    }
+    #swift-top-ticker:hover .ticker-track { animation-play-state: paused; }
+    #swift-top-ticker .ticker-item { display: inline-block; padding-right: 48px; }
+    #swift-top-ticker .badge-warn {
+      background: #f59e0b;
+      color: #0f172a;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      margin-right: 8px;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+    @keyframes swiftMarquee {
+      0% { transform: translateX(0%); }
+      100% { transform: translateX(-50%); }
+    }
     @media (prefers-reduced-motion: reduce) {
+      #swift-top-ticker .ticker-track { animation: none; white-space: normal; }
       .sf-listing-card,
       .sf-listing-card:hover,
       .sf-listing-card:focus-within { transform: none; transition: none; }
@@ -635,6 +698,13 @@
   </style>
 </head>
 <body class="sf-has-bottom-nav bg-[#F8FAFC] text-slate-900 antialiased">
+
+  <div id="swift-top-ticker" role="note" aria-label="Buyer safety notice">
+    <div class="ticker-track">
+      <span class="ticker-item"><span class="badge-warn">Buyer Safety Notice</span> Buy products through SwiftFind escrow so your money is held until you confirm the goods. Never send a bank transfer to a vendor outside the app, and inspect the item against the dispatch photos before you release funds.</span>
+      <span class="ticker-item"><span class="badge-warn">Buyer Safety Notice</span> Buy products through SwiftFind escrow so your money is held until you confirm the goods. Never send a bank transfer to a vendor outside the app, and inspect the item against the dispatch photos before you release funds.</span>
+    </div>
+  </div>
 
   <!-- Inline icon sprite: the cards reference these, so no icon font is needed. -->
   <svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
@@ -2327,7 +2397,7 @@
 </div>
 
 <script src="/vendor/qrcode.js"></script>
-<script type="module" src="/owner.js?v=108"></script>
+<script type="module" src="/owner.js?v=109"></script>
   <script type="module" src="/marketplace.js?v=10"></script>
   
   
