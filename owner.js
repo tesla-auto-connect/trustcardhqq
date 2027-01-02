@@ -1,20 +1,21 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, setPersistence, browserLocalPersistence, createUserWithEmailAndPassword, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
-import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider, reportWhatsAppNotWorking, consumeLeadCredit, logMissedLead, fetchFunnelMetrics, insertLeadEvent } from "/supabase/db.js?v=11";
+import { db, collection, doc, setDoc, updateDoc, deleteDoc, getDoc, getDocs, onSnapshot, query, where, orderBy, startAfter, limit, serverTimestamp, writeBatch, runTransaction, Timestamp, addDoc, fetchBusinessPage, fetchPlatformTotals, countBusinesses, setSupabaseAuthTokenProvider, reportWhatsAppNotWorking, consumeLeadCredit, logMissedLead, fetchFunnelMetrics, insertLeadEvent, insertInquiryEvent, fetchVendorInquiryTotals, fetchOutreachCounts, fetchProductsForBusinesses, claimBusinessWithToken } from "/supabase/db.js?v=12";
 import { NIGERIA_STATES, NIGERIA_CITIES, findState, stateForCity } from "/scripts/nigeria_geo.mjs";
 import { AFRICA_COUNTRIES, countryName, countryIso2 } from "/scripts/africa_geo.mjs";
 import { normalizeProductLink, parseProductMetadata, productImportFetchUrls, productImportPayloadText } from "/scripts/product-import.mjs?v=1";
 import { whatsAppMobileNumber, whatsAppStatusBlocksChat, callablePhoneNumber } from "/scripts/whatsapp-number.mjs?v=1";
-import { productPhotoSource, samplePhotoBadge, sampleProductPhoto } from "/product-photos.js?v=2";
+import { productPhotoSource, sampleProductPhoto } from "/product-photos.js?v=3";
+import { SUPABASE_FUNCTIONS_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
 import { businessCoverPhoto } from "/services/business-photos.js";
 import { DASHBOARD_SECTIONS, createRouteParser, dashboardPath, dashboardSectionFromPath as dashboardSectionForPath, isAuthPath, parseMarketplaceRoute } from "/services/routes.mjs";
 import { createSessionStore } from "/services/session.mjs";
-import { planCatalogBackfill, buildAiProducts, AI_CATALOG_SOURCE } from "/services/aiCatalog.mjs";
+import { planCatalogBackfill, buildAiProducts, AI_CATALOG_SOURCE } from "/services/aiCatalog.mjs?v=2";
 import { createRouter, ROUTE_STATUS } from "/services/router.mjs";
 import { events, EVENTS } from "/services/events.mjs";
 import { logger } from "/services/log.mjs";
 import { createCatalogueClient, mergeListings } from "/services/catalogue.mjs";
-import { validateListing, buildProductDraft, validateDraft } from "/services/marketplace.mjs";
+import { validateListing, buildProductDraft, validateDraft, shopProductSummary, buildInquiryPayload, businessImpactScorecard } from "/services/marketplace.mjs?v=2";
 import { createPipelineEngine, createCorePipelines } from "/services/pipelines.mjs";
 import { createBoundary, recoveryMarkup } from "/services/boundary.mjs";
 import { checkHealth } from "/services/health.mjs";
@@ -219,6 +220,9 @@ session.subscribe(({ user }) => {
   // when the answer arrives.
   if (isPostProductViewOpen()) renderPostProductPage();
   if (changed) refreshInventoryGate().catch(() => {});
+  // A claim link stays on screen while the provider answers; only its button copy
+  // changes ("Sign in to claim" → "Claim this shop now").
+  if (pendingClaimToken && document.getElementById("claim-shop-name")) renderClaimTokenScreen();
 });
 setSupabaseAuthTokenProvider(() => session.user()?.getIdToken?.() || "");
 let firebaseBusinesses = [];
@@ -267,7 +271,7 @@ let orderedPagesLoaded = 0;
 let legacyFallbackLoaded = false;
 let additionalBusinesses = [];
 const DIRECTORY_CACHE_MAX_AGE_MS = 15 * 60 * 1000;
-const SW_ASSET_VERSION = "53";
+const SW_ASSET_VERSION = "55";
 const DIRECTORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const DIRECTORY_RENDER_PAGE_SIZE = 48;
 const STATIC_FEED_URL = "/data/listings.json";
@@ -334,6 +338,20 @@ let reviewBusinessId = "";
 let routeBusinessLookupKey = "";
 const inquirySessionKeys = new Map();
 const countedInquiryBusinesses = new Set();
+// Products are read per shop for the card strip and the storefront price list.
+// The cache is keyed by business id so a second paint never re-queries.
+const shopProductsCache = new Map();
+const shopProductsPending = new Set();
+let shopProductsBatch = null;
+// The rows currently on screen. The renderer builds them in its own scope, so the
+// shelf painter and the buy door read this mirror instead of a local variable.
+let renderedDirectoryBusinesses = [];
+const SHOP_PRODUCTS_PER_CARD = 3;
+const countedQuoteInquiries = new Set();
+// A ?claim=<token> link owns the screen until the visitor claims the shop.
+let pendingClaimToken = "";
+let pendingClaimBusiness = null;
+let businessImpactLastShopId = "";
 const reviewSessionKeys = new Map();
 const trackedProfileViews = new Set();
 
@@ -1226,6 +1244,15 @@ function businessVerificationUrl(business, vendorId = "", referralId = "") {
 }
 
 function businessClaimUrl(business) {
+  // A shop the automated outreach has already contacted carries a claim token, so
+  // the invite it receives claims it in one tap. Every other shop gets the
+  // ordinary free claim form on its own profile page.
+  const token = String(business?.claimToken || business?.claim_token || "").trim();
+  if (/^[A-Za-z0-9_-]{6,64}$/.test(token)) {
+    const claimUrl = new URL("https://swiftfindhq.com.ng/");
+    claimUrl.searchParams.set("claim", token);
+    return claimUrl.toString();
+  }
   const url = new URL(businessVerificationUrl(business));
   url.searchParams.set("claim", "1");
   return url.toString();
@@ -2592,7 +2619,7 @@ function updateDirectoryMetadata(listedBusinesses = []) {
 function setDirectoryHomeVisibility(hidden) {
   // The directory keeps loading after a deep link has already chosen a page, so
   // every other view is checked before home is allowed back on screen.
-  const otherViewOpen = ["feed", "post-product", "auth", "dashboard", "review"].some(view =>
+  const otherViewOpen = ["feed", "post-product", "auth", "dashboard", "review", "claim"].some(view =>
     document.getElementById("view-" + view)?.classList.contains("hidden") === false);
   const marketplaceOpen = window.marketplaceActive?.() === true;
   document.getElementById("view-home")?.classList.toggle("hidden", Boolean(hidden) || otherViewOpen || marketplaceOpen);
@@ -3313,13 +3340,16 @@ if (document.readyState === "loading") {
 
 window.showView = (v) => {
   window.closeMarketplaceViews?.();
-  ["home", "auth", "dashboard", "feed", "post-product"].forEach(id => {
+  // A claim link owns the screen until the visitor claims the shop or navigates
+  // away, so a late directory or session repaint can never hide the invite.
+  if (pendingClaimToken && v !== "claim" && v !== "auth" && v !== "dashboard") v = "claim";
+  ["home", "auth", "dashboard", "feed", "post-product", "claim"].forEach(id => {
     const el = document.getElementById("view-" + id);
     if (el) el.classList.add("hidden");
   });
   const target = document.getElementById("view-" + v);
   if (target) target.classList.remove("hidden");
-  document.body.classList.toggle("sf-focus-page", ["auth", "dashboard", "post-product"].includes(v));
+  document.body.classList.toggle("sf-focus-page", ["auth", "dashboard", "post-product", "claim"].includes(v));
   const directoryTab = document.getElementById("nav-tab-directory");
   const feedTab = document.getElementById("nav-tab-feed");
   if (directoryTab && feedTab) {
@@ -3763,6 +3793,11 @@ function renderDashboardOverview(listing) {
     const slug = String(listing.slug || listing.id || "").trim();
     linkEl.textContent = "View my live shop";
     linkEl.setAttribute("href", slug ? `/business/${encodeURIComponent(slug)}` : "/business");
+  }
+  const shopId = String(listing.id || dashboardListingId || "").trim();
+  if (shopId && shopId !== businessImpactLastShopId) {
+    businessImpactLastShopId = shopId;
+    void loadBusinessImpact(shopId);
   }
 }
 
@@ -5201,11 +5236,275 @@ window.chatWithBusiness = async (businessRef) => {
 // Products are keyed by the business id, so the escrow storefront is
 // /vendor/<businessId>; the seller's own listings and checkout live there.
 window.buyFromBusiness = (businessRef) => {
-  const business = allBusinesses.find(item => String(item.id) === String(businessRef) || String(item.slug) === String(businessRef));
+  const business = renderedDirectoryBusinesses.find(item => String(item.id) === String(businessRef) || String(item.slug) === String(businessRef));
   const target = business?.id || businessRef;
   const href = `/vendor/${encodeURIComponent(target)}`;
   if (window.sfNavigate) window.sfNavigate(href);
   else window.location.href = href;
+};
+
+// --- Shop shelves ----------------------------------------------------------
+// A business card carries three of the shop's own items, the price the shelf
+// starts at, and a "View Shop (N Items)" door. The storefront carries the whole
+// price list. Both read the same cache, filled by one query per visible page.
+
+function shopProductsFor(businessId) {
+  return shopProductsCache.get(String(businessId || "")) || [];
+}
+
+async function loadShopProducts(businessIds = []) {
+  const wanted = (Array.isArray(businessIds) ? businessIds : [])
+    .map(id => String(id || ""))
+    .filter(id => id && !shopProductsCache.has(id));
+  if (!wanted.length) return;
+  // A second caller that arrives mid-flight waits for the batch instead of
+  // reading an empty cache and painting "no products yet".
+  if (shopProductsBatch) {
+    await shopProductsBatch.catch(() => {});
+    const stillMissing = wanted.filter(id => !shopProductsCache.has(id) && !shopProductsPending.has(id));
+    if (!stillMissing.length) return;
+  }
+  const pending = wanted.filter(id => !shopProductsPending.has(id));
+  if (!pending.length) return;
+  pending.forEach(id => shopProductsPending.add(id));
+  const run = (async () => {
+    try {
+      const products = await fetchProductsForBusinesses(pending, { limit: Math.min(400, pending.length * 8) });
+      pending.forEach(id => shopProductsCache.set(id, []));
+      products.forEach(product => {
+        const id = String(product.business_id || "");
+        const rows = shopProductsCache.get(id);
+        if (!rows) return;
+        rows.push(product);
+      });
+    } catch (error) {
+      // A failed read leaves the shelf empty for this paint and retries on the
+      // next one instead of caching a wrong "no products" answer.
+      pending.forEach(id => shopProductsCache.delete(id));
+      logger.warn("shop.products_failed", { message: String(error?.message || error) });
+    } finally {
+      pending.forEach(id => shopProductsPending.delete(id));
+      paintCardProductStrips();
+    }
+  })();
+  shopProductsBatch = run;
+  try {
+    await run;
+  } finally {
+    if (shopProductsBatch === run) shopProductsBatch = null;
+  }
+}
+
+function shopProductItemHtml(product) {
+  const photo = productPhotoSource(product);
+  const name = String(product.title || product.name || "Item");
+  return `<a href="/product/${encodeURIComponent(String(product.id || ""))}" class="w-[78px] shrink-0 rounded-lg border border-slate-200 bg-white p-1 transition hover:border-emerald-400">
+    <img src="${escapeHtml(photo.src)}" alt="${escapeHtml(name)}" loading="lazy" decoding="async" class="h-14 w-full rounded object-cover" />
+    <span class="mt-1 block truncate text-[9px] font-bold text-slate-800">${escapeHtml(name)}</span>
+    <span class="block text-[10px] font-extrabold text-emerald-700">${formatNaira(product.price)}</span>
+  </a>`;
+}
+
+function cardProductStripHtml(business, products) {
+  const summary = shopProductSummary(products);
+  if (!summary.count) return "";
+  return `<div class="rounded-xl border border-slate-200 bg-[#F8FAFC] p-2">
+    <div class="flex items-center justify-between gap-2">
+      <p class="text-[10px] font-extrabold uppercase tracking-wide text-slate-500">Featured products / services</p>
+      <p class="shrink-0 text-[10px] font-extrabold text-emerald-700">${escapeHtml(summary.fromLabel)}</p>
+    </div>
+    <div class="mt-1.5 flex gap-1.5 overflow-x-auto pb-1">${summary.strip.slice(0, SHOP_PRODUCTS_PER_CARD).map(shopProductItemHtml).join("")}</div>
+    <a href="${escapeHtml(businessProfilePath(business))}" data-card-shop-link="${escapeHtml(business?.id || "")}" class="mt-1.5 flex h-9 w-full items-center justify-center rounded-lg bg-[#0B132B] text-[11px] font-extrabold text-white">${escapeHtml(summary.viewLabel)}</a>
+  </div>`;
+}
+
+function paintCardProductStrips() {
+  document.querySelectorAll("[data-card-products]").forEach(box => {
+    const id = box.getAttribute("data-card-products") || "";
+    const business = renderedDirectoryBusinesses.find(item => String(item.id) === String(id));
+    if (!business) return;
+    const html = cardProductStripHtml(business, shopProductsFor(id));
+    if (box.dataset.painted === html) return;
+    box.dataset.painted = html;
+    box.innerHTML = html;
+  });
+}
+
+// One row per buyer action, so the vendor's dashboard can price the value the
+// directory brought them: views, tracked quote requests and closed deals.
+async function recordVendorInquiry({ business, product = null, kind = "quote", status = "new", message = "" } = {}) {
+  if (!business?.id) return { ok: false, reason: "missing_business" };
+  const dedupeKey = `${business.id}:${product?.id || ""}:${kind}`;
+  if (status === "new" && countedQuoteInquiries.has(dedupeKey)) return { ok: true, deduped: true };
+  let payload;
+  try {
+    payload = buildInquiryPayload({
+      listingId: business.id,
+      productId: product?.id || "",
+      businessId: business.id,
+      buyerId: currentUser?.uid || "",
+      kind,
+      status,
+      message
+    });
+  } catch (error) {
+    return { ok: false, reason: error.message };
+  }
+  try {
+    await insertInquiryEvent(payload);
+    if (status === "new") countedQuoteInquiries.add(dedupeKey);
+    return { ok: true };
+  } catch (error) {
+    logger.warn("inquiry.write_failed", { message: String(error?.message || error) });
+    return { ok: false, reason: error.message };
+  }
+}
+
+// "Request Quote / Message Shop" stays inside SwiftFind: the inquiry is logged
+// against the listing and the product, then the in-app thread opens. A guest is
+// sent to sign in first, exactly like every other in-app action.
+window.requestShopQuote = async (businessRef, productId = "") => {
+  const business = findDirectoryBusiness(businessRef)
+    || (pendingClaimBusiness && String(pendingClaimBusiness.id) === String(businessRef) ? pendingClaimBusiness : null);
+  if (!business?.id) {
+    showToast("Shop still loading", "Refresh the page and try again.", "info");
+    return;
+  }
+  const product = productId
+    ? shopProductsFor(business.id).find(item => String(item.id) === String(productId)) || null
+    : null;
+  void recordVendorInquiry({ business, product, kind: product ? "product" : "quote" });
+  if (!currentUser) {
+    showToast("Sign in to message the shop", "Create a free account, then the shop answers you inside the app.", "info");
+    window.openAuth(false);
+    return;
+  }
+  await window.chatWithBusiness(business.id);
+};
+
+// --- One-click claim -------------------------------------------------------
+// The outreach message carries /?claim=<token>. The token reached the shop's own
+// WhatsApp number or email, so opening it proves control of that number: the
+// visitor signs in, the database moves ownership, and the dashboard opens. No card
+// is involved and the badge is never part of it.
+
+function claimTokenFromUrl() {
+  const token = new URLSearchParams(window.location.search).get("claim") || "";
+  // "?claim=1" is the older seed invite and opens the ordinary form instead.
+  if (token === "1" || token === "true") return "";
+  return /^[A-Za-z0-9_-]{6,64}$/.test(token) ? token : "";
+}
+
+function renderClaimTokenScreen({ loading = false } = {}) {
+  const nameEl = document.getElementById("claim-shop-name");
+  const metaEl = document.getElementById("claim-shop-meta");
+  const statusEl = document.getElementById("claim-shop-status");
+  const button = document.getElementById("claim-token-button");
+  const signIn = document.getElementById("claim-token-signin");
+  if (!nameEl) return;
+  if (loading) {
+    nameEl.textContent = "Checking this claim link…";
+    if (metaEl) metaEl.textContent = "";
+    if (statusEl) statusEl.textContent = "";
+    if (button) button.classList.add("hidden");
+    if (signIn) signIn.classList.add("hidden");
+    return;
+  }
+  if (!pendingClaimBusiness) {
+    nameEl.textContent = "This claim link is no longer valid";
+    if (metaEl) metaEl.textContent = "Ask us for a fresh link and we will send one to the shop's WhatsApp number.";
+    if (statusEl) statusEl.textContent = "";
+    if (button) button.classList.add("hidden");
+    if (signIn) signIn.classList.add("hidden");
+    return;
+  }
+  const business = pendingClaimBusiness;
+  nameEl.textContent = business.name || "Your business";
+  if (metaEl) {
+    metaEl.textContent = [business.category, businessCityLabel(business) || business.hub || business.city]
+      .filter(Boolean).join(" · ") || "Nigerian business";
+  }
+  if (statusEl) {
+    statusEl.textContent = isBusinessClaimed(business)
+      ? "This listing is already claimed. Sign in with the owner account to manage it."
+      : "Claiming is free. Your shop keeps its listing, its buyers and its reviews.";
+  }
+  if (button) {
+    button.classList.remove("hidden");
+    button.textContent = currentUser ? "Claim this shop now" : "Sign in to claim";
+  }
+  if (signIn) signIn.classList.toggle("hidden", Boolean(currentUser));
+}
+
+async function maybeOpenClaimToken() {
+  const token = claimTokenFromUrl();
+  if (!token) return false;
+  const isNew = token !== pendingClaimToken;
+  pendingClaimToken = token;
+  window.showView("claim");
+  if (isNew) {
+    renderClaimTokenScreen({ loading: true });
+    try {
+      const found = await getDocs(query(collection(db, "businesses"), where("claim_token", "==", token), limit(1)));
+      pendingClaimBusiness = found.size ? { id: found.docs[0].id, ...found.docs[0].data() } : null;
+    } catch (error) {
+      logger.warn("claim.token_lookup_failed", { message: String(error?.message || error) });
+      pendingClaimBusiness = null;
+    }
+  }
+  renderClaimTokenScreen();
+  return true;
+}
+
+window.claimBusinessFromToken = async () => {
+  if (!pendingClaimToken) return;
+  if (!currentUser) {
+    window.openAuth(false);
+    return;
+  }
+  const button = document.getElementById("claim-token-button");
+  const label = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Claiming…";
+  }
+  try {
+    const result = await claimBusinessWithToken(pendingClaimToken, {
+      uid: currentUser.uid,
+      email: currentUser.email || "",
+      name: currentUser.displayName || ""
+    });
+    if (!result?.claimed) {
+      throw new Error(result?.reason === "already_claimed"
+        ? "This listing already belongs to another account."
+        : "This claim link is no longer valid.");
+    }
+    const claimedName = result.name || pendingClaimBusiness?.name || "your shop";
+    pendingClaimToken = "";
+    pendingClaimBusiness = null;
+    clearPendingClaim();
+    showToast("Shop claimed", `${claimedName} is now yours. Your dashboard is open.`, "success");
+    window.location.assign("/dashboard");
+  } catch (error) {
+    showToast("Could not claim this shop", error.message, "error");
+    if (button) {
+      button.disabled = false;
+      button.textContent = label || "Claim this shop now";
+    }
+  }
+};
+
+window.dismissClaimToken = () => {
+  pendingClaimToken = "";
+  pendingClaimBusiness = null;
+  const url = new URL(window.location.href);
+  url.searchParams.delete("claim");
+  try {
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch (error) {
+    console.warn("Could not clear the claim link:", error);
+  }
+  window.showView("home");
 };
 
 function listingMapsUrl(business) {
@@ -5914,6 +6213,7 @@ window.renderLiveDirectory = () => {
   // The directory is a contact list, not a map index: a row without a usable
   // number has no WhatsApp or Call action, so it never reaches the grid.
   const directoryBusinesses = allBusinesses.filter(b => Boolean(b.id) && Boolean(b.name) && Boolean(listingPhone(b)));
+  renderedDirectoryBusinesses = directoryBusinesses;
   scheduleTopVerifiedExpiryRefresh(directoryBusinesses);
   
   const profileBusiness = (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug || currentDirectoryRoute.businessId)
@@ -6047,6 +6347,12 @@ window.renderLiveDirectory = () => {
         window.reportBusinessListing(reportButton.dataset.reportBusinessId, reportButton.dataset.reportDefaultReason || "");
         return;
       }
+      const quoteButton = event.target.closest("[data-request-quote]");
+      if (quoteButton) {
+        event.preventDefault();
+        window.requestShopQuote(quoteButton.dataset.requestQuote, quoteButton.dataset.productId || "");
+        return;
+      }
       const contactLink = event.target.closest("[data-inquiry-id]");
       if (contactLink) {
         trackContactClick(
@@ -6057,8 +6363,6 @@ window.renderLiveDirectory = () => {
     });
     grid.dataset.inquiryHandlersAttached = "true";
   }
-  const profileRouteActive = Boolean(currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug) && Boolean(profileBusiness);
-  if (profileRouteActive && profileBusiness) loadProfileProducts(profileBusiness);
   // Saved and Verified are client-side views over the loaded page, so there is
   // never another server page to fetch for them.
   const canLoadMore = !savedShopsOnly && !verifiedShopsOnly &&
@@ -6108,8 +6412,15 @@ window.renderLiveDirectory = () => {
     const detailClose = b.id ? "</button>" : "</div>";
     // Verified only: a shop without a live badge shows no pill at all, and the
     // detail sheet carries the caution state instead.
+    // A live badge names the tier a buyer is looking at: Tier 1 is the free
+    // admin-reviewed level every verified directory shop carries.
+    const tierOneBadge = cardVerified && (
+      businessVerificationLevel(b) === "tier1" || b.isTopVerified === true
+      || b.tier1Verified === true || b.verification_level === "tier1"
+    );
+    const verifiedLabel = tierOneBadge ? "Tier 1 Verified" : "Verified";
     const verifiedPill = cardVerified
-      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>Verified</span>`
+      ? `<span class="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#DCFCE7] px-2.5 py-1 text-[11px] font-extrabold text-[#15803D]" title="${escapeHtml(verificationTypeBadgeLabel(b))}"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-verified"></use></svg>${verifiedLabel}</span>`
       : "";
     // Buyers only see a rating once a real review exists.
     const ratingRow = reviewCount > 0
@@ -6151,6 +6462,7 @@ window.renderLiveDirectory = () => {
         ${ratingRow}
         </div>
       ${detailClose}
+      ${isProfileRoute ? "" : `<div class="px-[14px] pt-2" data-card-products="${escapeHtml(b.id || "")}"></div>`}
       ${profileExtras}
       <div class="mt-auto pt-3 px-[14px] pb-[14px]">
         ${contactAction}
@@ -6158,6 +6470,13 @@ window.renderLiveDirectory = () => {
     </article>
   `;
   }).join("");
+  paintCardProductStrips();
+  // The price list lives inside the profile card, so it can only paint after
+  // the card markup is in the document.
+  if (profileBusiness && (currentDirectoryRoute.businessSlug || currentDirectoryRoute.reviewSlug)) {
+    void loadProfileProducts(profileBusiness);
+  }
+  void loadShopProducts(visibleBusinesses.map(b => b.id).filter(Boolean));
   if (highlightedShopId) {
     const targetCard = document.getElementById(`listing-${highlightedShopId.replace(/[^a-zA-Z0-9_-]/g, "-")}`);
     if (targetCard) {
@@ -6940,6 +7259,56 @@ function outreachTimestampLabel(value) {
   return new Date(millis).toLocaleDateString("en-NG", { day: "numeric", month: "short" });
 }
 
+// The admin cards read exact database totals, not the loaded page slice.
+async function loadOutreachCounts() {
+  const counts = await fetchOutreachCounts();
+  const paint = (id, value) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = String(value);
+  };
+  paint("outreach-count-unclaimed", counts.unclaimed);
+  paint("outreach-count-invited", counts.invited);
+  paint("outreach-count-claimed", counts.claimed);
+  paint("outreach-count-opted-out", counts.optedOut);
+  return counts;
+}
+
+// The automated WhatsApp/email invite run. Without a provider secret the function
+// answers "not configured", so the admin gets the reason instead of a silent no-op
+// and the 1-Tap fallback stays the manual path.
+window.runAutomatedOutreach = async () => {
+  if (!isAuthorizedAdmin(currentUser)) return;
+  const status = document.getElementById("outreach-batch-status");
+  const say = (message) => { if (status) status.textContent = message; };
+  say("Contacting the outreach service…");
+  try {
+    const token = await currentUser.getIdToken().catch(() => "");
+    const response = await fetch(`${SUPABASE_FUNCTIONS_URL}/notify-listed-businesses`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "x-firebase-token": token
+      },
+      body: JSON.stringify({ action: "batch", limit: 10, country: adminOutreachFilters.country || "Nigeria" })
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload?.ok === false) {
+      throw new Error(payload?.error || `The outreach service returned ${response.status}.`);
+    }
+    if (payload?.ready === false || (!payload.configured?.whatsapp && !payload.configured?.termii && !payload.configured?.email)) {
+      say("No WhatsApp, SMS or email provider is configured yet. Use the 1-Tap WhatsApp Fallback below.");
+      return;
+    }
+    say(`Automated outreach: ${payload.sent || 0} sent, ${payload.skipped || 0} skipped (claimed, opted out or contacted in the last 7 days).`);
+    void loadOutreachCounts();
+    window.refreshAdminOutreachQueue?.();
+  } catch (error) {
+    say(`Automated outreach is unavailable: ${error.message}. Use the 1-Tap WhatsApp Fallback below.`);
+  }
+};
+
 window.renderAdminFollowUpPanel = function () {
   if (!isAuthorizedAdmin(currentUser)) return;
 
@@ -6962,6 +7331,7 @@ window.renderAdminFollowUpPanel = function () {
       if (outreachAction === "claim-invite") window.sendClaimInvite(businessId);
       if (outreachAction === "copy-invite") window.copyClaimInvite(businessId);
       if (outreachAction === "follow-up") window.sendOutreachFollowUp(businessId, outreachIntent);
+      if (outreachAction === "run-batch") window.runAutomatedOutreach();
       if (outreachAction === "refresh") window.refreshAdminOutreachQueue();
       if (outreachAction === "load-more") window.loadMoreAdminOutreach();
       if (outreachAction === "three-day-whatsapp") {
@@ -7020,7 +7390,7 @@ window.renderAdminFollowUpPanel = function () {
         const claimButton = adminOutreachTab === "claimed"
           ? ""
           : phone
-            ? `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" class="bg-[#109B5A] hover:bg-[#0C8149] text-white text-xs font-bold px-3 py-2 rounded-lg">Send Claim Invite</button>
+            ? `<button type="button" data-outreach-action="claim-invite" data-business-id="${escapeHtml(business.id)}" class="bg-[#109B5A] hover:bg-[#0C8149] text-white text-xs font-bold px-3 py-2 rounded-lg">1-Tap WhatsApp Fallback</button>
              <button type="button" data-outreach-action="copy-invite" data-business-id="${escapeHtml(business.id)}" class="border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-bold px-3 py-2 rounded-lg">Copy WhatsApp Invite</button>`
             : dialPhone
               ? `<a href="tel:+${escapeHtml(dialPhone)}" class="inline-flex items-center justify-center gap-1.5 bg-[#2855A1] hover:bg-[#21458A] text-white text-xs font-bold px-3 py-2 rounded-lg"><svg class="h-3.5 w-3.5 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-phone"></use></svg>Call to Claim</a>`
@@ -7055,8 +7425,30 @@ window.renderAdminFollowUpPanel = function () {
             <h3 class="text-sm font-extrabold text-slate-900">WhatsApp Outreach Queue</h3>
             <p class="text-xs text-slate-500 mt-1">Filter by country, city, category and search. Nigeria is pinned first. Send a free wa.me claim invite with the shop's name, city and direct claim link.</p>
           </div>
-          <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" data-outreach-action="run-batch" class="bg-[#0B132B] text-white text-xs font-bold px-3 py-2 rounded-lg">Run automated outreach</button>
+            <button type="button" data-outreach-action="refresh" class="border border-slate-300 text-slate-700 text-xs font-bold px-3 py-2 rounded-lg">Refresh</button>
+          </div>
         </div>
+        <div id="outreach-counts" class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Unclaimed</p>
+            <p class="text-lg font-extrabold text-slate-900" id="outreach-count-unclaimed">—</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Invited</p>
+            <p class="text-lg font-extrabold text-slate-900" id="outreach-count-invited">—</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Claimed</p>
+            <p class="text-lg font-extrabold text-emerald-700" id="outreach-count-claimed">—</p>
+          </div>
+          <div class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+            <p class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Opted out</p>
+            <p class="text-lg font-extrabold text-slate-500" id="outreach-count-opted-out">—</p>
+          </div>
+        </div>
+        <p id="outreach-batch-status" class="mt-2 text-[11px] font-semibold text-slate-500" role="status" aria-live="polite"></p>
         <label for="outreach-search" class="mt-3 flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2">
           <svg class="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" focusable="false"><use href="#icon-search"></use></svg>
           <input id="outreach-search" type="search" autocomplete="off" value="${escapeHtml(adminOutreachSearch)}" oninput="setAdminOutreachSearch(this.value)" placeholder="Search a business name, city or phone" class="w-full min-w-0 border-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none" aria-label="Search the claim invite queue" />
@@ -7108,6 +7500,7 @@ window.renderAdminFollowUpPanel = function () {
       </section>
     </div>
   `;
+  void loadOutreachCounts();
 };
 
 // ---------------------------------------------------------------------------
@@ -7597,37 +7990,153 @@ window.previewProductPhoto = async (event) => {
   preview.classList.remove("hidden");
 };
 
+// --- Listing photos --------------------------------------------------------
+// The photo generator lives in the generate-listing-image Edge Function (it holds
+// the provider key and the storage bucket). The browser only asks it to act for a
+// listing the signed-in seller owns, so a key never reaches the bundle.
+async function callListingImageFunction(payload = {}) {
+  const token = currentUser ? await currentUser.getIdToken().catch(() => "") : "";
+  const response = await fetch(`${SUPABASE_FUNCTIONS_URL}/generate-listing-image`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      apikey: SUPABASE_ANON_KEY,
+      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      "x-firebase-token": token
+    },
+    body: JSON.stringify(payload)
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body?.error || `The photo service returned ${response.status}.`);
+  return body;
+}
+
+window.generateListingPhoto = async (productId, { silent = false } = {}) => {
+  const id = String(productId || "").trim();
+  if (!id) return { ok: false, reason: "missing_listing" };
+  if (!currentUser) {
+    if (!silent) window.openAuth(false);
+    return { ok: false, reason: "signed_out" };
+  }
+  const button = document.querySelector(`[data-generate-photo="${id}"]`);
+  const label = button ? button.textContent : "";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Generating photo…";
+  }
+  try {
+    const result = await callListingImageFunction({ action: "generate", productId: id });
+    if (result?.url) {
+      myInventory = myInventory.map(item => (String(item.id) === id
+        ? { ...item, image_url: result.url, image_urls: [result.url], image: result.url, aiImage: { url: result.url } }
+        : item));
+      shopProductsCache.clear();
+      renderMyInventory();
+      if (!silent) showToast("Shop photo ready", "A real photo of this item is now on your listing.", "success");
+      return { ok: true, url: result.url };
+    }
+    if (result?.skipped) {
+      if (!silent) showToast("This listing already has its own photo", "Upload a new photo to replace it.", "info");
+      return { ok: true, skipped: true };
+    }
+    throw new Error(result?.error || "The photo service is not configured yet.");
+  } catch (error) {
+    logger.warn("listing.photo_failed", { listingId: id, message: String(error?.message || error) });
+    if (!silent) showToast("Could not generate the photo", error.message, "error");
+    return { ok: false, reason: error.message };
+  } finally {
+    if (button) {
+      button.disabled = false;
+      button.textContent = label || "Generate photo";
+    }
+  }
+};
+
+window.generateAllListingPhotos = async () => {
+  const missing = myInventory.filter(item => !String(item.image_url || "").startsWith("data:image/") && !item.aiImage?.url);
+  if (!missing.length) {
+    showToast("Every listing has a photo", "Upload a new photo any time to replace one.", "info");
+    return;
+  }
+  for (const item of missing.slice(0, 4)) {
+    await window.generateListingPhoto(item.id, { silent: true });
+  }
+  showToast("Photo pass finished", `${Math.min(missing.length, 4)} listing photo(s) checked.`, "success");
+};
+
+// --- Business Impact scorecard --------------------------------------------
+// Views and leads are counted in Postgres (vendor_inquiry_totals), never guessed
+// from the page, so the vendor sees the value the directory actually brought.
+async function loadBusinessImpact(businessId) {
+  const card = document.getElementById("business-impact-card");
+  if (!card || !businessId) return;
+  const totals = await fetchVendorInquiryTotals(businessId);
+  const score = businessImpactScorecard(totals);
+  const paint = (id, value) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = String(value);
+  };
+  paint("business-impact-views", score.views);
+  paint("business-impact-inquiries", score.inquiries);
+  paint("business-impact-closed", score.closed);
+  const note = document.getElementById("business-impact-note");
+  if (note) {
+    note.textContent = score.inquiries
+      ? `${score.closed} of ${score.inquiries} tracked inquiries closed · ${score.answerRate}% close rate`
+      : "Quote requests from your shop page and your products land here.";
+  }
+}
+
+// The storefront's own price list. This is the full shelf, not a preview: every
+// active item the shop carries, its price, and the one button that starts an
+// in-app conversation about any of it.
 async function loadProfileProducts(business) {
   const container = document.getElementById("profile-products");
   if (!container || !business?.id) return;
+  container.innerHTML = '<p class="text-[11px] text-slate-500">Loading the price list…</p>';
   try {
-    const snapshot = await getDocs(query(
-      collection(db, "products"),
-      where("business_id", "==", business.id),
-      limit(MAX_OWNER_PRODUCTS)
-    ));
-    const products = snapshot.docs
-      .map(item => ({ id: item.id, ...item.data() }))
-      .filter(product => product.status === "active" && product.in_stock !== false);
-    container.innerHTML = products.length
-      ? `<div class="mb-2 flex items-center justify-between"><h4 class="text-xs font-extrabold text-slate-900">Products & Services</h4><span class="text-[10px] font-semibold text-slate-400">${products.length} listed</span></div>
-         <div class="grid grid-cols-2 gap-2">${products.map(product => `
-           <article class="overflow-hidden rounded-xl border border-slate-200 bg-white">
-             ${(() => {
-               const photo = productPhotoSource(product);
-               return `<div class="relative"><img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title || "Product")}" loading="lazy" class="h-24 w-full object-cover" />${samplePhotoBadge(photo.sample)}</div>`;
-             })()}
-             <div class="p-2">
-               <p class="line-clamp-2 text-[11px] font-extrabold text-slate-900">${escapeHtml(product.title || "Product")}</p>
-               <p class="mt-0.5 text-xs font-extrabold text-emerald-700">${formatNaira(product.price)}</p>
-               <p class="mt-0.5 line-clamp-2 text-[10px] text-slate-500">${escapeHtml(product.description || "")}</p>
-             </div>
-           </article>`).join("")}</div>`
-      : "";
+    if (!shopProductsCache.has(String(business.id))) {
+      await loadShopProducts([business.id]);
+    }
+    const products = shopProductsFor(business.id)
+      .filter(product => Number(product.price) > 0 && product.in_stock !== false)
+      .slice(0, MAX_OWNER_PRODUCTS);
+    const summary = shopProductSummary(products);
+    if (!products.length) {
+      container.innerHTML = `<div class="rounded-2xl border border-dashed border-slate-300 bg-white p-4 text-center">
+        <p class="text-xs font-extrabold text-slate-800">Shop Products &amp; Price List</p>
+        <p class="mt-1 text-[11px] text-slate-500">This shop has not posted its price list yet.</p>
+        <button type="button" data-request-quote="${escapeHtml(business.id)}" class="mt-2 flex h-11 w-full items-center justify-center rounded-xl bg-[#109B5A] text-xs font-extrabold text-white">Request Quote / Message Shop</button>
+      </div>`;
+      return;
+    }
+    container.innerHTML = `<div class="rounded-2xl border border-slate-200 bg-white p-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h4 class="text-xs font-extrabold text-slate-900">Shop Products &amp; Price List</h4>
+        <span class="text-[10px] font-extrabold text-emerald-700">${escapeHtml(summary.fromLabel)}</span>
+      </div>
+      <div class="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+        ${products.map(product => `
+          <article class="overflow-hidden rounded-xl border border-slate-200 bg-white">
+            <img src="${escapeHtml(productPhotoSource(product).src)}" alt="${escapeHtml(product.title || "Product")}" loading="lazy" decoding="async" class="h-24 w-full object-cover" />
+            <div class="p-2">
+              <p class="line-clamp-2 text-[11px] font-extrabold text-slate-900">${escapeHtml(product.title || "Product")}</p>
+              <p class="mt-0.5 text-xs font-extrabold text-emerald-700">${formatNaira(product.price)}</p>
+              <button type="button" data-request-quote="${escapeHtml(business.id)}" data-product-id="${escapeHtml(product.id)}" class="mt-1 w-full rounded-lg border border-emerald-300 bg-emerald-50 py-1.5 text-[10px] font-extrabold text-emerald-900">Ask about this</button>
+            </div>
+          </article>`).join("")}
+      </div>
+      <button type="button" data-request-quote="${escapeHtml(business.id)}" class="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#109B5A] text-xs font-extrabold text-white">
+        <svg class="h-4 w-4 shrink-0" aria-hidden="true" focusable="false"><use href="#icon-whatsapp"></use></svg>
+        Request Quote / Message Shop
+      </button>
+      <p class="mt-1.5 text-center text-[10px] font-semibold text-slate-500">Answered inside SwiftFind. Your number is never shared.</p>
+    </div>`;
   } catch (error) {
-    container.innerHTML = `<p class="text-[11px] text-slate-400">Products could not be loaded.</p>`;
+    container.innerHTML = `<p class="text-[11px] text-slate-400">The price list could not be loaded.</p>`;
   }
 }
+
 async function loadProductSearchIndex() {
   try {
     const snapshot = await getDocs(query(
@@ -7680,7 +8189,7 @@ function renderMyInventory() {
       <div class="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:flex-row sm:items-center">
         ${(() => {
           const photo = productPhotoSource(product);
-          return `<div class="relative h-16 w-20 shrink-0"><img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg border object-cover" />${samplePhotoBadge(photo.sample)}</div>`;
+          return `<div class="relative h-16 w-20 shrink-0"><img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title)}" class="h-16 w-20 rounded-lg border object-cover" /></div>`;
         })()}
         <div class="min-w-0 flex-1">
           <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(product.title)}</p>
@@ -7690,6 +8199,7 @@ function renderMyInventory() {
         </div>
         <div class="flex flex-wrap gap-1.5">
           <button type="button" onclick="editProductListing('${escapeHtml(product.id)}')" class="rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-800">Edit</button>
+          <button type="button" data-generate-photo="${escapeHtml(product.id)}" onclick="generateListingPhoto('${escapeHtml(product.id)}')" class="rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[10px] font-bold text-emerald-800">${product.aiImage?.url || String(product.image_url || "").startsWith("data:image/") ? "New photo" : "Generate photo"}</button>
           <button type="button" onclick="toggleProductStock('${escapeHtml(product.id)}', ${product.in_stock === false ? "false" : "true"})" class="rounded-lg border border-slate-300 px-2.5 py-1.5 text-[10px] font-bold text-slate-700">${product.in_stock === false ? "Mark In Stock" : "Mark Sold Out"}</button>
           <button type="button" onclick="renewProductListing('${escapeHtml(product.id)}')" class="rounded-lg bg-blue-600 px-2.5 py-1.5 text-[10px] font-bold text-white">Renew / Bump</button>
           <button type="button" onclick="deleteProductListing('${escapeHtml(product.id)}')" class="rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-[10px] font-bold text-red-700">Delete</button>
@@ -7873,6 +8383,13 @@ async function publishProductListing({ title, description, category, condition, 
   renderMyInventory();
   events.emit(EVENTS.PRODUCT_CREATED, { id: created.id, businessId: resolvedRef.id, location: itemLocation });
 
+  // A listing that went up with an imported or generated picture gets a real
+  // photo of the item, quietly, behind the success card. A vendor's own upload is
+  // never touched: generateListingPhoto() checks before it asks the function.
+  if (!String(image || "").startsWith("data:image/")) {
+    void window.generateListingPhoto?.(created.id, { silent: true });
+  }
+  shopProductsCache.delete(String(resolvedRef.id));
   // The server stays the truth, but it is no longer on the critical path: the
   // inventory re-read and the search index refresh happen behind the success card.
   void Promise.allSettled([refreshMyInventory(), loadProductSearchIndex()]);
@@ -8529,7 +9046,6 @@ function productFeedCardHtml(product) {
       <article class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
         <a href="${escapeHtml(page)}" class="relative block">
           <img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title)}" loading="lazy" class="h-40 w-full border-b border-slate-100 object-cover" />
-          ${samplePhotoBadge(photo.sample)}
         </a>
         <div class="p-3 flex-1 flex flex-col gap-2">
           <div class="flex items-center justify-between gap-2">
@@ -8537,7 +9053,9 @@ function productFeedCardHtml(product) {
           </div>
           <h3 class="text-sm font-extrabold leading-snug text-slate-900"><a href="${escapeHtml(page)}" class="hover:text-emerald-700">${escapeHtml(product.title)}</a></h3>
           <p class="text-lg font-extrabold text-slate-900">${formatNaira(product.price)}</p>
-          <p class="text-[11px] text-slate-500">${escapeHtml(sellerName)} · ${escapeHtml(product.business_city || "Nigeria")}</p>
+          <p class="text-[11px] text-slate-500">${business
+            ? `<a href="${escapeHtml(businessProfilePath(business))}" class="font-bold text-slate-700 underline decoration-dotted hover:text-emerald-700">${escapeHtml(sellerName)}</a>`
+            : escapeHtml(sellerName)} · ${escapeHtml(product.business_city || "Nigeria")}</p>
           ${business ? renderTrustLedger(business, { compact: true }) : ""}
           <div class="mt-auto grid grid-cols-1 gap-2 pt-1">
             <button type="button" data-product-whatsapp="${escapeHtml(product.id)}" class="w-full rounded-xl border border-emerald-300 bg-emerald-50 py-2.5 text-xs font-extrabold text-emerald-900 hover:bg-emerald-100">WhatsApp Seller</button>
@@ -9567,6 +10085,9 @@ document.addEventListener("DOMContentLoaded", function () {
 function refreshRouterWhenShellIsReady() {
   const firstPaint = !shellReady;
   shellReady = true;
+  // A claim link is checked before the directory paints, so the invited shop is
+  // on screen from the first frame instead of after a flash of the homepage.
+  if (claimTokenFromUrl()) void maybeOpenClaimToken();
   sfRouter.refresh({ reason: "shell-ready", force: firstPaint });
 }
 if (document.readyState === "loading") {

@@ -340,6 +340,73 @@ export async function insertLeadEvent(event) {
   if (error) throw new Error(error.message || "Could not record the lead event.");
 }
 
+// One inquiry row per buyer action: which listing, which product, which buyer and
+// where the conversation stands. Like a lead event it goes straight to PostgREST,
+// so a buyer's "Request Quote" never waits on the Edge Function being reachable.
+export async function insertInquiryEvent(event) {
+  const data = event && typeof event === "object" ? event : {};
+  if (!data.businessId) return;
+  const { error } = await supabase.from("buyer_inquiry_events").insert({ id: newId(), data });
+  if (error) throw new Error(error.message || "Could not record the inquiry.");
+}
+
+// The vendor's "SwiftFind HQ Business Impact" scorecard, counted in Postgres.
+// Missing RPC (an older project) degrades to zeros instead of an error.
+export async function fetchVendorInquiryTotals(businessId) {
+  const id = String(businessId || "").trim();
+  if (!id) return { views: 0, inquiries: 0, closed: 0 };
+  const { data, error } = await supabase.rpc("vendor_inquiry_totals", { p_business_id: id });
+  if (error) return { views: 0, inquiries: 0, closed: 0 };
+  return {
+    views: Number(data?.views || 0),
+    inquiries: Number(data?.inquiries || 0),
+    closed: Number(data?.closed || 0)
+  };
+}
+
+// Unclaimed / Invited / Claimed for the admin outreach cards.
+export async function fetchOutreachCounts() {
+  const { data, error } = await supabase.rpc("outreach_counts");
+  if (error) return { unclaimed: 0, invited: 0, claimed: 0, optedOut: 0 };
+  return {
+    unclaimed: Number(data?.unclaimed || 0),
+    invited: Number(data?.invited || 0),
+    claimed: Number(data?.claimed || 0),
+    optedOut: Number(data?.optedOut || 0)
+  };
+}
+
+// The one-click claim. The token arrived on the business's own WhatsApp number or
+// email, so the database trusts it to move ownership — and nothing else.
+export async function claimBusinessWithToken(token, { uid = "", email = "", name = "" } = {}) {
+  const clean = String(token || "").trim();
+  if (!clean) return { claimed: false, reason: "missing_token" };
+  const { data, error } = await supabase.rpc("claim_business_with_token", {
+    p_token: clean,
+    p_uid: String(uid || "").trim(),
+    p_email: String(email || "").trim(),
+    p_name: String(name || "").trim()
+  });
+  if (error) throw new Error(error.message || "Could not claim this shop.");
+  return data || { claimed: false, reason: "unknown_token" };
+}
+
+// Every active product for the shops on screen, in one query. The directory card
+// strip and the storefront price list both read from here.
+export async function fetchProductsForBusinesses(businessIds = [], { limit: rowLimit = 240 } = {}) {
+  const ids = [...new Set((Array.isArray(businessIds) ? businessIds : []).map(id => String(id || "").trim()).filter(Boolean))];
+  if (!ids.length) return [];
+  const { data, error } = await supabase
+    .from("products")
+    .select("id,data")
+    .in("business_id", ids)
+    .eq("status", "active")
+    .order("created_at", { ascending: false })
+    .limit(Math.max(24, Math.min(Number(rowLimit) || 240, 400)));
+  if (error) throw error;
+  return (data || []).map(row => ({ id: row.id, ...(row.data || {}) }));
+}
+
 // Spend one free urgent-broadcast credit. The RPC decides atomically, so two
 // buyers asking at the same time can never push a balance below zero.
 export async function consumeLeadCredit(businessId, { city = "", category = "", buyerQuery = "" } = {}) {

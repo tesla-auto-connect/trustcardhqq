@@ -10,3 +10,13 @@ verify_jwt = false
 # browser confirmation path carries a Firebase ID token instead.
 [functions.paystack-webhook]
 verify_jwt = false
+
+# Listing photos and claim outreach hold their own secrets (OPENAI_API_KEY,
+# WHATSAPP_CLOUD_TOKEN / RESEND_API_KEY), so JWT verification is off and each
+# function authorises the caller itself: a Firebase ID token for a seller or an
+# admin, the service role key for a backfill or a scheduled batch.
+[functions.generate-listing-image]
+verify_jwt = false
+
+[functions.notify-listed-businesses]
+verify_jwt = false

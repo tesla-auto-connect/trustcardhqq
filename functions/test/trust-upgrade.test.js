@@ -137,7 +137,8 @@ test("a badge write refreshes the rendered listing instead of waiting for a relo
   const cardStart = owner.indexOf("grid.innerHTML = visibleBusinesses.map(b => {");
   const card = owner.slice(cardStart, owner.indexOf('}).join("");', cardStart));
   assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
-  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?>Verified<\/span>/);
+  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?\$\{verifiedLabel\}<\/span>/);
+  assert.match(card, /const verifiedLabel = tierOneBadge \? "Tier 1 Verified" : "Verified";/);
   assert.match(card, /const cardVerified = isVerifiedBusiness\(b\) \|\| trustState === TRUST_STATES\.ACTIVE_VERIFIED;/);
   assert.match(card, /mt-auto pt-3/, "the action button keeps its place at the card foot");
 });
@@ -259,7 +260,11 @@ test("every storage key in owner.js is declared before it is used", () => {
   const owner = readRepoFile("owner.js");
   const used = new Set([...owner.matchAll(/\b([A-Z][A-Z0-9_]*_KEY)\b/g)].map(match => match[1]));
   assert.ok(used.has("CLAIM_REQUEST_KEY"));
+  // Names that arrive through an import are module constants (SUPABASE_ANON_KEY),
+  // not localStorage keys, so the declaration rule does not apply to them.
+  const imported = owner.split("\n").filter(line => line.startsWith("import ")).join("\n");
   for (const key of used) {
+    if (imported.includes(key)) continue;
     const declaration = new RegExp(`^\\s*const ${key} = "[^"]+";`, "m").exec(owner);
     assert.ok(declaration, `${key} must be declared as a string constant`);
     const declarationEnd = declaration.index + declaration[0].length;

@@ -87,17 +87,31 @@ test("random-image placeholders are treated as no photo at all", async () => {
 
 test("the marketplace cards, gallery and feed all use the shared resolver", () => {
   const marketplace = read("marketplace.js");
-  assert.match(marketplace, /import \{ productPhotoSource, samplePhotoBadge \} from "\/product-photos\.js\?v=\d+";/);
+  assert.match(marketplace, /import \{ productPhotoSource \} from "\/product-photos\.js\?v=\d+";/);
   assert.match(marketplace, /function productCard\(product\) \{\n  const photo = productPhotoSource\(product\);/);
   assert.match(marketplace, /const uploaded = productPhotoSource\(product\);/);
-  assert.match(marketplace, /samplePhotoBadge\(uploaded\.sample\)/);
   assert.doesNotMatch(marketplace, /No photo uploaded/);
 
   const owner = read("owner.js");
-  assert.match(owner, /import \{ productPhotoSource, samplePhotoBadge(, sampleProductPhoto)? \} from "\/product-photos\.js\?v=\d+";/);
-  assert.equal((owner.match(/const photo = productPhotoSource\(product\);/g) || []).length >= 2, true);
-  assert.match(owner, /samplePhotoBadge\(photo\.sample\)/);
+  assert.match(owner, /import \{ productPhotoSource(, sampleProductPhoto)? \} from "\/product-photos\.js\?v=\d+";/);
+  assert.equal((owner.match(/const photo = productPhotoSource\(product\);/g) || []).length >= 1, true);
   assert.doesNotMatch(owner, /\(product\.image_url \|\| product\.image_urls\?\.\[0\]\)/);
+});
+
+test("no listing paints a placeholder label over its photo", async () => {
+  // The catalogue backfill writes shipped photos onto real rows, so a chip that
+  // said "Sample photo" covered almost every card in the feed. The resolver still
+  // reports `sample` for internal use, but no surface renders it.
+  for (const file of ["owner.js", "marketplace.js", "product-photos.js"]) {
+    const source = read(file);
+    assert.doesNotMatch(source, /Sample photo/, file + " still paints a sample-photo chip");
+    assert.doesNotMatch(source, /samplePhotoBadge/, file + " still builds a sample-photo badge");
+  }
+  const index = read("index.html");
+  assert.doesNotMatch(index, /sf-sample-photo/, "the chip style is gone with the chip");
+  const { productPhotoSource } = await photos();
+  assert.equal(productPhotoSource({ title: "iPhone 12 Pro Max", image: "" }).sample, true,
+    "the resolver still knows a shipped stand-in when it sees one");
 });
 
 test("every shipped product photo is credited in the footer credits page", () => {
@@ -113,15 +127,6 @@ test("every shipped product photo is credited in the footer credits page", () =>
     assert.ok(shipped.includes(file), `credits.html names a missing file: ${file}`);
   }
   assert.match(read("index.html"), /<a href="\/credits\.html" class="sf-footer-link">Photo Credits<\/a>/);
-});
-
-test("the sample badge is styled with the cream and green theme", () => {
-  const index = read("index.html");
-  assert.match(index, /\.sf-sample-photo \{/);
-  const rule = index.slice(index.indexOf(".sf-sample-photo {"), index.indexOf("}", index.indexOf(".sf-sample-photo {")));
-  assert.match(rule, /background: #FDF7E3;/);
-  assert.match(rule, /color: #0B5D3B;/);
-  assert.match(rule, /border: 1px solid #CDE3D3;/);
 });
 
 test("the shipped bundle cache-busts the new module", () => {

@@ -1427,3 +1427,211 @@ $$;
 -- order document, so the buyer, the vendor and the admin render the same proof
 -- without a signed URL or a public bucket. Only escrow_gateway() may write them,
 -- and it caps each photo at 1.2 MB after compression.
+
+-- ---------------------------------------------------------------------------
+-- Product-to-listing linkage, inquiry attribution and claim outreach
+-- (added 2027-01-02; still idempotent — re-paste the whole file to upgrade)
+-- ---------------------------------------------------------------------------
+
+-- Every product belongs to a listing in the directory. A row that names no shop
+-- is an orphan: the marketplace join skips it, and this trigger refuses to
+-- create one in the first place.
+create or replace function public.products_require_business()
+returns trigger
+language plpgsql
+as $$
+begin
+  if coalesce(new.data->>'business_id', '') = '' then
+    raise exception 'A product must belong to a business listing: business_id is empty.';
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists products_require_business on public.products;
+create trigger products_require_business before insert on public.products
+for each row execute function public.products_require_business();
+
+-- Hot filters the shop shelves sort and bound on: "Items from ₦54,500" needs the
+-- numeric price, and a sold-out row never appears in a card strip.
+alter table public.products add column if not exists price_amount numeric
+  generated always as (coalesce(nullif(data->>'price', '')::numeric, 0)) stored;
+alter table public.products add column if not exists in_stock boolean
+  generated always as (coalesce((nullif(data->>'in_stock', ''))::boolean, true)) stored;
+create index if not exists products_business_status_idx on public.products (business_id, status);
+create index if not exists products_business_price_idx on public.products (business_id, price_amount);
+
+-- Outreach and one-click claim state. The token is minted once per shop by the
+-- notify-listed-businesses function and is the only thing the claim link needs.
+alter table public.businesses add column if not exists claim_token text
+  generated always as (coalesce(data->>'claimToken', '')) stored;
+alter table public.businesses add column if not exists claim_status text
+  generated always as (coalesce(data->>'claimStatus', 'unclaimed')) stored;
+alter table public.businesses add column if not exists notify_count integer
+  generated always as (coalesce(nullif(data->>'notifyCount', '')::integer, 0)) stored;
+alter table public.businesses add column if not exists last_notified_at timestamptz;
+alter table public.businesses add column if not exists opted_out boolean
+  generated always as (coalesce(nullif(data->>'optedOut', '')::boolean, false)) stored;
+create index if not exists businesses_claim_token_idx on public.businesses (claim_token);
+create index if not exists businesses_claim_status_idx on public.businesses (claim_status);
+create index if not exists businesses_last_notified_idx on public.businesses (last_notified_at);
+
+-- 0803 123 4567 -> 2348031234567, which is the form the WhatsApp Cloud API wants.
+-- scripts/whatsapp-number.mjs mirrors this in JS; keep the two in step.
+create or replace function public.normalize_ng_phone(p_number text)
+returns text
+language sql
+immutable
+as $$
+  with digits as (
+    select regexp_replace(coalesce(p_number, ''), '\D', '', 'g') as d
+  )
+  select case
+    when d = '' then ''
+    when d ~ '^0[789][01][0-9]{8}$' then '234' || substr(d, 2)
+    when d ~ '^234[789][01][0-9]{9}$' then d
+    when d ~ '^[789][01][0-9]{8}$' then '234' || d
+    else d
+  end
+  from digits;
+$$;
+
+-- Inquiry attribution: one row per buyer action, carrying the whole chain so the
+-- vendor's dashboard can tie a closed deal back to the listing and the product.
+alter table public.buyer_inquiry_events add column if not exists listing_id text
+  generated always as (coalesce(data->>'listingId', '')) stored;
+alter table public.buyer_inquiry_events add column if not exists product_id text
+  generated always as (coalesce(data->>'productId', '')) stored;
+alter table public.buyer_inquiry_events add column if not exists buyer_id text
+  generated always as (coalesce(data->>'buyerId', '')) stored;
+alter table public.buyer_inquiry_events add column if not exists status text
+  generated always as (coalesce(data->>'status', 'new')) stored;
+create index if not exists buyer_inquiry_events_shop_idx on public.buyer_inquiry_events (business_id, created_at desc);
+create index if not exists buyer_inquiry_events_product_idx on public.buyer_inquiry_events (product_id);
+create index if not exists buyer_inquiry_events_status_idx on public.buyer_inquiry_events (status);
+
+alter table public.buyer_inquiry_events enable row level security;
+drop policy if exists buyer_inquiry_events_public_insert on public.buyer_inquiry_events;
+create policy buyer_inquiry_events_public_insert on public.buyer_inquiry_events
+for insert with check (
+  business_id <> ''
+  and status in ('new', 'replied', 'closed')
+  and type in ('quote', 'escrow', 'chat', 'contact', 'product', 'profile_view')
+);
+grant insert on public.buyer_inquiry_events to anon, authenticated;
+
+-- The "SwiftFind HQ Business Impact" scorecard. Views and leads are public
+-- traffic, so they are counted behind a definer function rather than exposed as
+-- readable rows.
+create or replace function public.vendor_inquiry_totals(p_business_id text)
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'views',
+      (select count(*) from public.lead_events
+        where business_id = p_business_id and lead_type = 'profile_view')
+      + (select count(*) from public.buyer_inquiry_events
+          where business_id = p_business_id and type = 'profile_view'),
+    'inquiries',
+      (select count(*) from public.buyer_inquiry_events
+        where business_id = p_business_id
+          and type in ('quote', 'escrow', 'chat', 'contact', 'product')),
+    'closed',
+      (select count(*) from public.buyer_inquiry_events
+        where business_id = p_business_id and status = 'closed')
+  );
+$$;
+grant execute on function public.vendor_inquiry_totals(text) to anon, authenticated;
+
+-- One-click claim: the token was delivered to the business's own WhatsApp number
+-- or email, so opening it and signing in proves control of that number. Only the
+-- ownership fields are written — the badge, the plan and the trust status stay
+-- admin territory.
+create or replace function public.claim_business_with_token(
+  p_token text,
+  p_uid text,
+  p_email text default '',
+  p_name text default ''
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_row public.businesses;
+  v_owner text;
+begin
+  if coalesce(p_token, '') = '' then
+    return jsonb_build_object('claimed', false, 'reason', 'missing_token');
+  end if;
+  if coalesce(p_uid, '') = '' then
+    return jsonb_build_object('claimed', false, 'reason', 'sign_in_required');
+  end if;
+  select * into v_row from public.businesses where claim_token = p_token limit 1;
+  if v_row.id is null then
+    return jsonb_build_object('claimed', false, 'reason', 'unknown_token');
+  end if;
+  v_owner := coalesce(v_row.data->>'ownerUid', '');
+  if v_owner <> '' and v_owner <> p_uid then
+    return jsonb_build_object('claimed', false, 'reason', 'already_claimed', 'businessId', v_row.id);
+  end if;
+
+  update public.businesses
+     set data = v_row.data || jsonb_build_object(
+       'ownerUid', p_uid,
+       'ownerEmail', coalesce(nullif(p_email, ''), coalesce(v_row.data->>'ownerEmail', '')),
+       'ownerName', coalesce(nullif(p_name, ''), coalesce(v_row.data->>'ownerName', '')),
+       'claimed', true,
+       'is_claimed', true,
+       'claimStatus', 'claimed',
+       'outreachStatus', 'claimed',
+       'claimedAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+     )
+   where id = v_row.id;
+
+  insert into public.claim_requests (id, data)
+  values (
+    substring(md5(v_row.id || ':' || p_uid), 1, 24),
+    jsonb_build_object(
+      'businessId', v_row.id,
+      'claimantUid', p_uid,
+      'claimantEmail', coalesce(p_email, ''),
+      'confidence', 'claim_token',
+      'status', 'pending',
+      'claimType', 'free_verification',
+      'createdAt', to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+    )
+  )
+  on conflict (id) do nothing;
+
+  return jsonb_build_object(
+    'claimed', true,
+    'businessId', v_row.id,
+    'name', coalesce(v_row.data->>'name', '')
+  );
+end;
+$$;
+grant execute on function public.claim_business_with_token(text, text, text, text) to anon, authenticated;
+
+-- The admin outreach cards: Unclaimed / Invited / Claimed, counted in Postgres
+-- so the panel never guesses from the loaded page.
+create or replace function public.outreach_counts()
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select jsonb_build_object(
+    'unclaimed', (select count(*) from public.businesses
+      where claim_status <> 'claimed' and coalesce(data->>'ownerUid', '') = ''),
+    'invited', (select count(*) from public.businesses where claim_status = 'invited'),
+    'claimed', (select count(*) from public.businesses
+      where claim_status = 'claimed' or coalesce(data->>'ownerUid', '') <> ''),
+    'optedOut', (select count(*) from public.businesses where opted_out)
+  );
+$$;
+grant execute on function public.outreach_counts() to anon, authenticated;

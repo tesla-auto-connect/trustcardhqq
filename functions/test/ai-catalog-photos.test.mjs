@@ -84,7 +84,7 @@ test("the plan is deterministic and every cover ships", () => {
   for (const entry of first.entries) {
     assert.ok(entry.coverPhoto, `${entry.id} has no cover`);
     assert.ok(ships(entry.coverPhoto), `${entry.id} cover ${entry.coverPhoto} is missing`);
-    assert.ok(entry.products.length >= 4 && entry.products.length <= 6);
+    assert.ok(entry.products.length >= 3 && entry.products.length <= 4);
   }
   // Two shops in the same category must not look like the same storefront.
   const covers = new Set(first.entries.map((entry) => `${entry.coverPhoto}@${entry.coverPosition}`));

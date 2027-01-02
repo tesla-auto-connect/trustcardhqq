@@ -54,7 +54,7 @@ test("marketplace ids survive the path normaliser", () => {
 test("a marketplace page cannot be painted underneath the directory or the dashboard", () => {
   assert.match(owner, /const marketplaceOpen = window\.marketplaceActive\?\.\(\) === true;/);
   assert.match(owner, /Boolean\(hidden\) \|\| otherViewOpen \|\| marketplaceOpen/);
-  assert.match(owner, /\["feed", "post-product", "auth", "dashboard", "review"\]\.some/);
+  assert.match(owner, /\["feed", "post-product", "auth", "dashboard", "review"(?:, "claim")?\]\.some/);
   assert.match(owner, /window\.showView = \(v\) => \{\n  window\.closeMarketplaceViews\?\.\(\);/);
   assert.match(marketplace, /window\.closeMarketplaceViews = \(\) => \{/);
 });

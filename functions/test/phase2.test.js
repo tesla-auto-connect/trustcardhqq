@@ -181,7 +181,7 @@ test("landline-only shops get Call to Claim instead of a WhatsApp invite", () =>
   const owner = readRepoFile("owner.js");
   assert.match(owner, /function outreachPhone\(business\) \{\s*return listingWhatsAppNumber\(business\);/);
   const claim = owner.slice(owner.indexOf("const claimButton = adminOutreachTab === \"claimed\""), owner.indexOf("const actions = adminOutreachTab"));
-  assert.match(claim, /phone\s*\?[\s\S]*?Send Claim Invite[\s\S]*?: dialPhone[\s\S]*?href="tel:\+\$\{escapeHtml\(dialPhone\)\}"[\s\S]*?Call to Claim/);
+  assert.match(claim, /phone\s*\?[\s\S]*?1-Tap WhatsApp Fallback[\s\S]*?: dialPhone[\s\S]*?href="tel:\+\$\{escapeHtml\(dialPhone\)\}"[\s\S]*?Call to Claim/);
   assert.doesNotMatch(claim, /wa\.me/, "the queue never builds a WhatsApp link for a landline");
 });
 

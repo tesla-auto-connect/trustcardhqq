@@ -2,7 +2,7 @@
 //
 // A card may never show a random landscape or a city skyline in place of the
 // item, so every fallback here is a real photo of the same product family and
-// is stamped "Sample photo" on the card. Photos live in /images/products and
+// is a stand-in for the shop's own photo. Photos live in /images/products and
 // are square 900px JPEGs so one asset works in the grid, the gallery and the
 // seller inventory thumbnails.
 
@@ -30,7 +30,9 @@ export const PRODUCT_PHOTOS = Object.freeze({
   marketplace: `${PHOTO_BASE}photo-marketplace.jpg`
 });
 
-export const SAMPLE_PHOTO_BADGE = '<span class="sf-sample-photo">Sample photo</span>';
+// A shipped photo is still a stand-in on the row, but the card no longer paints
+// a placeholder chip over it: every listing shows its picture cleanly and the
+// generator replaces stand-ins with real shop photography over time.
 
 // Hosts that serve a different picture every time. A listing that still points
 // at one of them has no photo of the actual item.
@@ -129,6 +131,4 @@ export function productPhotoSource(product = {}) {
   return { src: sampleProductPhoto(product), sample: true };
 }
 
-export function samplePhotoBadge(sample) {
-  return sample ? SAMPLE_PHOTO_BADGE : "";
-}
+

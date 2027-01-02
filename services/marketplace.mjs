@@ -65,6 +65,89 @@ export function expiryMillis(from = Date.now(), days = PRODUCT_EXPIRY_DAYS) {
   return from + days * 24 * 60 * 60 * 1000;
 }
 
+// Every product belongs to a listing in the directory. A row that names no shop
+// is an orphan and is never rendered: no card, no feed entry, no product page.
+export function productBusinessId(product = {}) {
+  return String(
+    product?.business_id || product?.businessId || product?.business?.id || ""
+  ).trim();
+}
+
+export function isShopProduct(product = {}) {
+  return Boolean(productBusinessId(product));
+}
+
+// How many items a directory card previews in its featured strip.
+export const SHOP_STRIP_SIZE = 3;
+
+export function nairaLabel(value) {
+  const amount = Number(value);
+  if (!Number.isFinite(amount) || amount <= 0) return "";
+  return `₦${Math.round(amount).toLocaleString("en-NG")}`;
+}
+
+// The "Items from ₦54,500" line and the "View Shop (4 Items)" button are read
+// off the shop's own shelf, so they can never promise a price the shop does not
+// carry. An empty shelf returns empty labels and the card prints neither.
+export function shopProductSummary(products = []) {
+  const rows = (Array.isArray(products) ? products : [])
+    .filter(product => isShopProduct(product) && Number(product?.price) > 0
+      && String(product?.status || "active") === "active" && product?.in_stock !== false);
+  if (!rows.length) {
+    return { count: 0, lowestPrice: 0, fromLabel: "", viewLabel: "", strip: [] };
+  }
+  const ordered = [...rows].sort((a, b) => Number(a.price) - Number(b.price));
+  const lowestPrice = Number(ordered[0].price);
+  return {
+    count: rows.length,
+    lowestPrice,
+    fromLabel: `Items from ${nairaLabel(lowestPrice)}`,
+    viewLabel: `View Shop (${rows.length} Item${rows.length === 1 ? "" : "s"})`,
+    // Cheapest first, so the headline price is the price of the first card.
+    strip: ordered.slice(0, SHOP_STRIP_SIZE)
+  };
+}
+
+// One inquiry row per buyer action, carrying the whole chain so the vendor's
+// dashboard can attribute the lead to the exact listing and product.
+export function buildInquiryPayload({
+  listingId = "",
+  productId = "",
+  businessId = "",
+  buyerId = "",
+  kind = "quote",
+  status = "new",
+  message = "",
+  now = new Date()
+} = {}) {
+  const shop = String(businessId || "").trim();
+  if (!shop) throw new Error("An inquiry needs the shop it belongs to.");
+  const state = ["new", "replied", "closed"].includes(status) ? status : "new";
+  return {
+    businessId: shop,
+    listingId: String(listingId || shop).trim(),
+    productId: String(productId || "").trim(),
+    buyerId: String(buyerId || "").trim(),
+    type: String(kind || "quote").trim().toLowerCase(),
+    status: state,
+    message: String(message || "").slice(0, 600),
+    createdAt: now instanceof Date ? now.toISOString() : String(now)
+  };
+}
+
+// The dashboard scorecard reads the same three numbers the vendor cares about.
+export function businessImpactScorecard({ views = 0, inquiries = 0, closed = 0 } = {}) {
+  const total = Math.max(0, Number(views) || 0);
+  const tracked = Math.max(0, Number(inquiries) || 0);
+  const won = Math.max(0, Number(closed) || 0);
+  return {
+    views: total,
+    inquiries: tracked,
+    closed: won,
+    answerRate: tracked > 0 ? Math.round((won / tracked) * 100) : 0
+  };
+}
+
 // The row the feed reads back. `createdAt`/`updatedAt` stay server-side
 // sentinels: the caller passes whatever `serverTimestamp()` returns.
 export function buildProductDraft({
@@ -119,6 +202,9 @@ export function buildProductDraft({
 // Validates the draft before it reaches the database. Returns the same shape
 // `validateProduct` does, so a caller can log the issues and refuse the write.
 export function validateDraft(draft) {
+  if (!productBusinessId(draft)) {
+    return { ok: false, value: null, issues: ["product_missing_business"] };
+  }
   const checked = validateProduct({
     ...draft,
     business_id: draft.business_id,

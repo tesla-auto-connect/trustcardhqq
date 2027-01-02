@@ -215,6 +215,8 @@ declare
   v_payout_name text;
   v_identity jsonb;
 begin
+  -- Catalogue reads only ever return a product that belongs to a live listing:
+  -- the joins below are inner joins, so an orphan row never reaches a card.
   if v_action not in ('listProducts', 'getProduct', 'listVendorProducts') then
     select a.uid, a.email, a.is_admin into v_uid, v_email, v_admin
     from public.escrow_actor(p_token) a;
@@ -235,7 +237,7 @@ begin
           select public.escrow_product_view(p.data || jsonb_build_object('id', p.id), b.data) as view,
                  p.created_at
           from public.products p
-          left join public.businesses b on b.id = p.business_id
+          join public.businesses b on b.id = p.business_id
           where p.status = 'active'
             and coalesce((nullif(p.data->>'in_stock', ''))::boolean, true)
             and (coalesce(v_payload->>'category', '') = '' or p.category = v_payload->>'category')
@@ -252,7 +254,7 @@ begin
     if v_action = 'getProduct' then
       select public.escrow_product_view(p.data || jsonb_build_object('id', p.id), b.data) into v_result
       from public.products p
-      left join public.businesses b on b.id = p.business_id
+      join public.businesses b on b.id = p.business_id
       where p.id = coalesce(v_payload->>'productId', '')
       limit 1;
       if v_result is null then
@@ -265,7 +267,7 @@ begin
     if v_action = 'startChat' then
       select p.data || jsonb_build_object('id', p.id), b.data into v_product, v_business
       from public.products p
-      left join public.businesses b on b.id = p.business_id
+      join public.businesses b on b.id = p.business_id
       where p.id = coalesce(v_payload->>'productId', '')
       limit 1;
       if v_product is null then
@@ -446,7 +448,7 @@ begin
     if v_action = 'createOrder' then
       select p.data || jsonb_build_object('id', p.id), b.data into v_product, v_business
       from public.products p
-      left join public.businesses b on b.id = p.business_id
+      join public.businesses b on b.id = p.business_id
       where p.id = coalesce(v_payload->>'productId', '')
       limit 1;
       if v_product is null then

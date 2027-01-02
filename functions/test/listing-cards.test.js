@@ -69,7 +69,8 @@ test("the card is a clean text row: name, category · city, description, rating"
 
 test("only a verified shop gets the mint pill; unverified shops carry no badge", () => {
   const card = cardSource();
-  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?text-\[#15803D\][\s\S]*?>Verified<\/span>/);
+  assert.match(card, /const verifiedPill = cardVerified[\s\S]*?bg-\[#DCFCE7\][\s\S]*?text-\[#15803D\][\s\S]*?\$\{verifiedLabel\}<\/span>/);
+  assert.match(card, /const verifiedLabel = tierOneBadge \? "Tier 1 Verified" : "Verified";/);
   assert.match(card, /: "";\s*\n\s*\/\/ Buyers only see a rating/, "no pill markup when the shop is unverified");
   assert.doesNotMatch(card, /Unverified/, "the card never prints an Unverified badge");
   assert.doesNotMatch(card, /Unclaimed/, "the card never prints an Unclaimed badge");

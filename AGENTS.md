@@ -105,6 +105,70 @@ products feed. Firebase Auth remains the login provider; Firestore is legacy.
   "Verify & save payout account" stores `recipient_code`, and
   `payout_queue_order` refuses to queue without one.
 
+## The shop is the marketplace
+
+- **Every product belongs to a listing.** `products.business_id` is required:
+  `validateDraft()` in `services/marketplace.mjs` rejects a draft without it
+  (`product_missing_business`), `public.products_require_business` (trigger in
+  `schema.sql`) refuses an orphan insert, the Edge Function's `assertUserWrite`
+  only lets a signed-in seller write products for a business they own
+  ("You can only sell from your own business."), and every catalogue read in
+  `escrow.sql` uses an inner `join public.businesses`. An orphan row is invisible
+  everywhere, so never `left join` it back.
+- **A card shows the shop's shelf.** `shopProductsCache` is keyed by business id
+  and filled once per visible page by `loadShopProducts()` (via
+  `fetchProductsForBusinesses`), `shopProductSummary()` returns the count, the
+  "Items from ₦X" label, the "View Shop (N Items)" label and a cheapest-first
+  strip of `SHOP_STRIP_SIZE` (3). The card reserves a `[data-card-products]`
+  slot and `paintCardProductStrips()` fills it; the storefront renders the whole
+  "Shop Products & Price List" from `loadProfileProducts()`. Both read the same
+  cache, and both resolve the shop through `renderedDirectoryBusinesses` — the
+  renderer's own `allBusinesses` is a closure local, so a module-scope reader
+  that reaches for it throws.
+- **The shelf must match the trade.** `resolveNiche()` in
+  `services/aiCatalog.mjs` maps a category, name and tags onto a niche, and the
+  rules are word-bounded and ordered narrow-to-broad: a loose `/car/` turned
+  "Carpentry" into spare parts and a loose `/salon/` turned "Haulage" into a
+  salon, and the provisions rule may not match the generic words
+  `shop`/`store`. Niches: auto_parts, phones, solar, electronics, fashion,
+  beauty, furniture, building, health, food, agro, property, hospitality,
+  provisions, services, general. `functions/test/platform-upgrade.test.js`
+  pins the category → niche table and fails if a template names a photo key that
+  does not ship.
+- **A buyer inquiry is a row, not a phone call.** `recordVendorInquiry()` builds
+  the payload with `buildInquiryPayload()` (business, listing, product, buyer,
+  kind) and writes it through `insertInquiryEvent()` straight to PostgREST, so a
+  "Request Quote / Message Shop" tap never waits on a function deploy. The
+  gateway rewrites a browser insert to `status: "new"` and only the shop may
+  move it. `public.vendor_inquiry_totals(p_business_id)` feeds the dashboard's
+  "SwiftFind HQ Business Impact" card (`loadBusinessImpact` +
+  `businessImpactScorecard`) with views, inquiries and closed deals.
+- **Photos are generated, never labelled.** `supabase/functions/generate-listing-image`
+  (OpenAI, `OPENAI_API_KEY`, `verify_jwt = false` because the browser sends a
+  Firebase token the function verifies) writes a real photograph of the item in
+  the shop's own city into the public `listing-images` bucket and stores
+  `data.aiImage` + `image_url`; `scripts/backfill-listing-images.mjs` runs the
+  one-time pass over active shop-owned listings with no photo. There is no
+  "Sample photo" chip anywhere: a shipped catalogue file is a stand-in the
+  resolver still reports as `sample`, but no surface paints a label over it.
+- **Claim outreach closes the loop.** `supabase/functions/notify-listed-businesses`
+  (WhatsApp Cloud, Termii SMS or Resend email) messages one unclaimed shop at a
+  time: `outreachDecision()` refuses a claimed shop, an opted-out shop, a shop
+  with no usable number and a shop messaged in the last 7 days, and it mints a
+  `claim_token`. The invite link is `https://swiftfindhq.com.ng/?claim=<token>`,
+  the admin panel's "Run automated outreach" calls `action: "batch"` and its
+  counts come from `fetchOutreachCounts()` (`public.outreach_counts()`), and the
+  "1-Tap WhatsApp Fallback" button stays as the manual path when no provider
+  secret exists.
+- **A claim link claims the shop in one tap.** `/?claim=<token>` opens
+  `#view-claim` (`maybeOpenClaimToken()` runs before the first router refresh,
+  `showView()` refuses to paint another page while `pendingClaimToken` is set,
+  and `setDirectoryHomeVisibility()` counts `claim` as an open view).
+  `claimBusinessWithToken()` → `public.claim_business_with_token(...)` moves
+  `ownerUid`, marks the token used and sets `claimStatus`, and it never touches a
+  badge. `?claim=1` is still the older invite and opens the ordinary free claim
+  form. Claiming stays free: no card, no fee, no payment.
+
 ## Commands
 
 ```bash
@@ -462,7 +526,9 @@ Firebase web SDK config already embedded in `owner.js`.
 - Pages' CDN answers a plain `/sw.js` or `/supabase/db.js` from its own cache for
   up to four hours, so a code change under the same URL can stay invisible long
   after the deploy. Ship the database layer under a versioned URL
-  (`import ... from "/supabase/db.js?v=N"` in `owner.js`) and register the worker
+  (`import ... from "/supabase/db.js?v=N"` in `owner.js`, and the same `?v=` on
+  `/services/aiCatalog.mjs` and `/services/marketplace.mjs`, whose behaviour a
+  bump of `owner.js` alone would not refresh) and register the worker
   as `/sw.js?v=${SW_ASSET_VERSION}`; `sw.js` derives `CACHE_NAME` from that
   version, so one bump in `owner.js` replaces the worker, its precache entry and
   `index.html`'s `owner.js?v=N` together. `functions/test/directory-search.test.js`

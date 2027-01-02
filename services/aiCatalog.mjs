@@ -13,8 +13,8 @@
 import { PRODUCT_PHOTOS } from "../product-photos.js";
 
 export const AI_CATALOG_SOURCE = "ai_catalog";
-export const AI_CATALOG_MIN = 4;
-export const AI_CATALOG_MAX = 6;
+export const AI_CATALOG_MIN = 3;
+export const AI_CATALOG_MAX = 4;
 // A price is rounded to this step so a generated row never reads like a
 // spreadsheet ("₦18,437").
 export const PRICE_STEP_NGN = 500;
@@ -24,22 +24,42 @@ const NICHE_PHONES = "phones";
 const NICHE_SOLAR = "solar";
 const NICHE_ELECTRONICS = "electronics";
 const NICHE_FASHION = "fashion";
+const NICHE_BEAUTY = "beauty";
 const NICHE_BUILDING = "building";
 const NICHE_PROVISIONS = "provisions";
+const NICHE_HEALTH = "health";
+const NICHE_FOOD = "food";
+const NICHE_AGRO = "agro";
+const NICHE_PROPERTY = "property";
+const NICHE_FURNITURE = "furniture";
+const NICHE_HOSPITALITY = "hospitality";
 const NICHE_SERVICES = "services";
 const NICHE_GENERAL = "general";
 
-// Order matters: "Phone & Laptop Repairs" must not fall through to "phones"
-// because the word "laptop" appears in an electronics pattern first.
+// Order matters and the boundaries matter more: a loose /car/ turns a carpenter
+// into a spare-parts dealer, and a loose /salon/ turns a haulage company into a
+// salon. The first rule that matches the category, name and tags wins, so the
+// narrow trades are listed before the broad ones.
 export const NICHE_RULES = Object.freeze([
-  { niche: NICHE_AUTO_PARTS, patterns: [/auto|spare|motor|car|tyre|tire|mechanic|panel beat|vehicle/i] },
-  { niche: NICHE_SOLAR, patterns: [/solar|inverter|battery|panel|renewable|power solution/i] },
-  { niche: NICHE_PHONES, patterns: [/phone|gadget|mobile|smartphone|accessor/i] },
-  { niche: NICHE_ELECTRONICS, patterns: [/electronic|laptop|computer|tv|television|fridge|freezer|generator|appliance|gaming/i] },
-  { niche: NICHE_FASHION, patterns: [/fashion|tailor|cloth|boutique|ankara|shoe|bag|wear|salon|hair|beauty|cosmetic/i] },
-  { niche: NICHE_BUILDING, patterns: [/building|material|cement|tile|plumb|paint|hardware|roofing|timber|pop/i] },
-  { niche: NICHE_PROVISIONS, patterns: [/provision|supermarket|food|grocery|rice|market|bakery|restaurant|kitchen|catering/i] },
-  { niche: NICHE_SERVICES, patterns: [/repair|service|logistics|dispatch|haulage|printing|photograph|clinic|pharmacy|consult|install/i] }
+  { niche: NICHE_HEALTH, patterns: [/pharmac|patent medicine|hospital|clinic|medical|diagnos|\boptical\b|\bdental\b|laborator|\blab\b|health/i] },
+  // A POS or mobile-money agent is a counter service, not a phone shop.
+  { niche: NICHE_SERVICES, patterns: [/\bpos\b|mobile money|payment agent/i] },
+  { niche: NICHE_FOOD, patterns: [/restaurant|\bfood\b|bakery|\bbuka\b|kitchen|caterer|catering|\bcafe\b|eatery|bar ?& ?lounge/i] },
+  { niche: NICHE_BEAUTY, patterns: [/\bsalon\b|barber|\bbarb|hair ?dress|\bhair\b|braid|weavon|\bwig|locs\b|\bgele\b|make-?up|beauty|\bnails?\b|\bspa\b|cosmetic/i] },
+  // "Auto Spare Parts & Accessories" is a parts shop, so the auto rule comes
+  // before the phone rule and the phone rule names phones only.
+  { niche: NICHE_AUTO_PARTS, patterns: [/\bauto\b|spare ?part|motor ?cycle|motorcycle|\bcar\b|\bcars\b|tyre|\btire\b|mechanic|panel beat|vehicle|vulcaniz|\bkeke\b|rewire|car wash/i] },
+  { niche: NICHE_SOLAR, patterns: [/solar|inverter|renewable|power solution|battery/i] },
+  { niche: NICHE_PHONES, patterns: [/\bphones?\b|\bmobile\b|smartphone|\biphone\b|\bipad\b|tablet/i] },
+  { niche: NICHE_ELECTRONICS, patterns: [/electronic|\bgadget|laptop|computer|\btv\b|television|fridge|freezer|generator|appliance|gaming|air ?condition|\bac\b|refrigerat|home theatre|sound system/i] },
+  { niche: NICHE_FASHION, patterns: [/fashion|tailor|cloth|boutique|ankara|shoe|leather|\bbags?\b|\bwear\b/i] },
+  { niche: NICHE_FURNITURE, patterns: [/carpent|furniture|\bwood|joinery|upholster/i] },
+  { niche: NICHE_BUILDING, patterns: [/building|material|cement|tile|plumb|paint|hardware|roofing|timber|\bpop\b|aluminum|glass|welding|metal|borehole|water treatment|drilling/i] },
+  { niche: NICHE_AGRO, patterns: [/agro|farm|poultry|livestock|\bfeed\b|fertiliz|hatcher|fish(?:ery|ing)?\b/i] },
+  { niche: NICHE_PROPERTY, patterns: [/real estate|property|\bland\b|shortlet|apartment|housing|\brent\b/i] },
+  { niche: NICHE_HOSPITALITY, patterns: [/hotel|guest ?house|lodge|resort|suite|event cent/i] },
+  { niche: NICHE_PROVISIONS, patterns: [/provision|supermarket|grocery|\brice\b|market|\bkiosk\b/i] },
+  { niche: NICHE_SERVICES, patterns: [/repair|service|logistics|dispatch|haulage|printing|photograph|consult|install|graphic|web develop|branding|\bbank|financ|insurance|school|academy|education|laundry|dry clean|security|cctv/i] }
 ]);
 
 // City price factors. Lagos and Abuja carry a premium, the South-East hubs a
@@ -64,8 +84,23 @@ export const CITY_FACTORS = Object.freeze({
 
 // `photo` names a real picture of that exact item (see product-photos.js), so a
 // generated row never falls back to a keyword guess or a blank card.
-const template = (title, condition, [low, high], description, photo) =>
-  ({ title, condition, band: [low, high], description, photo });
+//
+// `price` pins the shelf price of a flagship item at today's Nigerian retail
+// figure (a 6-piece pot set at ₦54,500, an 18" rechargeable fan at ₦68,000).
+// The band still bounds it for the price tests and for shops that draw the item
+// without the anchor.
+const template = (title, condition, [low, high], description, photo, price = 0) =>
+  ({ title, condition, band: [low, high], description, photo, price });
+
+// The appliance shelf an electronics or home-goods shop in Nnewi, Lagos or Port
+// Harcourt actually stands on. Prices are today's retail figures, pinned so the
+// card can say "Items from ₦54,500" and be right.
+const APPLIANCE_TEMPLATES = [
+  template('18" rechargeable standing fan', "Brand New", [55000, 85000], '18-inch rechargeable standing fan with a solar panel input, LED light and USB charging, runs about eight hours per charge.', "appliances", 68000),
+  template('16" solar rechargeable standing fan', "Brand New", [45000, 72000], '16-inch solar rechargeable fan with a 30W panel, runs through the light outage and charges the shop phone.', "appliances", 58000),
+  template("Floor-standing water dispenser with cabinet", "Brand New", [110000, 165000], "Hot and cold floor-standing water dispenser with a storage cabinet underneath, bottle sold separately.", "appliances", 145000),
+  template("6-piece stainless steel cooking pot set", "Brand New", [42000, 62000], "Six-piece stainless steel cooking pot set with lids and a steamer insert, heavy-gauge base for daily use.", "appliances", 54500)
+];
 
 export const CATALOG_TEMPLATES = Object.freeze({
   [NICHE_AUTO_PARTS]: [
@@ -93,12 +128,23 @@ export const CATALOG_TEMPLATES = Object.freeze({
     template("Solar installation and wiring kit", "Brand New", [35000, 60000], "Cables, breakers, changeover switch and mounting hardware for a small installation.", "solar")
   ],
   [NICHE_ELECTRONICS]: [
+    ...APPLIANCE_TEMPLATES,
     template("HP EliteBook 840 G6 (i5, 16GB, 512GB SSD)", "UK Used", [420000, 650000], "UK-used HP EliteBook, Core i5, 16GB RAM, 512GB SSD. Battery and keyboard tested.", "laptop"),
     template("Dell Latitude 7490 (i7, 16GB, 512GB SSD)", "UK Used", [380000, 580000], "UK-used Dell Latitude 7490, Core i7, 16GB RAM, 512GB SSD, backlit keyboard.", "laptop"),
     template('43" smart television', "Brand New", [220000, 320000], 'Brand-new 43-inch smart TV, full HD, with a wall bracket and one-year warranty.', "electronics"),
     template("2.5kVA petrol generator", "Brand New", [280000, 420000], "2.5kVA petrol generator, key start, low fuel consumption. Serviced before delivery.", "generator"),
     template("Double-door refrigerator 350L", "Brand New", [260000, 420000], "350-litre double-door refrigerator, frost free, with a two-year compressor warranty.", "appliances"),
     template("Bluetooth soundbar 120W", "Brand New", [45000, 85000], "120W soundbar with HDMI ARC and Bluetooth, remote included.", "electronics")
+  ],
+  // A salon sells services, not boxes. These are the bookings a Port Harcourt or
+  // Lagos salon actually quotes today, hair included.
+  [NICHE_BEAUTY]: [
+    template("Knotless braids (hair included)", "Repair Service", [18000, 32000], "Knotless braids with the hair included, small or medium size. Booked in the salon, four to five hours.", "beauty", 22000),
+    template("Boho locs installation (hair included)", "Repair Service", [26000, 32000], "Boho locs installed with curly ends, hair and styling included in the price.", "beauty", 32000),
+    template("Wig installation and styling", "Repair Service", [18000, 30000], "Wig installation with a melted hairline, styling and a light trim included.", "beauty", 25000),
+    template("Frontal wig install with baby hairs", "Repair Service", [22000, 32000], "Frontal installation with baby hairs, glued down and styled for the week.", "beauty", 30000),
+    template("Gel manicure and pedicure", "Repair Service", [12000, 18000], "Gel manicure and pedicure with cuticle care and a colour of your choice.", "beauty", 15000),
+    template("Bridal makeup and gele", "Repair Service", [40000, 90000], "Bridal makeup, gele tying and a touch-up kit for the wedding day.", "beauty", 45000)
   ],
   [NICHE_FASHION]: [
     template("Ankara fabric — 6 yards", "Brand New", [12000, 25000], "Premium Ankara wax print, 6 yards, colourfast and suitable for a full outfit.", "fashion"),
@@ -124,6 +170,57 @@ export const CATALOG_TEMPLATES = Object.freeze({
     template("Vegetable oil 25 litres", "Brand New", [38000, 55000], "25-litre jerrycan of refined vegetable oil.", "groceries"),
     template("Tomato paste carton (100 sachets)", "Brand New", [18000, 30000], "Carton of 100 sachets of concentrated tomato paste.", "groceries")
   ],
+  // A carpenter quotes timber and upholstery by the piece.
+  [NICHE_FURNITURE]: [
+    template("6-seater dining set (mahogany)", "Brand New", [280000, 650000], "Solid mahogany dining table with six upholstered chairs, finished in a matte lacquer.", "furniture", 380000),
+    template("Executive office desk (1.6m)", "Brand New", [180000, 420000], "1.6-metre executive desk with a side return, cable tray and two pedestals.", "furniture", 240000),
+    template("3-door wardrobe with mirror", "Brand New", [150000, 350000], "Three-door wardrobe with a full-length mirror, hanging rail and two drawers.", "furniture", 210000),
+    template("Upholstered 3-seater sofa", "Brand New", [220000, 520000], "Three-seater sofa built on a hardwood frame with high-density foam and removable covers.", "furniture", 295000),
+    template("Bed frame and headboard (4.5 x 6)", "Brand New", [160000, 380000], "4.5 by 6 bed frame with a padded headboard and a slatted base. Mattress sold separately.", "furniture", 220000),
+    template("Kitchen cabinet (per linear metre)", "Brand New", [75000, 180000], "Kitchen cabinet per linear metre with soft-close hinges, handles and a worktop quote.", "furniture", 110000)
+  ],
+  // A chemist sells medicines and first-aid, not flyers.
+  [NICHE_HEALTH]: [
+    template("Malaria rapid test kit", "Brand New", [2500, 6000], "Single-use malaria rapid diagnostic test kit with the buffer and lancet included.", "pharmacy", 3500),
+    template("Digital blood pressure monitor (upper arm)", "Brand New", [22000, 45000], "Upper-arm blood pressure monitor with a large display and two-user memory.", "pharmacy", 29500),
+    template("Vitamin C 1000mg (100 tablets)", "Brand New", [4500, 9500], "Immune support tablets, 100-count bottle, with a long expiry date.", "pharmacy", 6500),
+    template("Home first-aid kit", "Brand New", [8500, 18000], "First-aid kit with gauze, plasters, antiseptic, gloves and a scissors in a zip pouch.", "pharmacy", 12000),
+    template("Digital thermometer (infrared)", "Brand New", [6000, 14000], "Non-contact infrared thermometer with a one-second reading and fever alarm.", "pharmacy", 9500),
+    template("Hand sanitizer 500ml (carton of 12)", "Brand New", [15000, 30000], "Carton of twelve 500ml 70% alcohol sanitizer bottles with pumps.", "pharmacy", 21000)
+  ],
+  // A kitchen quotes plates and platters, priced per head.
+  [NICHE_FOOD]: [
+    template("Jollof rice with chicken (per plate)", "Repair Service", [2500, 6000], "Smoky party jollof rice with grilled chicken and fried plantain, packed for takeaway.", "food", 3500),
+    template("Fried rice with grilled chicken (per plate)", "Repair Service", [2800, 6500], "Fried rice with mixed vegetables, grilled chicken and coleslaw.", "food", 4000),
+    template("Small chops platter (50 pieces)", "Repair Service", [18000, 45000], "Fifty-piece small chops platter: puff-puff, samosa, spring rolls, gizdodo and peppered chicken.", "food", 25000),
+    template("Birthday cake (2kg, custom)", "Repair Service", [25000, 60000], "Custom 2kg buttercream cake with a message, ready in 48 hours.", "food", 32000),
+    template("Continental breakfast (per plate)", "Repair Service", [3500, 8000], "Eggs, sausage, toast, baked beans and tea or coffee, served hot.", "food", 4500),
+    template("Cooler of chapman (10 litres)", "Repair Service", [12000, 25000], "Ten-litre cooler of chilled chapman with fruit slices and ice.", "marketplace", 15000)
+  ],
+  [NICHE_AGRO]: [
+    template("Layer feed (25kg bag)", "Brand New", [14000, 24000], "25kg bag of layers mash, milled for steady egg production.", "groceries", 18500),
+    template("Broiler starter feed (25kg bag)", "Brand New", [15000, 26000], "25kg bag of broiler starter feed for the first three weeks.", "groceries", 19500),
+    template("Day-old chicks (broiler, each)", "Brand New", [1500, 3500], "Day-old broiler chicks from a vaccinated hatchery, sold per chick in crates of 50.", "marketplace", 2500),
+    template("Poultry drinker and feeder set", "Brand New", [6000, 16000], "One 10-litre drinker with two 5kg feeders for a small pen.", "marketplace", 9500),
+    template("Layer cage (3-tier)", "Brand New", [120000, 220000], "Three-tier galvanised layer cage with feeders, drinkers and a dropping tray.", "marketplace", 165000),
+    template("Fish feed 2mm (15kg bag)", "Brand New", [22000, 38000], "Floating pelleted catfish feed, 2mm, 15kg bag.", "groceries", 28000)
+  ],
+  [NICHE_PROPERTY]: [
+    template("2-bedroom flat (per year, agency and legal fee)", "Repair Service", [450000, 1400000], "Two-bedroom flat with running water and prepaid meter. Rent covers a year, agency and agreement fees listed separately.", "building", 650000),
+    template("Mini flat (per year)", "Repair Service", [350000, 900000], "Self-contained mini flat in a gated compound with parking and security.", "building", 480000),
+    template("Shop space (per year)", "Repair Service", [250000, 900000], "Lock-up shop space on a busy road, tiled with a toilet and shutters.", "marketplace", 400000),
+    template("Shortlet apartment (per night)", "Repair Service", [25000, 75000], "Furnished shortlet with air conditioning, WiFi, steady power and daily housekeeping.", "marketplace", 38000),
+    template("Land survey and verification", "Repair Service", [120000, 350000], "Registered surveyor charting, beaconing and a search at the state land registry.", "building", 180000),
+    template("Full house painting (3 bedrooms)", "Repair Service", [180000, 450000], "Surface preparation, screeding and two coats of emulsion for a three-bedroom home, paint included.", "building", 240000)
+  ],
+  [NICHE_HOSPITALITY]: [
+    template("Standard room (per night)", "Repair Service", [18000, 45000], "Air-conditioned standard room with a Queen bed, DSTV, WiFi and breakfast for one.", "marketplace", 25000),
+    template("Executive suite (per night)", "Repair Service", [35000, 80000], "Executive suite with a sitting area, work desk, WiFi and breakfast for two.", "marketplace", 48000),
+    template("Event hall (per day, 200 guests)", "Repair Service", [180000, 500000], "Air-conditioned event hall for two hundred guests with chairs, tables and a generator.", "marketplace", 250000),
+    template("Laundry service (per bag)", "Repair Service", [3000, 8000], "Wash, dry and iron for a standard bag, collected and returned within 48 hours.", "marketplace", 4500),
+    template("Airport pickup (within the city)", "Repair Service", [12000, 30000], "Air-conditioned car with a driver for an airport pickup or a city run.", "marketplace", 18000),
+    template("Conference room (per half day)", "Repair Service", [45000, 120000], "Conference room for twenty with a projector, screen, water and a standby generator.", "marketplace", 65000)
+  ],
   [NICHE_SERVICES]: [
     template("Phone screen replacement (iPhone)", "Repair Service", [35000, 85000], "Original-quality screen replacement with a 30-day workmanship warranty.", "repair"),
     template("Laptop diagnosis and repair", "Repair Service", [15000, 45000], "Full diagnosis, cleaning and repair quote. Parts are quoted separately.", "laptop"),
@@ -133,10 +230,8 @@ export const CATALOG_TEMPLATES = Object.freeze({
     template("Event photography (half day)", "Repair Service", [60000, 150000], "Half-day event coverage with edited photos delivered in five days.", "electronics")
   ],
   [NICHE_GENERAL]: [
-    template("Rechargeable standing fan", "Brand New", [38000, 65000], "Rechargeable standing fan with LED light, runs up to eight hours on a charge.", "appliances"),
-    template("Water dispenser with cabinet", "Brand New", [65000, 120000], "Hot and cold water dispenser with a storage cabinet.", "appliances"),
-    template("Stainless steel cooking pot set", "Brand New", [28000, 60000], "Five-piece stainless steel pot set with lids.", "appliances"),
-    template("Plastic storage chair (set of 4)", "Brand New", [22000, 45000], "Set of four stackable plastic chairs for events or a shop.", "furniture"),
+    ...APPLIANCE_TEMPLATES,
+    template("Plastic storage chair (set of 4)", "Brand New", [22000, 45000], "Set of four stackable plastic chairs for events or a shop.", "furniture", 29500),
     template("Chest freezer 200L", "Brand New", [220000, 340000], "200-litre chest freezer with a fast-freeze mode and a two-year warranty.", "appliances"),
     template("Cordless drill kit", "Brand New", [45000, 85000], "18V cordless drill kit with two batteries and a 30-piece bit set.", "repair")
   ]
@@ -214,6 +309,14 @@ export function priceFor(band = [0, 0], { city = "", seed = 0, index = 0 } = {})
   return Math.min(max, Math.max(min, roundToStep(price)));
 }
 
+// A flagship template carries today's shelf price; everything else is drawn
+// from its band by the seed and the city factor.
+export function templatePrice(item = {}, options = {}) {
+  const anchor = Number(item?.price || 0);
+  if (Number.isFinite(anchor) && anchor > 0) return roundToStep(anchor);
+  return priceFor(item.band, options);
+}
+
 export function countFor(seed) {
   const random = createRandom(seed);
   const span = AI_CATALOG_MAX - AI_CATALOG_MIN + 1;
@@ -244,7 +347,7 @@ export function buildAiProducts({ business = {}, count = null, now = Date.now() 
   return picked.map((item, index) => ({
     title: item.title,
     description: item.description,
-    price: priceFor(item.band, { city, seed, index }),
+    price: templatePrice(item, { city, seed, index }),
     category: business?.category || nicheLabel(niche),
     condition: item.condition,
     location: city,
@@ -271,7 +374,8 @@ export function nicheLabel(niche) {
     [NICHE_PHONES]: "Phones & Gadgets",
     [NICHE_SOLAR]: "Solar & Inverters",
     [NICHE_ELECTRONICS]: "Electronics",
-    [NICHE_FASHION]: "Fashion & Beauty",
+    [NICHE_BEAUTY]: "Hair Salon & Beauty",
+    [NICHE_FASHION]: "Fashion & Tailoring",
     [NICHE_BUILDING]: "Building Materials",
     [NICHE_PROVISIONS]: "Provisions & Food",
     [NICHE_SERVICES]: "Services",

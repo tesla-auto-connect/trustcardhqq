@@ -5,7 +5,7 @@
 import { getApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
 import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "/supabase/config.js";
-import { productPhotoSource, samplePhotoBadge } from "/product-photos.js?v=2";
+import { productPhotoSource } from "/product-photos.js?v=3";
 import { walletSummary, canWithdraw } from "/services/escrow.mjs";
 import {
   PAYSTACK_INLINE_SRC,
@@ -239,18 +239,29 @@ function productCard(product) {
   const photo = productPhotoSource(product);
   const image = `<div class="relative">
       <img src="${escapeHtml(photo.src)}" alt="${escapeHtml(product.title || "")}" class="h-32 w-full object-cover" loading="lazy" decoding="async" />
-      ${samplePhotoBadge(photo.sample)}
     </div>`;
   const place = [product.city, product.state].filter(Boolean).join(", ");
-  return `<a href="/product/${encodeURIComponent(product.id)}" class="group block overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
-    ${image}
+  // Every card names the shop that is actually selling the item, and the name
+  // is the door to that shop's storefront. The card stays a div rather than one
+  // big link so the seller link is a real, separately tappable anchor.
+  const seller = product.vendor || {};
+  const sellerName = String(seller.name || product.business_name || "SwiftFind seller");
+  const sellerRef = String(seller.id || product.business_id || product.businessId || "");
+  const productHref = `/product/${encodeURIComponent(product.id)}`;
+  const sellerHref = sellerRef ? `/vendor/${encodeURIComponent(sellerRef)}` : "";
+  const soldBy = sellerHref
+    ? `<a href="${sellerHref}" data-sold-by="${escapeHtml(sellerRef)}" class="mt-0.5 block truncate text-[10px] font-extrabold text-[#0B132B] underline-offset-2 hover:underline">Sold by ${escapeHtml(sellerName)}</a>`
+    : `<p class="mt-0.5 truncate text-[10px] font-extrabold text-[#0B132B]">Sold by ${escapeHtml(sellerName)}</p>`;
+  return `<div class="group block overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+    <a href="${productHref}" class="block">${image}</a>
     <div class="space-y-1 p-2.5">
-      <p class="line-clamp-2 text-[12px] font-extrabold leading-tight text-slate-900">${escapeHtml(product.title)}</p>
+      <a href="${productHref}" class="line-clamp-2 block text-[12px] font-extrabold leading-tight text-slate-900 hover:text-emerald-700">${escapeHtml(product.title)}</a>
       <p class="text-sm font-extrabold text-emerald-700">${money(product.price)}</p>
       <p class="truncate text-[10px] font-semibold text-slate-500">${escapeHtml(place || product.vendor?.name || "Nigeria")}</p>
+      ${soldBy}
       <p class="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-emerald-700">🛡️ Escrow</p>
     </div>
-  </a>`;
+  </div>`;
 }
 
 // The escrow band: one sentence, one shield, one tone. Paid orders use the
@@ -387,7 +398,6 @@ function galleryHtml(product) {
   return `<div>
     <div class="relative">
       <img id="product-main-image" src="${escapeHtml(main)}" alt="${escapeHtml(product.title)}" class="h-64 w-full rounded-2xl bg-slate-100 object-cover sm:h-96" />
-      ${samplePhotoBadge(uploaded.sample)}
     </div>
     ${uploaded.sample ? '<p class="mt-2 text-[11px] font-semibold text-slate-500">The seller has not uploaded a photo of this item yet. Ask for live photos in chat before you pay.</p>' : ""}
     ${thumbs}
@@ -437,6 +447,7 @@ async function renderProduct(productId) {
         <h1 id="product-page-title" class="text-xl font-extrabold leading-tight text-slate-900">${escapeHtml(product.title)}</h1>
         <p class="text-2xl font-extrabold text-emerald-700">${money(product.price)}</p>
         <p class="text-xs font-semibold text-slate-600">📍 ${escapeHtml(place)}</p>
+        <a href="/vendor/${encodeURIComponent(vendor.id || "")}" data-sold-by="${escapeHtml(vendor.id || "")}" class="inline-block text-[11px] font-extrabold text-[#0B132B] underline-offset-2 hover:underline">Sold by ${escapeHtml(vendor.name || "SwiftFind seller")}</a>
         <div class="rounded-2xl border border-emerald-200 bg-emerald-50 p-3">
           <p class="text-xs font-extrabold text-emerald-900">🛡️ Protected by SwiftFind Escrow</p>
           <p class="mt-1 text-[11px] font-semibold text-emerald-800">Your payment is held until you receive the item and confirm it matches the seller's dispatch photos.</p>
@@ -470,6 +481,38 @@ async function renderProduct(productId) {
     </section>`;
 }
 
+// Buyer intent is attributed to the shop and the item before the thread opens,
+// so the vendor's Business Impact card counts a lead even if the buyer leaves.
+async function logProductInquiry(product, kind = "chat") {
+  const businessId = String(product?.vendor?.id || product?.business_id || product?.businessId || "");
+  if (!businessId) return;
+  try {
+    await fetch(`${SUPABASE_URL.replace(/\/$/, "")}/rest/v1/buyer_inquiry_events`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+        Prefer: "return=minimal"
+      },
+      body: JSON.stringify({
+        id: `inq-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+        data: {
+          businessId,
+          listingId: businessId,
+          productId: String(product?.id || ""),
+          buyerId: String(state.user?.uid || ""),
+          type: kind,
+          status: "new",
+          createdAt: new Date().toISOString()
+        }
+      })
+    });
+  } catch (error) {
+    console.warn("Could not record the inquiry:", error?.message || error);
+  }
+}
+
 window.startProductChat = async (productId) => {
   if (!state.user) {
     toast("Sign in to chat", "Create a free account to message this vendor.", "error");
@@ -477,6 +520,7 @@ window.startProductChat = async (productId) => {
     return;
   }
   formMessage("product-action-status", "Opening the conversation…", "info");
+  void logProductInquiry(state.product || { id: productId }, "chat");
   try {
     const { chatId } = await escrow("startChat", { productId });
     navigate(`/messages/${chatId}`);
@@ -486,6 +530,7 @@ window.startProductChat = async (productId) => {
 };
 
 window.buyWithEscrow = (productId) => {
+  void logProductInquiry(state.product || { id: productId }, "escrow");
   navigate(`/checkout/${encodeURIComponent(productId)}`);
 };
 

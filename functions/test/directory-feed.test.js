@@ -41,8 +41,12 @@ test("directory reads are cached, bounded and quota-aware", () => {
 
 test("directory render and cached claims resolve without undefined identifiers", () => {
   const owner = readRepoFile("owner.js");
-  assert.match(owner, /const profileRouteActive = Boolean\(currentDirectoryRoute\.businessSlug/);
-  assert.match(owner, /if \(profileRouteActive && profileBusiness\) loadProfileProducts/);
+  // The price list lives inside the profile card, so the loader must run after
+  // the card markup is in the document or the placeholder never resolves.
+  const renderStart = owner.indexOf("window.renderLiveDirectory = () => {");
+  const cardPaint = owner.indexOf("paintCardProductStrips();", renderStart);
+  const priceList = owner.indexOf("void loadProfileProducts(", renderStart);
+  assert.ok(cardPaint > renderStart && priceList > cardPaint, "the price list must paint after the card markup");
   assert.match(owner, /async function resolveStaticBusinessId/);
   assert.match(owner, /String\(businessId \|\| ""\)\.startsWith\("static:"\)/);
   assert.match(owner, /!staticDirectoryFeed\.length/);

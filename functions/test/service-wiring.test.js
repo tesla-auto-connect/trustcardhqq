@@ -53,7 +53,7 @@ test("the directory merge is the shared catalogue rule", () => {
 
 test("the product write builds its row from the marketplace domain", () => {
   const owner = read("owner.js");
-  assert.match(owner, /import \{ validateListing, buildProductDraft, validateDraft \} from "\/services\/marketplace\.mjs"/);
+  assert.match(owner, /import \{ validateListing, buildProductDraft, validateDraft,[^}]*\} from "\/services\/marketplace\.mjs(\?v=\d+)?"/);
   assert.match(owner, /const draft = buildProductDraft\(\{/);
   assert.match(owner, /const checked = validateDraft\(draft\);/);
   assert.match(owner, /if \(!checked\.ok\) \{/);

@@ -40,6 +40,22 @@ const LEAD_EVENT_FIELDS = new Set([
 ]);
 const LEAD_EVENT_TYPES = new Set(["whatsapp_click", "call_click", "broadcast_lead", "profile_view"]);
 
+// An inquiry row is the attribution chain for one buyer action: which shop, which
+// product, who asked and where the conversation stands. A browser may open one;
+// only the shop that owns the listing may move it to replied or closed.
+const INQUIRY_TYPES = new Set(["quote", "escrow", "chat", "contact", "product", "profile_view"]);
+const INQUIRY_STATUSES = new Set(["new", "replied", "closed"]);
+
+function isInquiryEvent(payload: Record<string, unknown>) {
+  if (!String(payload.businessId || "").trim()) return false;
+  if (!INQUIRY_TYPES.has(String(payload.type || "quote"))) return false;
+  const status = String(payload.status || "new");
+  if (!INQUIRY_STATUSES.has(status)) return false;
+  return Object.keys(payload).every((key) =>
+    ["businessId", "listingId", "productId", "buyerId", "type", "status", "message", "createdAt"].includes(key)
+  );
+}
+
 const FIELD_MAP: Record<string, Record<string, string>> = {
   businesses: {
     isTopVerified: "is_top_verified", top_verified: "is_top_verified",
@@ -239,6 +255,13 @@ function canReadRow(table: string, id: string, row: any, user: FirebaseUser | nu
   if (!user) return false;
   const payload = row?.data || {};
   switch (table) {
+    case "buyer_inquiry_events": {
+      if (!isInquiryEvent(payload)) throw new Error("An inquiry needs a shop and a known type.");
+      const shop = await readRow("businesses", String(payload.businessId || ""));
+      if (shop?.data?.ownerUid !== user.uid) throw new Error("Only the shop can update this inquiry.");
+      op.data = { ...payload, businessId: payload.businessId };
+      return;
+    }
     case "claim_requests":
       return payload.claimantUid === user.uid;
     case "seller_kyc":
@@ -314,6 +337,11 @@ function assertUserWrite(table: string, op: WriteOp, existing: any, user: Fireba
     }
     if (table === "lead_events" && !isLeadEvent(payload)) {
       throw new Error("A lead event needs a shop, a known type and nothing else.");
+    }
+    if (table === "buyer_inquiry_events") {
+      if (!isInquiryEvent(payload)) throw new Error("An inquiry needs a shop and a known type.");
+      // A buyer opens a thread; only the vendor closes the deal.
+      op.data = { ...payload, status: "new" };
     }
     return;
   }
